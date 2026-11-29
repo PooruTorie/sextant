@@ -59,6 +59,17 @@ test("a motion collar's activity: resting or moving at home, none away or from a
   assert.equal(rows[0].activity.label, "Resting");
 });
 
+test("an entry's moving_picture replaces the photo only while the collar says moving", () => {
+  const st = (activity) => ({ state: "Foyer", attributes: { kind: "room", room: "Foyer", activity, source: "ble" } });
+  const pics = (activity) => whereRows({ "sensor.l_sextant_pet_location": st(activity), "person.l": { state: "home", attributes: { entity_picture: "/api/image/l" } } },
+    [{ entity: "sensor.l_sextant_pet_location", person: "person.l", moving_picture: "/local/fast.jpg" }, { entity: "sensor.l_sextant_pet_location", person: "person.l" }], NOW).map((r) => r.picture);
+  assert.deepEqual(pics("shake"), ["/local/fast.jpg", "/api/image/l"]);
+  assert.deepEqual(pics("fall"), ["/local/fast.jpg", "/api/image/l"]);
+  assert.deepEqual(pics("moving"), ["/local/fast.jpg", "/api/image/l"]);
+  assert.deepEqual(pics("still"), ["/api/image/l", "/api/image/l"]);
+  assert.deepEqual(pics(undefined), ["/api/image/l", "/api/image/l"]);
+});
+
 test("a missing entity shows as unavailable rather than vanishing", () => {
   const [r] = whereRows({}, ["sensor.gone_sextant_person_location"], NOW);
   assert.equal(r.where, "Unavailable");

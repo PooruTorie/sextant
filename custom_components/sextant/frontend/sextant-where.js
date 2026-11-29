@@ -116,9 +116,12 @@ export function whereRows(states, entries, now) {
     // settled_conf is conf lifted by a long stay while heard (rooms.settled_confidence); a held fix is a frozen
     // position, so its stay is no fresh evidence and only its own conf counts.
     const shown = typeof a.settled_conf === "number" && a.source !== "held" ? a.settled_conf : a.conf;
+    // A motion collar's resting / moving ({label, icon}); none away, where the collar is not heard.
+    const activity = away || !st || st.state === "unavailable" ? null : activityOf(a);
     rows.push({
       id: e.entity, name, pronouns: e.pronouns || null, pet, away, outside, zone: !!zone, moving, place: zone ? null : place,
-      picture: person?.attributes?.entity_picture || null,
+      // The entry's moving_picture while the collar says moving (any activity but still), else the person's photo.
+      picture: (activity && activity.key !== "still" && e.moving_picture) || person?.attributes?.entity_picture || null,
       where, room: away || !st || st.state === "unavailable" ? null : outside ? "Outside" : room, spot: away || !st || st.state === "unavailable" ? null : (a.spot || null),
       floor: away ? null : floor,
       // Away has no since: time since the sensor last changed, when they left or reached the zone.
@@ -131,8 +134,7 @@ export function whereRows(states, entries, now) {
       // A GPS collar: the dog's card even when no tag is heard (via_class comes from the tag, so it is null then).
       roams: pet && (a.via_class === "dog" || !!a.tracker),
       distance: away && typeof a.distance_m === "number" ? a.distance_m : null,
-      // A motion collar's resting / moving ({label, icon}); none away, where the collar is not heard.
-      activity: away || !st || st.state === "unavailable" ? null : activityOf(a),
+      activity,
       battery: e.battery && /^\d+(\.\d+)?$/.test(states?.[e.battery]?.state ?? "") ? Number(states[e.battery].state) : null,
     });
   }
