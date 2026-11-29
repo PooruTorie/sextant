@@ -3204,14 +3204,18 @@ def test_still_shows_only_after_five_minutes_of_it():
     wait = sextant.STILL_SHOW_S
     assert sextant._shown("c", "still", 0.0) is None                # just still: nothing yet
     assert sextant._shown("c", None, 60.0) is None                  # a quiet cycle keeps the wait going
+    for t in (100.0, 200.0):
+        assert sextant._shown("c", "still", t) is None
     assert sextant._shown("c", "still", wait) == "still"
     assert sextant._shown("c", None, wait + 60.0) == "still"
     assert sextant._shown("c", "shake", wait + 70.0) == "shake"     # a twitch shows at once...
     assert sextant._shown("c", "still", wait + 80.0) is None        # ...and starts the wait again
-    assert sextant._shown("c", "still", 2 * wait + 79.0) is None
+    for t in (wait + 180.0, wait + 280.0, 2 * wait + 79.0):
+        assert sextant._shown("c", "still", t) is None
     assert sextant._shown("c", "still", 2 * wait + 80.0) == "still"
-    assert sextant._shown("c", None, 2 * wait + 81.0 + sextant.ACTIVITY_KEEP_S) is None   # gone quiet
-    assert sextant._shown("c", "still", 3 * wait) is None           # heard again: the wait starts over
+    # Unheard past ACTIVITY_KEEP_S, with no cycle in between to notice: the next frame starts over.
+    assert sextant._shown("c", "still", 2 * wait + 81.0 + sextant.ACTIVITY_KEEP_S) is None
+    assert sextant._shown("c", None, 3 * wait + sextant.ACTIVITY_KEEP_S) is None   # gone quiet: not shown
 
 
 def test_a_collar_given_new_slots_learns_its_new_resting_minor():

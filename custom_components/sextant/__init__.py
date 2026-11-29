@@ -615,15 +615,15 @@ def _shown(entity, activity, now):
     """The activity to show: this cycle's, else the last one for ACTIVITY_KEEP_S, so a cycle with no frame
     neither drops it nor, once the collar has gone quiet, keeps a stale one. Still shows only after
     STILL_SHOW_S of it: any other activity, or the collar going quiet, starts the wait again."""
+    if now - _activity_at.get(entity, float("-inf")) > ACTIVITY_KEEP_S:   # before a new frame: it ends a quiet spell
+        _shown_activity.pop(entity, None)
+        _still_since.pop(entity, None)
     if activity:
         _activity_at[entity] = now
         if activity == "still":
             _still_since.setdefault(entity, now)
         else:
             _still_since.pop(entity, None)
-    elif now - _activity_at.get(entity, float("-inf")) > ACTIVITY_KEEP_S:
-        _shown_activity.pop(entity, None)
-        _still_since.pop(entity, None)
     shown = _shown_activity[entity] = activity or _shown_activity.get(entity)
     if shown == "still" and now - _still_since.get(entity, now) < STILL_SHOW_S:
         return None
