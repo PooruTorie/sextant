@@ -88,13 +88,17 @@ class SextantRoomChip extends LitElement {
   // there is no history to read, so Home Assistant's more-info.
   _open(e) {
     const a = this.hass.states[this._config.entity]?.attributes || {};
-    if (a.room && a.floor && trackedPeople(this.hass.states).length) this.renderRoot.querySelector("sextant-history")?.open({ kind: "room", room: a.room, floor: a.floor }, e?.currentTarget);
-    else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true }));
+    const sheet = this.renderRoot.querySelector("sextant-history");
+    if (sheet && a.room && a.floor && trackedPeople(this.hass.states).length) {
+      sheet.hass = this.hass;   // shouldUpdate skips most hass changes, so the rendered one may be old
+      sheet.open({ kind: "room", room: a.room, floor: a.floor }, e?.currentTarget);
+    } else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true }));
   }
 
-  _sheet() { return html`<sextant-history .hass=${this.hass}></sextant-history>`; }
+  // One outer template, so the room turning on or off redraws the chip and leaves an open sheet alone.
+  render() { return html`${this._chip()}<sextant-history .hass=${this.hass}></sextant-history>`; }
 
-  render() {
+  _chip() {
     const r = roomChip(this.hass?.states, this._config.entity);
     // Missing or unavailable: not loaded yet, or a proxy (Strimmer) still reconnecting with it. Quiet, not an error.
     if (!r || this.hass.states[this._config.entity].state === "unavailable") return html`<ha-card class="chip warn"><ha-icon icon="mdi:timer-sand"></ha-icon>Waiting for ${this._config.entity}</ha-card>`;
@@ -103,14 +107,14 @@ class SextantRoomChip extends LitElement {
     if (!r.on) {
       const last = this._last?.length ? this._last.map(firstName).join(", ") : "";
       return html`<ha-card class="chip off" role="button" tabindex="0" @click=${this._open} @keydown=${this._key} title="${r.room}: empty">
-        <ha-icon icon="mdi:account-off-outline"></ha-icon><span>Empty${age ? ` · ${age}` : ""}</span>${last ? html`<span class="muted">· ${last}</span>` : nothing}</ha-card>${this._sheet()}`;
+        <ha-icon icon="mdi:account-off-outline"></ha-icon><span>Empty${age ? ` · ${age}` : ""}</span>${last ? html`<span class="muted">· ${last}</span>` : nothing}</ha-card>`;
     }
     const shown = r.faces.slice(0, this._config.max), more = r.faces.length - shown.length;
     return html`<ha-card class="chip" role="button" tabindex="0" @click=${this._open} @keydown=${this._key} title="${r.room}: ${r.faces.map((f) => f.name).join(", ") || "on"}">
       ${r.faces.length ? html`<span class="faces">${shown.map((f) => this._face(f))}${more > 0 ? html`<span class="face more">+${more}</span>` : nothing}</span>`
         : html`<ha-icon icon="mdi:account-question-outline"></ha-icon>`}
       ${age ? html`<span>${age}</span>` : nothing}
-      ${r.mode ? html`<ha-icon class="mode" icon=${modeIcon(r.mode)} title=${r.mode}></ha-icon>` : nothing}</ha-card>${this._sheet()}`;
+      ${r.mode ? html`<ha-icon class="mode" icon=${modeIcon(r.mode)} title=${r.mode}></ha-icon>` : nothing}</ha-card>`;
   }
 
   static styles = css`
