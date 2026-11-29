@@ -3191,10 +3191,27 @@ def test_the_shown_activity_outlasts_a_quiet_cycle_but_not_a_quiet_collar():
     sextant._shown_activity.clear()
     sextant._activity_at.clear()
     assert sextant._shown("c", None, 0.0) is None
-    assert sextant._shown("c", "still", 10.0) == "still"
-    assert sextant._shown("c", None, 10.0 + sextant.ACTIVITY_KEEP_S) == "still"   # a cycle with no frame
+    assert sextant._shown("c", "shake", 10.0) == "shake"
+    assert sextant._shown("c", None, 10.0 + sextant.ACTIVITY_KEEP_S) == "shake"   # a cycle with no frame
     assert sextant._shown("c", None, 11.0 + sextant.ACTIVITY_KEEP_S) is None      # gone quiet: not shown
     assert sextant._shown("c", "moving", 500.0) == "moving"
+
+
+def test_still_shows_only_after_five_minutes_of_it():
+    """Leela and Lilibet, 2026-11-29: a run of still restarts at each shake, and at a collar gone quiet."""
+    for t in (sextant._shown_activity, sextant._activity_at, sextant._still_since):
+        t.clear()
+    wait = sextant.STILL_SHOW_S
+    assert sextant._shown("c", "still", 0.0) is None                # just still: nothing yet
+    assert sextant._shown("c", None, 60.0) is None                  # a quiet cycle keeps the wait going
+    assert sextant._shown("c", "still", wait) == "still"
+    assert sextant._shown("c", None, wait + 60.0) == "still"
+    assert sextant._shown("c", "shake", wait + 70.0) == "shake"     # a twitch shows at once...
+    assert sextant._shown("c", "still", wait + 80.0) is None        # ...and starts the wait again
+    assert sextant._shown("c", "still", 2 * wait + 79.0) is None
+    assert sextant._shown("c", "still", 2 * wait + 80.0) == "still"
+    assert sextant._shown("c", None, 2 * wait + 81.0 + sextant.ACTIVITY_KEEP_S) is None   # gone quiet
+    assert sextant._shown("c", "still", 3 * wait) is None           # heard again: the wait starts over
 
 
 def test_a_collar_given_new_slots_learns_its_new_resting_minor():
