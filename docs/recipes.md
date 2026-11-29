@@ -372,6 +372,7 @@ entities:
     person: person.socks
     battery: sensor.socks_sextant_battery   # optional, glance and faces: a red badge at 20% or less
     pronouns: she                           # optional, glance and faces: he, she or they; a room named after them ("Eilee's Room") reads "Her Room" on their own tile (not with precise: true)
+    moving_picture: /local/socks-fast.jpg   # optional: her photo while her motion collar says she is moving (shake, moving or fall), not resting
 rooms:                 # optional, rooms, rings and glance layouts: shows each room's mode
   - binary_sensor.great_room_sextant_occupancy
 mode_in_pill: true     # optional, rings: the mode icon in the time pill, not a badge
