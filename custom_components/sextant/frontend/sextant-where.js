@@ -120,8 +120,8 @@ export function whereRows(states, entries, now) {
     const activity = away || !st || st.state === "unavailable" ? null : activityOf(a);
     rows.push({
       id: e.entity, name, pronouns: e.pronouns || null, pet, away, outside, zone: !!zone, moving, place: zone ? null : place,
-      // The entry's moving_picture while the collar says moving (any activity but still), else the person's photo.
-      picture: (activity && activity.key !== "still" && e.moving_picture) || person?.attributes?.entity_picture || null,
+      // The entry's resting_picture while the collar says still, its moving_picture for any other activity, else the person's photo.
+      picture: (activity && (activity.key === "still" ? e.resting_picture : e.moving_picture)) || person?.attributes?.entity_picture || null,
       where, room: away || !st || st.state === "unavailable" ? null : outside ? "Outside" : room, spot: away || !st || st.state === "unavailable" ? null : (a.spot || null),
       floor: away ? null : floor,
       // Away has no since: time since the sensor last changed, when they left or reached the zone.
