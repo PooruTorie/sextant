@@ -132,6 +132,19 @@ def spot_ids(keys) -> dict:
     return out
 
 
+CLASS_SENSORS = ("phone", "watch")   # the thing classes with their own sensor per room and per spot
+CLASS_PREFIX = "sextant_class_occupancy_"
+
+
+def class_ids(ids, cls) -> dict:
+    """A room's or spot's sensor for one class of thing, from its ``ids_for`` or ``spot_ids`` "all" entry:
+    binary_sensor.kitchen_sextant_phone_occupancy, binary_sensor.peninsula_sextant_spot_phone_occupancy."""
+    scope, tail = ids["unique_id"][len("sextant_"):].split("_occupancy_", 1)   # room or spot
+    return {"unique_id": f"{CLASS_PREFIX}{scope}_{cls}_{tail}",
+            "entity_id": f"{ids['entity_id'][:-len('_occupancy')]}_{cls}_occupancy",
+            "name": f"{ids['name'][:-len(' Occupancy')]} {cls.title()} Occupancy"}
+
+
 def _secs(value, low, high):
     ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and low <= value <= high
     return float(value) if ok else None
