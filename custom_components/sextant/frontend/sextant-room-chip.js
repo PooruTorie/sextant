@@ -10,13 +10,16 @@
  *
  * Resource: /sextant/v/<version>/sextant-room-chip.js (module); see docs/recipes.md.
  *
+ * A tap opens the room's last 24 hours (who came and went), else more-info behind Strimmer.
+ *
  * Reads the room sensor named in `entity` (and its recorder history, for who was last there) and each
  * occupant's person.<slug> for the picture, and each pet's sensor.<slug>_sextant_pet_location for a motion
  * collar's resting / moving mark. Behind Strimmer those entities are not in the card's config, so the card
  * asks for them; or list them in Strimmer's always_forward.
  */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { roomChip, fmtFor, lastOccupants, modeIcon, firstName, askStrimmer } from "./sextant-occupancy-data.js";
+import { roomChip, fmtFor, lastOccupants, modeIcon, firstName, askStrimmer, trackedPeople } from "./sextant-occupancy-data.js";
+import "./sextant-history.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
 
 class SextantRoomChip extends LitElement {
@@ -79,9 +82,17 @@ class SextantRoomChip extends LitElement {
     return f.activity ? html`<span class="fw">${face}<ha-icon class="act ${f.activity.key}" icon=${f.activity.icon} title="${f.name}: ${f.activity.label}"></ha-icon></span>` : face;
   }
 
-  _key(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._open(); } }
+  _key(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._open(e); } }
 
-  _open() { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true })); }
+  // The room's last 24 hours, as the Occupancy tab's room name opens; without the people's room sensors (Strimmer)
+  // there is no history to read, so Home Assistant's more-info.
+  _open(e) {
+    const a = this.hass.states[this._config.entity]?.attributes || {};
+    if (a.room && a.floor && trackedPeople(this.hass.states).length) this.renderRoot.querySelector("sextant-history")?.open({ kind: "room", room: a.room, floor: a.floor }, e?.currentTarget);
+    else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true }));
+  }
+
+  _sheet() { return html`<sextant-history .hass=${this.hass}></sextant-history>`; }
 
   render() {
     const r = roomChip(this.hass?.states, this._config.entity);
@@ -92,14 +103,14 @@ class SextantRoomChip extends LitElement {
     if (!r.on) {
       const last = this._last?.length ? this._last.map(firstName).join(", ") : "";
       return html`<ha-card class="chip off" role="button" tabindex="0" @click=${this._open} @keydown=${this._key} title="${r.room}: empty">
-        <ha-icon icon="mdi:account-off-outline"></ha-icon><span>Empty${age ? ` · ${age}` : ""}</span>${last ? html`<span class="muted">· ${last}</span>` : nothing}</ha-card>`;
+        <ha-icon icon="mdi:account-off-outline"></ha-icon><span>Empty${age ? ` · ${age}` : ""}</span>${last ? html`<span class="muted">· ${last}</span>` : nothing}</ha-card>${this._sheet()}`;
     }
     const shown = r.faces.slice(0, this._config.max), more = r.faces.length - shown.length;
     return html`<ha-card class="chip" role="button" tabindex="0" @click=${this._open} @keydown=${this._key} title="${r.room}: ${r.faces.map((f) => f.name).join(", ") || "on"}">
       ${r.faces.length ? html`<span class="faces">${shown.map((f) => this._face(f))}${more > 0 ? html`<span class="face more">+${more}</span>` : nothing}</span>`
         : html`<ha-icon icon="mdi:account-question-outline"></ha-icon>`}
       ${age ? html`<span>${age}</span>` : nothing}
-      ${r.mode ? html`<ha-icon class="mode" icon=${modeIcon(r.mode)} title=${r.mode}></ha-icon>` : nothing}</ha-card>`;
+      ${r.mode ? html`<ha-icon class="mode" icon=${modeIcon(r.mode)} title=${r.mode}></ha-icon>` : nothing}</ha-card>${this._sheet()}`;
   }
 
   static styles = css`
