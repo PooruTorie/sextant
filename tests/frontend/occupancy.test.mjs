@@ -150,6 +150,14 @@ test("a room in a mode carries it, and the mode picks an icon", async () => {
   assert.equal(modeIcon("Work then Movie"), "mdi:briefcase");
 });
 
+test("a spot sensor does not stand in for its room", () => {
+  const out = occupancyByFloor({ "binary_sensor.kitchen": st("off", "Kitchen", "G"),
+    "binary_sensor.peninsula_sextant_spot_occupancy": st("on", "Kitchen", "G", { spot: "Peninsula", pets: ["Willow"] }) }, []);
+  assert.equal(out[0].rooms.length, 1);
+  assert.equal(out[0].rooms[0].on, false);
+  assert.deepEqual(out[0].rooms[0].pets, []);
+});
+
 test("rooms with activity come first, then empty ones, each alphabetical", () => {
   const out = occupancyByFloor({ "binary_sensor.a": st("off", "Attic", "G"), "binary_sensor.b": st("on", "Study", "G"), "binary_sensor.c": st("off", "Den", "G", { mode: "Movie" }), "binary_sensor.d": st("on", "Hall", "G"), "binary_sensor.e": st("off", "Bath", "G") }, []);
   assert.deepEqual(out[0].rooms.map((r) => r.room), ["Den", "Hall", "Study", "Attic", "Bath"]);

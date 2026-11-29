@@ -147,7 +147,7 @@ class SextantRoomChipEditor extends LitElement {
     if (!this._ready) return html`<div class="wait">Loading…</div>`;
     const c = this._config;
     const schema = [
-      { name: "entity", required: true, selector: { select: { mode: "dropdown", options: entityOptions(this.hass.states, (id) => /^binary_sensor\..+_sextant_occupancy$/.test(id), (id, s) => s.attributes.room || id, [c.entity]) } } },
+      { name: "entity", required: true, selector: { select: { mode: "dropdown", options: entityOptions(this.hass.states, (id) => /^binary_sensor\..+(?<!_spot)_sextant_occupancy$/.test(id), (id, s) => s.attributes.room || id, [c.entity]) } } },
       { name: "max", selector: { number: { min: 1, max: 10, mode: "box" } } },
       { name: "time", selector: { select: { mode: "dropdown", options: [{ value: "people", label: "People: how long they have been here" }, { value: "anyone", label: "Anyone: how long the room has had anyone, pets too" }] } } },
     ];
