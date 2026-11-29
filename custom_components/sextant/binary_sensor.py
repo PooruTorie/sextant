@@ -133,7 +133,7 @@ class SextantSpotOccupancy(SextantAggregateOccupancy):
         self._attr_name = ids["name"]
         self._attr_unique_id = ids["unique_id"]
         self.entity_id = ids["entity_id"]
-        self._attr_is_on = False
+        self._attr_is_on = None             # unknown until the first cycle after a restart, not a false "off"
         self.memory = None
         self._attr_extra_state_attributes = {"spot": key[1], "room": room, "floor": key[0], "count": 0, "people": [], "pets": [], "things": []}
         self._attr_device_info = DeviceInfo(identifiers={("sextant", f"room_{room_ids['unique_id'][len(UNIQUE_PREFIX):]}")},

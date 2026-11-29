@@ -890,6 +890,7 @@ def test_spot_sensors_sit_on_their_rooms_device_and_go_with_the_spot(hass):
         "binary_sensor.pantry_sextant_spot_occupancy", "binary_sensor.pantry_sextant_spot_people_occupancy"]
     pen = hass.data["sextant_spot_sensors"][(("Ground Floor", "Peninsula"), "people")]
     assert pen._attr_device_info["identifiers"] == {("sextant", "room_ground_floor_kitchen")} and pen.icon == "mdi:account-outline"
+    assert pen._attr_is_on is None                           # unknown, not off, until the first cycle
     platform.ensure_spot_sensors(hass, SPOTS)
     assert len(added) == 4                                   # nothing created twice
     from homeassistant.helpers import entity_registry as er
