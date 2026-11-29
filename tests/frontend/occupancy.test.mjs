@@ -172,6 +172,14 @@ test("a spot sensor does not stand in for its room", () => {
   assert.deepEqual(out[0].rooms[0].pets, []);
 });
 
+test("a class sensor (phone, watch) does not stand in for its room", () => {
+  const out = occupancyByFloor({ "binary_sensor.morning_room": st("on", "Morning Room", "G", { people: ["David"] }),
+    "binary_sensor.morning_room_sextant_phone_occupancy": st("off", "Morning Room", "G", { class: "phone" }) }, []);
+  assert.equal(out[0].rooms.length, 1);
+  assert.equal(out[0].rooms[0].on, true);
+  assert.deepEqual(out[0].rooms[0].people, ["David"]);
+});
+
 test("rooms with activity come first, then empty ones, each alphabetical", () => {
   const out = occupancyByFloor({ "binary_sensor.a": st("off", "Attic", "G"), "binary_sensor.b": st("on", "Study", "G"), "binary_sensor.c": st("off", "Den", "G", { mode: "Movie" }), "binary_sensor.d": st("on", "Hall", "G"), "binary_sensor.e": st("off", "Bath", "G") }, []);
   assert.deepEqual(out[0].rooms.map((r) => r.room), ["Den", "Hall", "Study", "Attic", "Bath"]);
