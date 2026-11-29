@@ -5262,6 +5262,7 @@ ARRIVAL_RETRY_SECS = 600.0
 
 _last_charging: dict = {}   # ent -> when its on-charger sensor last began to say charging
 _watch_worn: dict = {}      # watch ent -> [worn, since, partial, restored] (watch_adverts.since)
+_phone_use: dict = {}       # phone ent -> [in use, since, partial, restored] (the same)
 _charging_asked: set = set()   # (thing, sensor) pairs whose charge sensor's history has been asked (once a run)
 CHARGE_LOOKBACK_S = 3 * 86400.0
 
@@ -6064,6 +6065,8 @@ def _update_person_sensors(hass):
                 attrs["watches"] = watches_now
                 attrs["phones"] = phones_now
                 attrs["watches_since"] = watch_adverts.since(_watch_worn, watches_now, now, prev.attributes if prev else None)
+                # When each iPhone went into use or locked: "in use for 5 minutes" (a sleep rule) needs it.
+                attrs["phones_since"] = watch_adverts.since(_phone_use, phones_now, now, prev.attributes if prev else None, key="phones")
                 # Away last cycle (a visit with no arrival): nothing from before carries over.
                 visit = _person_visits.get(person)
                 arrived = (visit.get("arrived") or now) if visit else None
