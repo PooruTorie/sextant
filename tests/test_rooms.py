@@ -861,3 +861,65 @@ def test_settled_conf_of_ignores_bad_times_and_clamps_to_arrival():
     assert of({**room, "spot": "Desk", "spot_since": 500.0}, 600.0) == round(rooms.settled_confidence(0.7, 600.0), 3)
     # The tracker was in the room long before the person arrived: only the visit counts.
     assert of({**room, "since": 0.5}, 600.0, floor=590.0) == round(rooms.settled_confidence(0.7, 10.0), 3)
+
+
+SPOTS = {"floor": [{"name": "Ground Floor", "floor_id": "ground", "zones": [
+    {"entity_id": "Kitchen", "zone_id": "z1", "area_id": "kitchen", "cords": [{"x": 0, "y": 0}] * 3},
+    {"entity_id": "Void", "zone_id": "z2", "no_go": True, "cords": [{"x": 0, "y": 0}] * 3}],
+    "subzones": [{"entity_id": "Peninsula", "parent": "z1"}, {"entity_id": "Pantry", "parent": "Kitchen"},
+                 {"entity_id": "Nowhere", "parent": "z2"}, {"entity_id": "Lost", "parent": "gone"}]}]}
+
+
+def test_spot_keys_find_each_spots_room_and_name_two_sensors():
+    keys = rooms.spot_keys(SPOTS)
+    assert [(k["floor"], k["room"], k["parent"], k["area_id"]) for k in keys] == [
+        ("Ground Floor", "Peninsula", "Kitchen", "kitchen"), ("Ground Floor", "Pantry", "Kitchen", "kitchen")]
+    ids = rooms.spot_ids(keys)[("Ground Floor", "Peninsula")]
+    assert ids["all"] == {"unique_id": "sextant_spot_occupancy_ground_floor_peninsula", "entity_id": "binary_sensor.peninsula_sextant_spot_occupancy",
+                          "name": "Peninsula Sextant Spot Occupancy"}
+    assert ids["people"]["entity_id"] == "binary_sensor.peninsula_sextant_spot_people_occupancy"
+    assert ids["people"]["unique_id"] == "sextant_spot_people_ground_floor_peninsula"
+
+
+def test_spot_sensors_sit_on_their_rooms_device_and_go_with_the_spot(hass):
+    added = _added(hass)
+    hass.data["sextant_spot_sensors"] = {}
+    platform.ensure_spot_sensors(hass, SPOTS)
+    assert [s.entity_id for s in added] == [
+        "binary_sensor.peninsula_sextant_spot_occupancy", "binary_sensor.peninsula_sextant_spot_people_occupancy",
+        "binary_sensor.pantry_sextant_spot_occupancy", "binary_sensor.pantry_sextant_spot_people_occupancy"]
+    pen = hass.data["sextant_spot_sensors"][(("Ground Floor", "Peninsula"), "people")]
+    assert pen._attr_device_info["identifiers"] == {("sextant", "room_ground_floor_kitchen")} and pen.icon == "mdi:account-outline"
+    platform.ensure_spot_sensors(hass, SPOTS)
+    assert len(added) == 4                                   # nothing created twice
+    from homeassistant.helpers import entity_registry as er
+    ent_reg = er.async_get(hass)
+    ent_reg.add("binary_sensor.pantry_sextant_spot_occupancy", unique_id="sextant_spot_occupancy_ground_floor_pantry")
+    ent_reg.add("binary_sensor.kitchen_sextant_occupancy", unique_id="sextant_room_occupancy_ground_floor_kitchen")
+    fewer = json.loads(json.dumps(SPOTS))
+    fewer["floor"][0]["subzones"] = fewer["floor"][0]["subzones"][:1]
+    platform.ensure_spot_sensors(hass, fewer)
+    assert (("Ground Floor", "Pantry"), "all") not in hass.data["sextant_spot_sensors"]
+    assert ent_reg.async_get("binary_sensor.pantry_sextant_spot_occupancy") is None
+    assert ent_reg.async_get("binary_sensor.kitchen_sextant_occupancy") is not None   # the room's own sensor stays
+
+
+def test_spot_sensors_tell_a_person_at_the_peninsula_from_the_cat(hass):
+    _added(hass)
+    hass.data["sextant_spot_sensors"] = {}
+    platform.ensure_spot_sensors(hass, SPOTS)
+    keys = rooms.spot_keys(SPOTS)
+    rows = [{"ent": "meg", "zone": "Kitchen", "floor": "Ground Floor", "sub_zone": "Peninsula"},
+            {"ent": "alex_phone", "zone": "Kitchen", "floor": "Ground Floor", "sub_zone": "Pantry"}]
+    at = [{**r, "zone": r["sub_zone"]} for r in rows]
+    sensors = hass.data["sextant_spot_sensors"]
+    pen, pen_people = sensors[(("Ground Floor", "Peninsula"), "all")], sensors[(("Ground Floor", "Peninsula"), "people")]
+    sextant._publish_spots(hass, rooms.occupancy(keys, at, PRESENCE.get, CLASSES, NAMES), keys, 0.0, 1000.0)
+    assert pen._attr_is_on is True and pen_people._attr_is_on is False        # only the cat
+    assert pen._attr_extra_state_attributes["pets"] == ["Meg"] and pen._attr_extra_state_attributes["room"] == "Kitchen"
+    assert sensors[(("Ground Floor", "Pantry"), "people")]._attr_is_on is True   # a phone nobody owns counts by its class
+    # Alex's sensor puts Alex at the Peninsula.
+    sextant._publish_spots(hass, rooms.occupancy(keys, at, PRESENCE.get, CLASSES, NAMES, {"Alex": ("Ground Floor", "Peninsula")}), keys, 0.0, 1060.0)
+    assert pen_people._attr_is_on is True and pen_people._attr_extra_state_attributes["people"] == ["Alex"]
+    assert pen_people._attr_extra_state_attributes["pets"] == [] and pen_people._attr_extra_state_attributes["since"] == "1970-01-01T00:17:40+00:00"
+    assert pen._attr_extra_state_attributes["since"] == "1970-01-01T00:16:40+00:00"   # the cat was there first

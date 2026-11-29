@@ -1,4 +1,4 @@
-"""One occupancy binary sensor per room (rooms.py).
+"""One occupancy binary sensor per room (rooms.py), and per spot.
 
 ``binary_sensor.<room>_sextant_occupancy`` is ``on`` while Sextant places any
 tracked thing in the room; its attributes name the people, pets and things.
@@ -21,13 +21,14 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .assist import expose
-from .rooms import HOUSE_ID, floor_ids, ids_for, people_aggregate_ids, people_ids, room_keys
+from .rooms import HOUSE_ID, floor_ids, ids_for, people_aggregate_ids, people_ids, room_keys, spot_ids, spot_keys
 from .storage import get_layout
 
 _LOGGER = logging.getLogger(__name__)
 
 UNIQUE_PREFIX = "sextant_room_occupancy_"
 PEOPLE_PREFIX = "sextant_room_people_"
+SPOT_PREFIXES = ("sextant_spot_occupancy_", "sextant_spot_people_")
 RESTORE_GRACE_S = 600.0
 
 
@@ -119,6 +120,57 @@ class SextantAggregateOccupancy(SextantRoomOccupancy):
 
     async def async_added_to_hass(self):
         expose(self.hass, self.entity_id)     # computed from the rooms each publish: nothing to restore
+
+
+class SextantSpotOccupancy(SextantAggregateOccupancy):
+    """Whether anyone is at one spot (the Peninsula, a bedside table), and who; ``people`` for the
+    people-only one. It sits on its room's device. Not restored (a spot refills within a cycle) and
+    not exposed to Assist (the room answers "is anyone in the kitchen")."""
+
+    def __init__(self, key, ids, room_ids, room, people):
+        self.key = key                      # (floor, spot)
+        self.icons = SextantRoomPeople.icons if people else SextantRoomOccupancy.icons
+        self._attr_name = ids["name"]
+        self._attr_unique_id = ids["unique_id"]
+        self.entity_id = ids["entity_id"]
+        self._attr_is_on = False
+        self.memory = None
+        self._attr_extra_state_attributes = {"spot": key[1], "room": room, "floor": key[0], "count": 0, "people": [], "pets": [], "things": []}
+        self._attr_device_info = DeviceInfo(identifiers={("sextant", f"room_{room_ids['unique_id'][len(UNIQUE_PREFIX):]}")},
+                                            name=room, manufacturer="Sextant", model="Room")
+
+    async def async_added_to_hass(self):
+        pass
+
+
+@callback
+def ensure_spot_sensors(hass, layout):
+    """Two sensors per spot (anyone, and people only), made and dropped with the plan's spots."""
+    cache = hass.data.get("sextant_spot_sensors")
+    add_entities = hass.data.get("sextant_room_add")
+    if cache is None or add_entities is None:
+        return
+    keys = spot_keys(layout)
+    parents = {(k["floor"], k["room"]): k["parent"] for k in keys}
+    rooms = ids_for(room_keys(layout))
+    ent_reg = er.async_get(hass)
+    new, uids = [], set()
+    for key, both in spot_ids(keys).items():
+        for kind, ids in both.items():
+            uids.add(ids["unique_id"])
+            if cache.get((key, kind)) is not None:
+                _follow_ids(ent_reg, cache[(key, kind)], ids)
+            else:
+                cache[(key, kind)] = SextantSpotOccupancy(key, ids, rooms[(key[0], parents[key])], parents[key], kind == "people")
+                new.append(cache[(key, kind)])
+    for ck in [c for c in cache if c[0] not in parents]:
+        del cache[ck]
+    for entry in list(ent_reg.entities.values()):
+        if (entry.platform == "sextant" and entry.entity_id.startswith("binary_sensor.") and isinstance(entry.unique_id, str)
+                and entry.unique_id.startswith(SPOT_PREFIXES) and entry.unique_id not in uids):
+            ent_reg.async_remove(entry.entity_id)
+    if new:
+        add_entities(new, update_before_add=False)
 
 
 @callback
@@ -274,9 +326,11 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     hass.data.setdefault("sextant_room_sensors", {})
     hass.data.setdefault("sextant_room_people", {})
     hass.data.setdefault("sextant_aggregate_sensors", {})
+    hass.data.setdefault("sextant_spot_sensors", {})
     hass.data["sextant_room_add"] = async_add_entities
     layout = get_layout(hass)
     layout = layout if isinstance(layout, dict) else {}
+    ensure_spot_sensors(hass, layout)   # before the rooms: a dropped room's device must be empty when it is pruned
     prune_room_sensors(hass, layout)
     ensure_room_sensors(hass, layout)
     ensure_aggregate_sensors(hass, layout)
