@@ -8717,9 +8717,10 @@ _CODE_VERSION = json.loads((Path(__file__).parent / "manifest.json").read_text()
 def _fire_hot_reload(hass, context, ok, error=None):
     """The hot_reload event every integration with ha-hot-reload fires, so one automation can
     notify about all of them. The version is the code running now: this module is the new one
-    after a reload, the old one after a rollback."""
+    after a reload, the old one after a rollback. The previous version is this function's own
+    module: the code that was running when the action was called."""
     running = getattr(sys.modules.get(__name__), "_CODE_VERSION", _CODE_VERSION)
-    data = {"domain": DOMAIN, "ok": ok, "version": running, "error": error}
+    data = {"domain": DOMAIN, "ok": ok, "version": running, "previous_version": _CODE_VERSION, "error": error}
     hass.bus.async_fire("hot_reload", data, context=context)
 
 

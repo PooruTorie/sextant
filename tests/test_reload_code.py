@@ -126,6 +126,7 @@ def _reload_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(sextant, "__name__", "reloadme")
     monkeypatch.setattr(sextant, "__file__", str(pkg / "__init__.py"))
     monkeypatch.setattr(sextant, "DOMAIN", "reloadme")
+    monkeypatch.setattr(sextant, "_CODE_VERSION", "old")  # the running action's own version
     monkeypatch.setattr(sextant, "_import_code", lambda package: importlib.import_module(package))
     monkeypatch.setattr(sextant.ir, "async_get", lambda hass: types.SimpleNamespace(issues={}), raising=False)
     monkeypatch.delitem(sys.modules, "reloadme", raising=False)
@@ -205,8 +206,8 @@ def test_a_failed_reload_notifies_and_the_next_good_one_clears_it(tmp_path, monk
     assert notes == {} and entry.running == 3
     # The rolled-back call reports the old code still running, the fixed one the new code.
     assert hass.events == [
-        ("hot_reload", {"domain": "reloadme", "ok": False, "version": "old", "error": error}, "ctx-1"),
-        ("hot_reload", {"domain": "reloadme", "ok": True, "version": "new", "error": None}, "ctx-2"),
+        ("hot_reload", {"domain": "reloadme", "ok": False, "version": "old", "previous_version": "old", "error": error}, "ctx-1"),
+        ("hot_reload", {"domain": "reloadme", "ok": True, "version": "new", "previous_version": "old", "error": None}, "ctx-2"),
     ]
 
 
@@ -221,6 +222,7 @@ def test_an_overlapping_call_is_refused_with_an_event(tmp_path, monkeypatch):
         asyncio.run(sextant.reload_code(hass, "ctx"))
     assert hass.data["sextant_reloading"] is True  # the running call's flag is left alone
     assert hass.events == [("hot_reload", {"domain": "reloadme", "ok": False, "version": "old",
+                                           "previous_version": "old",
                                            "error": "Sextant is already reloading its code"}, "ctx")]
 
 

@@ -90,6 +90,7 @@ that the new code did not set up and a second call after the fix fails too,
 restart.
 
 Every call fires a `hot_reload` event when it finishes, with `domain`, `ok`,
-`version` (the code now running) and `error`. It's the same event as
+`version` (the code now running), `previous_version` (the code that was running
+when the action was called; the same as `version` when nothing changed) and `error`. It's the same event as
 [ha-hot-reload](https://github.com/davidcoulson/ha-hot-reload#get-notified)'s,
 so one automation can notify about every integration that has it.
