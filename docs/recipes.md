@@ -398,7 +398,7 @@ reduce motion keeps it still. Away has no glow.
   Table"). `rings` does the same; a card entry's `pronouns:` makes "Jack's
   Room" "His Room" in both. `precise` puts only the most precise place on one line.
   Someone away gets both lines for their town ("Avon, OH"), the badge shows
-  driving or walking, the ring is a full grey one (Sextant has no confidence
+  driving or walking, the ring (or glance's bar) is a full purple one (Sextant has no confidence
   to show for someone away: GPS placed them, or nothing did), and the time is how
   long since they left.
 - `rooms`: one line per occupied room, avatars stacked (three at most: with more, two and a "+N" that names the rest when hovered), with its mode.
@@ -433,7 +433,7 @@ reduce motion keeps it still. Away has no glow.
   `mode_style`, a person (never a pet) shows their room's mode ("TV", "Gaming"): `pill` puts the icon and
   word beside their name, so the room keeps its line, `badge` an icon in the tile's corner. With `height`, the tiles
   share it (people's rows taller than pets').
-- `faces`: photos ringed in their floor's colour (grey away), the room under
+- `faces`: photos ringed in their floor's colour (purple away), the room under
   each and the name under that; people and dogs above a line, pets below. Each
   group takes the fewest rows `columns` allows and as few columns as fill
   them (five is 3 + 2, not 3 + 1 + 1), the short row centred. With `height`, the photos grow to fill it.
