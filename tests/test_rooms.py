@@ -285,6 +285,7 @@ def test_publish_rooms_holds_forces_and_sums(hass):
     hass.data["sextant_aggregate_sensors"] = {}
     platform.ensure_room_sensors(hass, LAYOUT)
     platform.ensure_aggregate_sensors(hass, LAYOUT)
+    assert all(s._attr_is_on is None for s in hass.data["sextant_aggregate_sensors"].values())   # unknown until the first cycle
     hass.data["sextant_room_switches"], hass.data["sextant_switch_add"] = {}, lambda e, **k: None
     sw_platform.ensure_room_switches(hass, LAYOUT)
     kitchen = ("Ground Floor", "Kitchen")

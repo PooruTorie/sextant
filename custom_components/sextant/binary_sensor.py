@@ -113,7 +113,7 @@ class SextantAggregateOccupancy(SextantRoomOccupancy):
         self._attr_name = ids["name"]
         self._attr_unique_id = ids["unique_id"]
         self.entity_id = ids["entity_id"]
-        self._attr_is_on = False
+        self._attr_is_on = None             # unknown until the first cycle after a restart, not a false "off"
         self._attr_extra_state_attributes = {"rooms": [], "people": [], "pets": [], "count": 0}
         self._attr_device_info = DeviceInfo(identifiers={("sextant", ids.get("device_id", ids["unique_id"]))}, name=device_name,
                                             manufacturer="Sextant", model="Occupancy")
