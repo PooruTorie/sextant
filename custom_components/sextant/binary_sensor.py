@@ -157,12 +157,13 @@ class SextantClassOccupancy(SextantSpotOccupancy):
         self._attr_extra_state_attributes = {**place, "floor": key[0], "class": cls, "count": 0, "things": []}
 
 
-CLASS_ICONS = {"phone": ("mdi:cellphone", "mdi:cellphone-off"), "watch": ("mdi:watch", "mdi:watch-off")}
+CLASS_ICONS = {"phone": ("mdi:cellphone", "mdi:cellphone-off"), "watch": ("mdi:watch", "mdi:watch-off"),
+               "headphones": ("mdi:headphones", "mdi:headphones-off")}
 
 
 @callback
 def ensure_class_sensors(hass, layout):
-    """A phone and a watch sensor per room and per spot, made and dropped with the plan's rooms and spots."""
+    """A sensor per room and per spot for each of CLASS_SENSORS (phone, watch, headphones), made and dropped with the plan's rooms and spots."""
     cache = hass.data.get("sextant_class_sensors")
     add_entities = hass.data.get("sextant_room_add")
     if cache is None or add_entities is None:

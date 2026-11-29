@@ -132,7 +132,7 @@ def spot_ids(keys) -> dict:
     return out
 
 
-CLASS_SENSORS = ("phone", "watch")   # the thing classes with their own sensor per room and per spot
+CLASS_SENSORS = ("phone", "watch", "headphones")   # the thing classes with their own sensor per room and per spot
 CLASS_PREFIX = "sextant_class_occupancy_"
 
 

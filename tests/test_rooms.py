@@ -934,14 +934,14 @@ def test_class_sensors_count_a_phone_whoever_it_speaks_for(hass):
     assert [s.entity_id for s in added][:3] == [
         "binary_sensor.kitchen_sextant_phone_occupancy", "binary_sensor.peninsula_sextant_spot_phone_occupancy",
         "binary_sensor.pantry_sextant_spot_phone_occupancy"]
-    assert len(added) == 6 and all(s._attr_entity_registry_enabled_default is False for s in added)   # enabled one by one
+    assert len(added) == 9 and all(s._attr_entity_registry_enabled_default is False for s in added)   # enabled one by one
     sensors = hass.data["sextant_class_sensors"]
     pen = sensors[("spot", ("Ground Floor", "Peninsula"), "phone")]
     assert pen._attr_unique_id == "sextant_class_occupancy_spot_phone_ground_floor_peninsula"
     assert pen._attr_name == "Peninsula Sextant Spot Phone Occupancy" and pen.icon == "mdi:cellphone-off"
     assert pen._attr_device_info["identifiers"] == {("sextant", "room_ground_floor_kitchen")}
     platform.ensure_class_sensors(hass, SPOTS)
-    assert len(added) == 6                                   # nothing created twice
+    assert len(added) == 9                                   # nothing created twice
     # Alex's phone on the Peninsula while the watch speaks for Alex: the spot's own sensors say no one, this one says a phone.
     rows = [{"ent": "alex_phone", "zone": "Kitchen", "floor": "Ground Floor", "sub_zone": "Peninsula"},
             {"ent": "meg", "zone": "Kitchen", "floor": "Ground Floor", "sub_zone": "Pantry"}]

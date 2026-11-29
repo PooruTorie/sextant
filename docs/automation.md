@@ -269,11 +269,11 @@ actions:
 The people sensors count a person once, where the thing speaking for them
 is. While your watch places you, the phone you left on the Peninsula counts
 for no one. To keep the Peninsula lights on for the phone itself, each
-room and each spot also has a phone and a watch sensor:
-`binary_sensor.<room>_sextant_phone_occupancy`,
-`binary_sensor.<room>_sextant_watch_occupancy`,
-`binary_sensor.<spot>_sextant_spot_phone_occupancy` and
-`binary_sensor.<spot>_sextant_spot_watch_occupancy`. Each is `on` while a
+room and each spot also has a phone, a watch and a headphones sensor:
+`binary_sensor.<room>_sextant_phone_occupancy` (and `_watch_occupancy`,
+`_headphones_occupancy`), and
+`binary_sensor.<spot>_sextant_spot_phone_occupancy` (and
+`_spot_watch_occupancy`, `_spot_headphones_occupancy`). Each is `on` while a
 thing of that class is there, whoever owns it and whichever thing speaks
 for them. They are made disabled, so enable the ones you use (Settings >
 Entities). Attributes: `room` (and `spot`), `floor`, `class`, `things`,
