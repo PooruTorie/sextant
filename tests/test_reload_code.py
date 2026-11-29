@@ -119,7 +119,7 @@ def _reload_fixture(tmp_path, monkeypatch):
 
     pkg = tmp_path / "reloadme"
     pkg.mkdir()
-    (pkg / "__init__.py").write_text("from .sub import VALUE\n\n\ndef setup():\n    return VALUE\n")
+    (pkg / "__init__.py").write_text("from .sub import VALUE\n\n_CODE_VERSION = 'old'\n\n\ndef setup():\n    return VALUE\n")
     (pkg / "sub.py").write_text("VALUE = 1\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
@@ -136,7 +136,7 @@ def _reload_fixture(tmp_path, monkeypatch):
         return fn(*args)
 
     events = []
-    bus = types.SimpleNamespace(async_fire=lambda event_type, data, context=None: events.append((event_type, data)))
+    bus = types.SimpleNamespace(async_fire=lambda event_type, data, context=None: events.append((event_type, data, context)))
     hass = types.SimpleNamespace(data={"components": {}, "missing_platforms": {}}, config_entries=_Entries([entry]),
                                  async_add_executor_job=run, async_add_import_executor_job=run, bus=bus, events=events)
     asyncio.run(hass.config_entries.async_setup("x"))
@@ -194,17 +194,34 @@ def test_a_failed_reload_notifies_and_the_next_good_one_clears_it(tmp_path, monk
         async_dismiss=lambda hass, notification_id: notes.pop(notification_id, None)))
     write("sub.py", "VALUE = no_such_name\n")
     with pytest.raises(Exception, match="previous code is running again"):
-        asyncio.run(sextant.reload_code(hass))
+        asyncio.run(sextant.reload_code(hass, "ctx-1"))
     assert "previous code is running again" in notes[sextant.RELOAD_NOTICE]
     assert "sextant_reloading" not in hass.data
-    [(event_type, failed)] = hass.events
-    assert event_type == "hot_reload" and failed["ok"] is False and failed["domain"] == "reloadme"
-    assert failed["error"] == notes[sextant.RELOAD_NOTICE]
+    error = notes[sextant.RELOAD_NOTICE]
 
+    write("__init__.py", "from .sub import VALUE\n\n_CODE_VERSION = 'new'\n\n\ndef setup():\n    return VALUE\n")
     write("sub.py", "VALUE = 3\n")
-    asyncio.run(sextant.reload_code(hass))
+    asyncio.run(sextant.reload_code(hass, "ctx-2"))
     assert notes == {} and entry.running == 3
-    assert hass.events[1] == ("hot_reload", {"domain": "reloadme", "ok": True, "version": sextant._CODE_VERSION, "error": None})
+    # The rolled-back call reports the old code still running, the fixed one the new code.
+    assert hass.events == [
+        ("hot_reload", {"domain": "reloadme", "ok": False, "version": "old", "error": error}, "ctx-1"),
+        ("hot_reload", {"domain": "reloadme", "ok": True, "version": "new", "error": None}, "ctx-2"),
+    ]
+
+
+def test_an_overlapping_call_is_refused_with_an_event(tmp_path, monkeypatch):
+    import asyncio
+
+    import pytest
+
+    hass, entry, old, reload, write = _reload_fixture(tmp_path, monkeypatch)
+    hass.data["sextant_reloading"] = True
+    with pytest.raises(sextant.HomeAssistantError, match="already reloading"):
+        asyncio.run(sextant.reload_code(hass, "ctx"))
+    assert hass.data["sextant_reloading"] is True  # the running call's flag is left alone
+    assert hass.events == [("hot_reload", {"domain": "reloadme", "ok": False, "version": "old",
+                                           "error": "Sextant is already reloading its code"}, "ctx")]
 
 
 def test_a_setup_error_puts_the_previous_code_back(tmp_path, monkeypatch):

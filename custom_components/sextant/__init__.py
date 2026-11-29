@@ -8604,7 +8604,9 @@ async def reload_code(hass, context=None) -> None:
     # One at a time: a second call would see the entries already unloaded
     # and purge under the first one's setup.
     if hass.data.get("sextant_reloading"):
-        raise HomeAssistantError("Sextant is already reloading its code")
+        busy = HomeAssistantError("Sextant is already reloading its code")
+        _fire_hot_reload(hass, context, False, str(busy))
+        raise busy
     hass.data["sextant_reloading"] = True
     try:
         await _reload_code_once(hass)
