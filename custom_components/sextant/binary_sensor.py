@@ -154,21 +154,25 @@ def ensure_spot_sensors(hass, layout):
     parents = {(k["floor"], k["room"]): k["parent"] for k in keys}
     rooms = ids_for(room_keys(layout))
     ent_reg = er.async_get(hass)
-    new, uids = [], set()
-    for key, both in spot_ids(keys).items():
-        for kind, ids in both.items():
-            uids.add(ids["unique_id"])
-            if cache.get((key, kind)) is not None:
-                _follow_ids(ent_reg, cache[(key, kind)], ids)
-            else:
-                cache[(key, kind)] = SextantSpotOccupancy(key, ids, rooms[(key[0], parents[key])], parents[key], kind == "people")
-                new.append(cache[(key, kind)])
+    wanted = spot_ids(keys)
+    uids = {ids["unique_id"] for both in wanted.values() for ids in both.values()}
+    # Dropped spots go first: a survivor whose ids change (a twin gone) may take over a dropped one's.
     for ck in [c for c in cache if c[0] not in parents]:
         del cache[ck]
     for entry in list(ent_reg.entities.values()):
         if (entry.platform == "sextant" and entry.entity_id.startswith("binary_sensor.") and isinstance(entry.unique_id, str)
                 and entry.unique_id.startswith(SPOT_PREFIXES) and entry.unique_id not in uids):
             ent_reg.async_remove(entry.entity_id)
+    # shortcut: a spot keeps the room device it was made on if it is moved to another room, and two spots of one
+    # name on a floor are one sensor; key spots by their room too if either shows up.
+    new = []
+    for key, both in wanted.items():
+        for kind, ids in both.items():
+            if cache.get((key, kind)) is not None:
+                _follow_ids(ent_reg, cache[(key, kind)], ids)
+            else:
+                cache[(key, kind)] = SextantSpotOccupancy(key, ids, rooms[(key[0], parents[key])], parents[key], kind == "people")
+                new.append(cache[(key, kind)])
     if new:
         add_entities(new, update_before_add=False)
 
