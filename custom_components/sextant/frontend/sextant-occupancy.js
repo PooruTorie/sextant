@@ -71,6 +71,7 @@ class SextantOccupancy extends LitElement {
     .who { position: relative; display: inline-block; max-width: 100%; }
     button.chip { font: inherit; font-size: 12px; color: var(--primary-text-color); cursor: pointer; text-align: start; max-width: 100%; white-space: nowrap; }
     @media (pointer: coarse) { button.chip { min-height: 32px; padding: 4px 10px; } }
+    button.chip.locked { color: var(--secondary-text-color); }
     /* One line: a long spot ends in an ellipsis (the details have it whole). */
     .chip .spot { color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .pop { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; width: max-content; min-width: 180px; max-width: min(300px, 80vw); padding: 10px 12px; border-radius: 10px;
@@ -142,7 +143,7 @@ class SextantOccupancy extends LitElement {
     return html`<span class="who"
         @pointerenter=${(e) => { if (e.pointerType === "mouse") this._hover = key; }}
         @pointerleave=${() => { if (this._hover === key) this._hover = null; }}>
-      <button class="chip" aria-label=${`${label}: details and history`}
+      <button class=${d?.locked ? "chip locked" : "chip"} aria-label=${`${label}${d?.locked ? " (phone locked)" : ""}: details and history`}
           @click=${() => { this._hover = null; this._openHistory({ kind: "person", name, label, pet, ids: r.ids }); }}>
         <ha-icon icon=${icon}></ha-icon>${label}${spot ? html`<span class="spot">&nbsp;· ${spot}</span>` : nothing}</button>
       ${this._hover === key ? html`<div class="pop" role="tooltip">${this._details(d, pet, false, name, icon)}<div class="hint more">Click for the last ${HISTORY_HOURS} hours</div></div>` : nothing}
@@ -186,7 +187,7 @@ class SextantOccupancy extends LitElement {
         ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
         ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
         ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
-        ${fact(pet ? "mdi:paw" : classIcon(d.thingClass) || "mdi:cellphone", device, "var(--secondary-text-color)", `Tracked by ${device}`)}
+        ${fact(pet ? "mdi:paw" : classIcon(d.thingClass) || "mdi:cellphone", device, "var(--secondary-text-color)", `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
       </div>
       ${full && why ? html`<div class="why">${why}</div>` : nothing}`;
   }

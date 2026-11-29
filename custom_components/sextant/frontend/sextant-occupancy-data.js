@@ -87,6 +87,7 @@ export function chipDetail(states, name, ids, classes) {
   const tracker = via && String(via).includes(".") ? states[via]?.attributes?.friendly_name || via : null;
   return {
     outside, thing, thingClass: thing ? classes?.[thing] || null : null, tracker,
+    locked: !!thing && loc?.attributes?.phones?.[thing] === false,   // tracked by a locked iPhone: less sure than one in use
     since: typeof since === "number" ? since * 1000 : null, spotSince: typeof spotSince === "number" ? spotSince * 1000 : null,
     room: a.room, spot, floor: a.floor, presence: a.presence,
     conf: a.conf ?? t.conf ?? null, source: a.source || "ble",
