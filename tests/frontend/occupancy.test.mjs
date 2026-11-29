@@ -41,6 +41,20 @@ test("chipDetail finds a pet's spot through its person, and a bare thing through
   const david = chipDetail(states, "David", {});
   assert.equal(david.thing, null); assert.equal(david.source, "wifi"); assert.equal(david.accessPoint, "Hall AP");
   assert.equal(chipDetail(states, "Nobody", {}), null);
+  assert.equal(fry.locked, false); assert.equal(david.locked, false);
+});
+
+test("chipDetail marks a person tracked by a locked phone", async () => {
+  const { chipDetail } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const at = (via, phones) => ({
+    "person.eilee": { state: "home", attributes: { friendly_name: "Eilee" } },
+    "sensor.eilee_sextant_person_location": { state: "Foyer", attributes: { room: "Foyer", via, phones } },
+  });
+  const cls = { eilee_phone: "phone", eilee_watch: "watch" };
+  assert.equal(chipDetail(at("eilee_phone", { eilee_phone: false }), "Eilee", {}, cls).locked, true);
+  assert.equal(chipDetail(at("eilee_phone", { eilee_phone: true }), "Eilee", {}, cls).locked, false);
+  assert.equal(chipDetail(at("eilee_phone", {}), "Eilee", {}, cls).locked, false);   // not an iPhone: no lock state
+  assert.equal(chipDetail(at("eilee_watch", { eilee_phone: false }), "Eilee", {}, cls).locked, false);   // the watch speaks, not the phone
 });
 
 test("firstName keeps the first word, capitalised", async () => {
