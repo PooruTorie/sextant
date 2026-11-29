@@ -398,7 +398,7 @@ reduce motion keeps it still. Away has no glow.
   Table"). `rings` does the same; a card entry's `pronouns:` makes "Jack's
   Room" "His Room" in both. `precise` puts only the most precise place on one line.
   Someone away gets both lines for their town ("Avon, OH"), the badge shows
-  driving or walking, the ring (or glance's bar) is a full purple one (Sextant has no confidence
+  driving or walking, the ring is a whole purple one (glance's bar is purple, in its `bar_color`) (Sextant has no confidence
   to show for someone away: GPS placed them, or nothing did), and the time is how
   long since they left.
 - `rooms`: one line per occupied room, avatars stacked (three at most: with more, two and a "+N" that names the rest when hovered), with its mode.
