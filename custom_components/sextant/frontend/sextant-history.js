@@ -118,6 +118,7 @@ class SextantHistory extends LitElement {
   }
 
   close() {
+    this.shadowRoot?.querySelector("dialog.sheet")?.close();   // while modal, the page behind it takes no focus
     this._subject = null; this._hist = null; this._token = null;
     if (this._opener?.isConnected) this._opener.focus();   // gone when its row changed while the sheet was open
   }
@@ -143,7 +144,8 @@ class SextantHistory extends LitElement {
     .sh div { flex: 1; min-width: 0; }
     .sh b { display: block; font-size: 16px; }
     .sh small { color: var(--secondary-text-color); font-size: 12px; }
-    .sb { overflow-y: auto; padding: 8px 16px 16px; font-size: 13px; }
+    /* Fills the sheet, so only the backdrop is a click on the dialog itself (which closes it). */
+    .sb { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 16px; font-size: 13px; }
     .now { padding: 10px 0 12px; margin-bottom: 4px; border-bottom: 1px solid var(--divider-color); }
     /* The history: a timeline, a ring on a line for each move, newest at the top. */
     .tl { position: relative; list-style: none; margin: 6px 0 0; padding: 0 0 0 22px; font-size: 14px; }
