@@ -231,9 +231,9 @@ class SextantWhereCard extends LitElement {
           ${withChip(r)}</span></button>`;
     };
     return html`${dogs.map(dog)}${rest.length ? html`<div class="ptiles ${dogs.length ? "below" : ""}" style="--cols:${this._config.columns || 2}">${rest.map((r) => html`
-      <button class="ptile" @click=${() => this._more(r.id)}>${this._avatar(r, "xl")}
+      <button class="ptile" @click=${() => this._more(r.id)}><span class="face">${this._avatar(r, "xl")}${fmtStay(r.stay, true) ? html`<span class="t">${fmtStay(r.stay, true)}</span>` : nothing}</span>
         <span class="txt"><span class="n"><span class="nm">${r.name}</span>${this._act(r)}</span>
-          <span class="rline"><span class="room ${r.away ? "two" : ""}" title=${this._where(r, false)}>${where(r)}</span>${fmtStay(r.stay, true) ? html`<span class="stay">· ${fmtStay(r.stay, true)}</span>` : nothing}</span>${withChip(r)}</span></button>`)}</div>` : nothing}`;
+          <span class="rline"><span class="room ${r.away ? "two" : ""}" title=${this._where(r, false)}>${where(r)}</span></span>${withChip(r)}</span></button>`)}</div>` : nothing}`;
   }
 
   // Glance and faces: the photo with only what a glance needs on it, a moon while a collar rests and the
@@ -413,7 +413,11 @@ class SextantWhereCard extends LitElement {
     .ptile { display: flex; gap: 10px; align-items: center; min-width: 0; container-type: inline-size; }
     .ptile .n { font-weight: 600; display: flex; gap: 6px; align-items: baseline; }
     .ptile .nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .ptile .rline { display: flex; gap: 4px; min-width: 0; overflow: hidden; } .ptile .rline .stay { flex: none; } /* as the dog's "Room · 1h"; the room gives way, the time stays */
+    .ptile .rline { display: flex; min-width: 0; overflow: hidden; }
+    /* The time as a pill on the bottom of the photo, as in the rings layout, so the room line keeps its width. */
+    .ptile .face { position: relative; flex: none; display: flex; }
+    .ptile .t { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); font-size: 10px; padding: 0 5px; border-radius: 999px;
+      background: var(--secondary-background-color); border: 1px solid var(--divider-color); color: var(--secondary-text-color); white-space: nowrap; }
 
     .act { display: inline-flex; flex: none; align-self: center; margin-left: 3px; --mdc-icon-size: 14px; }
     .act.still { color: var(--indigo-color, #3f51b5); } .act.moving, .act.shake { color: var(--teal-color, #009688); } .act.fall { color: var(--orange-color, #ff9800); }
