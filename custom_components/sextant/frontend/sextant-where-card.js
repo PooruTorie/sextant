@@ -551,7 +551,7 @@ class SextantWhereCardEditor extends LitElement {
       ...(["glance", "faces"].includes(layout) ? [{ name: "height", selector: { text: {} } }] : []),
       ...(layout === "rooms" || layout === "pets" ? [] : [{ name: "precise", selector: { boolean: {} } }]),
       ...(["strip", "pets", "glance", "faces"].includes(layout) || (c.precise && layout !== "rooms") ? [] : [{ name: "show_floor", selector: { boolean: {} } }]),
-      ...(["rooms", "rings", "glance"].includes(layout) ? [{ name: "rooms", selector: { select: { multiple: true, mode: "dropdown", options: entityOptions(states, (id) => /^binary_sensor\..+_sextant_occupancy$/.test(id), (id, s) => [s.attributes.room || id, s.attributes.floor].filter(Boolean).join(" · "), c.rooms || []) } } }] : []),
+      ...(["rooms", "rings", "glance"].includes(layout) ? [{ name: "rooms", selector: { select: { multiple: true, mode: "dropdown", options: entityOptions(states, (id) => /^binary_sensor\..+(?<!_spot)_sextant_occupancy$/.test(id), (id, s) => [s.attributes.room || id, s.attributes.floor].filter(Boolean).join(" · "), c.rooms || []) } } }] : []),
       ...(layout === "rings" ? [{ name: "mode_in_pill", selector: { boolean: {} } }, { name: "hide_time", selector: { boolean: {} } }] : []),
       ...(["glance", "faces"].includes(layout) ? [] : [{ name: "ring_style", selector: { select: { mode: "dropdown", options: [["arc", "Arc: the filled part glows"], ["comet", "Comet: a lit tip at the confidence"], ["scaled", "Scaled: surer glows brighter"], ["plain", "Plain: no glow"]].map(([value, label]) => ({ value, label })) } } },
       ]),

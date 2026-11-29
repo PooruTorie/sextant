@@ -20,7 +20,7 @@ export function occupancyByFloor(states, planFloors) {
   const rooms = new Map(), people = new Map();
   for (const [id, s] of Object.entries(states || {})) {
     const a = s?.attributes || {};
-    if (!id.startsWith("binary_sensor.") || a.room == null || a.floor == null) continue;
+    if (!id.startsWith("binary_sensor.") || a.room == null || a.floor == null || a.spot != null) continue;   // spot sensors name their room too
     const key = `${a.floor}\u0000${a.room}`;
     if (a.people_only) people.set(key, s.state === "on");
     else rooms.set(key, { room: a.room, floor: a.floor, on: s.state === "on", people: a.people || [], pets: a.pets || [], things: a.things || [], ids: a.ids || {}, sources: a.sources || [], mode: a.mode || null, since: Date.parse(a.since) / 1000 || null });   // ISO; null when missing or unreadable
