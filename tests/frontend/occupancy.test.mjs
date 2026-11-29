@@ -42,6 +42,10 @@ test("chipDetail finds a pet's spot through its person, and a bare thing through
   assert.equal(david.thing, null); assert.equal(david.source, "wifi"); assert.equal(david.accessPoint, "Hall AP");
   assert.equal(chipDetail(states, "Nobody", {}), null);
   assert.equal(fry.locked, false); assert.equal(david.locked, false);
+  // No layout (the Where card): the class comes from the sensor's via_class; a layout's class wins.
+  states["sensor.fry_sextant_pet_location"].attributes.via_class = "cat";
+  assert.equal(chipDetail(states, "Fry", {}).thingClass, "cat");
+  assert.equal(chipDetail(states, "Fry", {}, { fry_tag: "dog" }).thingClass, "dog");
 });
 
 test("chipDetail marks a person tracked by a locked phone", async () => {
