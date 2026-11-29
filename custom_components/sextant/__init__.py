@@ -607,16 +607,26 @@ _last_moving: dict = {}   # slug -> when its collar last said it was moving
 _shown_activity: dict = {}  # slug -> the activity its sensors last showed, kept through a cycle that heard no frame
 _activity_at: dict = {}     # slug -> when its collar last gave an activity
 ACTIVITY_KEEP_S = 120.0     # how long the last activity stays shown with no frame; then the collar is not being heard
+_still_since: dict = {}     # slug -> when its collar's current run of still began
+STILL_SHOW_S = 300.0        # still is shown once it has lasted this long; nothing before (David, 2026-11-29)
 
 
 def _shown(entity, activity, now):
     """The activity to show: this cycle's, else the last one for ACTIVITY_KEEP_S, so a cycle with no frame
-    neither drops it nor, once the collar has gone quiet, keeps a stale one."""
+    neither drops it nor, once the collar has gone quiet, keeps a stale one. Still shows only after
+    STILL_SHOW_S of it: any other activity, or the collar going quiet, starts the wait again."""
+    if now - _activity_at.get(entity, float("-inf")) > ACTIVITY_KEEP_S:   # before a new frame: it ends a quiet spell
+        _shown_activity.pop(entity, None)
+        _still_since.pop(entity, None)
     if activity:
         _activity_at[entity] = now
-    elif now - _activity_at.get(entity, float("-inf")) > ACTIVITY_KEEP_S:
-        _shown_activity.pop(entity, None)
+        if activity == "still":
+            _still_since.setdefault(entity, now)
+        else:
+            _still_since.pop(entity, None)
     shown = _shown_activity[entity] = activity or _shown_activity.get(entity)
+    if shown == "still" and now - _still_since.get(entity, now) < STILL_SHOW_S:
+        return None
     return shown
 
 
@@ -3947,7 +3957,7 @@ async def forget_thing_settings(hass, ents):
     """
     had = [t.pop(ent, None) for ent in ents for t in (_fingerprint_db.thing_gain, _range_scale)]
     for ent in ents:   # a new tag under the same name must not inherit a collar's motion slots
-        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at):
+        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since):
             t.pop(ent, None)
     if any(v is not None for v in had):
         # Saved now, not at the next periodic save: a reload before then would
