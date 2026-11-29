@@ -137,3 +137,7 @@ def test_since_tracks_changes_and_restarts():
     track = {}
     assert wa.since(track, {}, 900, {"watches": {"w": True}, "watches_since": {"w": [100, False]}}) == {}
     assert wa.since(track, {"w": True}, 950, {"watches": {}, "watches_since": {}}) == {"w": [100, False]}
+    # Phones keep their own keys on the sensor; a watch's restored time is not a phone's.
+    track = {}
+    before = {"phones": {"p": True}, "phones_since": {"p": [200, False]}, "watches": {"p": False}, "watches_since": {"p": [5, False]}}
+    assert wa.since(track, {"p": True}, 960, before, key="phones") == {"p": [200, False]}
