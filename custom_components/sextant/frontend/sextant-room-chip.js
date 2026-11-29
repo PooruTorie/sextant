@@ -10,13 +10,16 @@
  *
  * Resource: /sextant/v/<version>/sextant-room-chip.js (module); see docs/recipes.md.
  *
+ * A tap opens the room's last 24 hours (who came and went), else more-info behind Strimmer.
+ *
  * Reads the room sensor named in `entity` (and its recorder history, for who was last there) and each
  * occupant's person.<slug> for the picture, and each pet's sensor.<slug>_sextant_pet_location for a motion
  * collar's resting / moving mark. Behind Strimmer those entities are not in the card's config, so the card
  * asks for them; or list them in Strimmer's always_forward.
  */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { roomChip, fmtFor, lastOccupants, modeIcon, firstName, askStrimmer } from "./sextant-occupancy-data.js";
+import { roomChip, fmtFor, lastOccupants, modeIcon, firstName, askStrimmer, trackedPeople } from "./sextant-occupancy-data.js";
+import "./sextant-history.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
 
 class SextantRoomChip extends LitElement {
@@ -79,11 +82,23 @@ class SextantRoomChip extends LitElement {
     return f.activity ? html`<span class="fw">${face}<ha-icon class="act ${f.activity.key}" icon=${f.activity.icon} title="${f.name}: ${f.activity.label}"></ha-icon></span>` : face;
   }
 
-  _key(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._open(); } }
+  _key(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._open(e); } }
 
-  _open() { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true })); }
+  // The room's last 24 hours, as the Occupancy tab's room name opens; without the people's room sensors (Strimmer)
+  // there is no history to read, so Home Assistant's more-info.
+  _open(e) {
+    const a = this.hass.states[this._config.entity]?.attributes || {};
+    const sheet = this.renderRoot.querySelector("sextant-history");
+    if (sheet && a.room && a.floor && trackedPeople(this.hass.states).length) {
+      sheet.hass = this.hass;   // shouldUpdate skips most hass changes, so the rendered one may be old
+      sheet.open({ kind: "room", room: a.room, floor: a.floor }, e?.currentTarget);
+    } else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true }));
+  }
 
-  render() {
+  // One outer template, so the room turning on or off redraws the chip and leaves an open sheet alone.
+  render() { return html`${this._chip()}<sextant-history .hass=${this.hass}></sextant-history>`; }
+
+  _chip() {
     const r = roomChip(this.hass?.states, this._config.entity);
     // Missing or unavailable: not loaded yet, or a proxy (Strimmer) still reconnecting with it. Quiet, not an error.
     if (!r || this.hass.states[this._config.entity].state === "unavailable") return html`<ha-card class="chip warn"><ha-icon icon="mdi:timer-sand"></ha-icon>Waiting for ${this._config.entity}</ha-card>`;
