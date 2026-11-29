@@ -91,6 +91,47 @@ def room_keys(layout) -> list[dict]:
     return out
 
 
+def spot_keys(layout) -> list[dict]:
+    """Every spot inside a room: [{floor, room: the spot, parent: its room, area_id, floor_id}]. The spot
+    sits in ``room`` so ids_for and occupancy take spots as they take rooms. A spot whose room is
+    gone or a no-go zone is left out."""
+    out = []
+    floors = layout.get("floor") if isinstance(layout, dict) else None
+    for floor in floors or []:
+        if not isinstance(floor, dict) or not floor.get("name"):
+            continue
+        floor_id = floor.get("floor_id") if isinstance(floor.get("floor_id"), str) else None
+        rooms = {}
+        for z in floor.get("zones") or []:
+            if isinstance(z, dict) and z.get("entity_id") and not z.get("no_go"):
+                rooms[z["entity_id"]] = z
+                if z.get("zone_id"):
+                    rooms[z["zone_id"]] = z   # spots name their room by its stable id (older plans by its name)
+        for sub in floor.get("subzones") or []:
+            parent = rooms.get(sub.get("parent")) if isinstance(sub, dict) else None
+            if parent is None or not sub.get("entity_id"):
+                continue
+            area = parent.get("area_id")
+            out.append({"floor": floor["name"], "room": sub["entity_id"], "parent": parent["entity_id"],
+                        "area_id": area if isinstance(area, str) and area else None, "floor_id": floor_id})
+    return out
+
+
+def spot_ids(keys) -> dict:
+    """(floor, spot) -> {"all": ids, "people": ids} of its two sensors, ids_for's named for a spot:
+    binary_sensor.peninsula_sextant_spot_occupancy and ..._sextant_spot_people_occupancy."""
+    out = {}
+    for key, ids in ids_for(keys).items():
+        tail = ids["unique_id"][len("sextant_room_occupancy_"):]
+        head = ids["entity_id"][:-len("_sextant_occupancy")]
+        name = ids["name"][:-len(" Sextant Occupancy")]
+        out[key] = {"all": {"unique_id": f"sextant_spot_occupancy_{tail}", "entity_id": f"{head}_sextant_spot_occupancy",
+                            "name": f"{name} Sextant Spot Occupancy"},
+                    "people": {"unique_id": f"sextant_spot_people_{tail}", "entity_id": f"{head}_sextant_spot_people_occupancy",
+                               "name": f"{name} Sextant Spot People Occupancy"}}
+    return out
+
+
 def _secs(value, low, high):
     ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and low <= value <= high
     return float(value) if ok else None

@@ -6157,7 +6157,11 @@ def _update_room_sensors(hass):
     from . import binary_sensor as rooms_platform  # noqa: PLC0415 - the platform imports this module
     from .ws import _thing_names  # noqa: PLC0415
 
-    # Rooms come and go with the plan: only re-walked when the plan changed.
+    # Rooms and spots come and go with the plan: only re-walked when the plan changed.
+    spots = rooms_mod.spot_keys(layout)
+    if hass.data.get("sextant_spot_keys") != spots:
+        rooms_platform.ensure_spot_sensors(hass, layout)   # before the rooms: a dropped room's device must be empty when it is pruned
+        hass.data["sextant_spot_keys"] = spots
     keys = rooms_mod.room_keys(layout)
     if hass.data.get("sextant_room_keys") != keys:
         rooms_platform.prune_room_sensors(hass, layout)
@@ -6182,7 +6186,7 @@ def _update_room_sensors(hass):
     classes = layout.get("thing_classes") or {}
     owners = layout.get("thing_owners") or {}
     person_rooms, presences, pet_persons, speaking = {}, {}, set(), set()
-    person_floors = {}
+    person_floors, person_spots = {}, {}
     for person, things in persons_mod.owners(layout).items():
         slug = person.split(".", 1)[1]
         st = hass.states.get(f"sensor.{slug}_sextant_person_location") or hass.states.get(f"sensor.{slug}_sextant_pet_location")
@@ -6206,10 +6210,16 @@ def _update_room_sensors(hass):
             person_floors[name] = floor   # a floor alone is enough here: Wi-Fi gives one with no room
             if room and room != "unknown":
                 person_rooms[name] = (floor, room)
+                if st.attributes.get("spot"):
+                    person_spots[name] = (floor, st.attributes["spot"])
     names = _thing_names(hass, {r.get("ent") for r in rows if r.get("ent")}, layout)
     counts = rooms_mod.stands_for_someone(owners, speaking, lambda ent: persons_mod.locates_owner(layout, ent, classes.get(ent)))
     hass.data["sextant_room_answers"] = rooms_mod.occupancy(keys, rows, presence_of, classes, names, person_rooms, stands_for_someone=counts)
     _publish_rooms(hass)
+    # The spots, counted as rooms are, each thing at its row's spot and each person at their sensor's.
+    at_spots = [{**r, "zone": r.get("sub_zone")} for r in rows]
+    _publish_spots(hass, rooms_mod.occupancy(spots, at_spots, presence_of, classes, names, person_spots, stands_for_someone=counts),
+                   spots, _tuning(layout, "room_hold_secs"), now)
     # Nobody owning anything publishes 0 and empty lists, not the last count.
     count, attrs = rooms_mod.people_home(presences, pet_persons)
     update_sextant_sensor_state(hass, PEOPLE_HOME_ENTITY_ID, count, attrs)
@@ -6219,6 +6229,24 @@ def _update_room_sensors(hass):
                **{k: p[k] for k in ("things", "classes") if p.get(k)}} for p in habits_mod.running_pauses(layout, time.time())]
     update_sextant_sensor_state(hass, HABIT_PAUSES_ENTITY_ID, len(pauses),
                                 {"pauses": pauses, "until": pauses[-1]["until"] if pauses else None})
+
+
+def _publish_spots(hass, answers, spots, hold, now):
+    """Each spot's two sensors from rooms.occupancy over the spots: anyone (pets too) and people
+    only, each held for room_hold_secs like a room, with its own ``since``. No radar, inputs or
+    door: those say who is in a room, not at which spot."""
+    parents = {(k["floor"], k["room"]): k["parent"] for k in spots}
+    for (key, kind), sensor in (hass.data.get("sextant_spot_sensors") or {}).items():
+        on, a = answers.get(key) or (False, {})
+        people = a.get("people") or []
+        humans = a.get("humans") or 0
+        sensor.memory = rooms_mod.settle(sensor.memory, (bool(people) or humans > 0) if kind == "people" else on, now, hold)
+        m = sensor.memory
+        sensor.set_occupancy(m["on"], {
+            "spot": key[1], "room": parents.get(key), "floor": key[0], "people": people,
+            "pets": [] if kind == "people" else a.get("pets") or [], "things": a.get("things") or [],
+            "count": max(humans, len(people)) if kind == "people" else a.get("count") or 0, "presence": a.get("presence"),
+            "state": m["state"], "since": datetime.fromtimestamp(m["since"], timezone.utc).isoformat(timespec="seconds")})
 
 
 def _restoring(sensor, sensed, now):
@@ -9027,7 +9055,7 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     hass.data.pop("sextant_initialized", None)
     hass.data.pop("sextant_sensors", None)
     hass.data.pop("sextant_add_entities", None)
-    for key in ("sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked"):
+    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked"):
         hass.data.pop(key, None)
 
     return True

@@ -240,6 +240,32 @@ Occupancy Detection](https://github.com/Hankanman/Area-Occupancy-Detection)
 takes it as a custom binary sensor for the area and gets identity with it,
 alongside the room's motion and media sensors.
 
+Each spot gets two sensors of its own, on its room's device:
+`binary_sensor.<spot>_sextant_spot_occupancy`, `on` while anyone, pets
+included, is at it, and `binary_sensor.<spot>_sextant_spot_people_occupancy`,
+`on` only for people (the lights over the Peninsula, not the cat on the
+counter). A person is at the spot their person sensor names; a pet or a
+guest's phone at the spot its own fix is in. Attributes: `spot`, `room`,
+`floor`, `people`, `pets`, `things`, `count`, `presence`, `state` and `since`,
+as for a room. They are held for `room_hold_secs` as rooms are, but radars,
+inputs and doors play no part (they say who is in a room, not at which
+spot), and they are not restored over a restart. A fix near a spot's edge
+can flick in and out, so give a light automation a `for:` of half a minute:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.peninsula_sextant_spot_people_occupancy
+    to: "on"
+    for: "00:00:30"
+conditions:
+  - condition: template
+    value_template: "{{ 'Michelle Bauer' in trigger.to_state.attributes.people }}"
+actions:
+  - action: light.turn_on
+    target: { entity_id: light.peninsula_hanging_lights }
+```
+
 `sensor.sextant_people_home` counts the people Sextant hears in the house
 (presence `here` or `quiet`), with `home` and `away` listing them by name
 and `pets_home` the pets, kept apart (a cat may be a person to Home
