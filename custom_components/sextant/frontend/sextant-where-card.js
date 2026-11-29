@@ -116,12 +116,12 @@ class SextantWhereCard extends LitElement {
 
   // The confidence ring: its colour and fill, and its classes, lit (a confidence to glow) and moved (in this room
   // for less than pulse_minutes, default 5, 0 is off). Away has no Sextant confidence (GPS placed them, or nothing
-  // did): a full grey ring.
+  // did): a full purple ring, still tracked, unlike a grey silent one.
   _conf(r) {
     const pulse = this._config.pulse_minutes ?? 5;
     const moved = r.level && pulse > 0 && r.stay != null && r.stay < pulse * 60;
     return {
-      style: r.level ? `--c:${r.level.color};--p:${Math.round(r.conf * 100)}` : r.away ? "--c:var(--disabled-text-color, #bdbdbd);--p:100" : "--c:var(--divider-color);--p:0",
+      style: r.level ? `--c:${r.level.color};--p:${Math.round(r.conf * 100)}` : r.away ? "--c:var(--purple-color, #926bc7);--p:100" : "--c:var(--divider-color);--p:0",
       cls: `${r.level ? "lit" : ""} ${moved ? "moved" : ""}`,
       title: r.level ? `${r.level.label} ${Math.round(r.conf * 100)}%` : "",
     };
@@ -239,10 +239,10 @@ class SextantWhereCard extends LitElement {
   }
 
   // Glance and faces: the photo with only what a glance needs on it, a moon while a collar rests and the
-  // battery when low; the ring (faces) is the floor's colour, grey away. Glance puts the moon in the tile's corner instead,
+  // battery when low; the ring (faces) is the floor's colour, purple away. Glance puts the moon in the tile's corner instead,
   // and with conf puts the confidence as a coloured bar down the photo's left edge.
   _gface(r, ring = false, rest = true, conf = false) {
-    const fc = r.away ? "var(--disabled-text-color, #bdbdbd)" : floorColor(r.floor, this._config.floor_colors);
+    const fc = r.away ? "var(--purple-color, #926bc7)" : floorColor(r.floor, this._config.floor_colors);
     const fallback = r.pet ? html`<ha-icon icon=${classIcon(r.via) || "mdi:paw"}></ha-icon>` : r.name[0];
     const low = r.battery != null && r.battery <= LOW_BATTERY;
     const k = conf ? this._conf(r) : null;
@@ -446,7 +446,7 @@ class SextantWhereCard extends LitElement {
     .gt.big { grid-column: 1 / -1; min-height: 84px; --s: 64px; } .gt.small { gap: 10px; padding-inline-end: 8px; --s: 44px; }
     /* The photo is a square the tile's full height, flush with its left edge (the tile's corners round it). */
     .gt .gf { width: auto; height: auto; aspect-ratio: 1; max-width: 40%; } .gt .gf .av { border-radius: 0; }
-    /* Glance: the confidence as a bar down the photo's left edge, always full height, in the level's colour (grey
+    /* Glance: the confidence as a bar down the photo's left edge, always full height, in the level's colour (purple
        away); lit, it glows over the photo, and after a room change (pulse_minutes) the glow pulses. */
     .gt .gf.bar { --bw: 5px; --bc: var(--c); padding-inline-start: var(--bw); box-sizing: content-box; background: var(--bc); }
     @supports (color: color-mix(in srgb, red, blue)) { /* without color-mix the bar keeps its full colour */
