@@ -6244,7 +6244,7 @@ def _publish_spots(hass, answers, spots, hold, now):
         m = sensor.memory
         sensor.set_occupancy(m["on"], {
             "spot": key[1], "room": parents.get(key), "floor": key[0], "people": people,
-            "pets": [] if kind == "people" else a.get("pets") or [], "things": a.get("things") or [],
+            "pets": a.get("pets") or [], "things": a.get("things") or [],
             "count": max(humans, len(people)) if kind == "people" else a.get("count") or 0, "presence": a.get("presence"),
             "state": m["state"], "since": datetime.fromtimestamp(m["since"], timezone.utc).isoformat(timespec="seconds")})
 

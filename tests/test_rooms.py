@@ -923,5 +923,5 @@ def test_spot_sensors_tell_a_person_at_the_peninsula_from_the_cat(hass):
     # Alex's sensor puts Alex at the Peninsula.
     sextant._publish_spots(hass, rooms.occupancy(keys, at, PRESENCE.get, CLASSES, NAMES, {"Alex": ("Ground Floor", "Peninsula")}), keys, 0.0, 1060.0)
     assert pen_people._attr_is_on is True and pen_people._attr_extra_state_attributes["people"] == ["Alex"]
-    assert pen_people._attr_extra_state_attributes["pets"] == [] and pen_people._attr_extra_state_attributes["since"] == "1970-01-01T00:17:40+00:00"
+    assert pen_people._attr_extra_state_attributes["pets"] == ["Meg"] and pen_people._attr_extra_state_attributes["since"] == "1970-01-01T00:17:40+00:00"
     assert pen._attr_extra_state_attributes["since"] == "1970-01-01T00:16:40+00:00"   # the cat was there first
