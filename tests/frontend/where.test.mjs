@@ -65,6 +65,7 @@ test("an entry's moving_picture replaces the photo only while the collar says mo
     [{ entity: "sensor.l_sextant_pet_location", person: "person.l", moving_picture: "/local/fast.jpg" }, { entity: "sensor.l_sextant_pet_location", person: "person.l" }], NOW).map((r) => r.picture);
   assert.deepEqual(pics("shake"), ["/local/fast.jpg", "/api/image/l"]);
   assert.deepEqual(pics("fall"), ["/local/fast.jpg", "/api/image/l"]);
+  assert.deepEqual(pics("moving"), ["/local/fast.jpg", "/api/image/l"]);
   assert.deepEqual(pics("still"), ["/api/image/l", "/api/image/l"]);
   assert.deepEqual(pics(undefined), ["/api/image/l", "/api/image/l"]);
 });
