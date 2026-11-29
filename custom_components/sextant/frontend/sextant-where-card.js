@@ -234,7 +234,7 @@ class SextantWhereCard extends LitElement {
     return html`${dogs.map(dog)}${rest.length ? html`<div class="ptiles ${dogs.length ? "below" : ""}" style="--cols:${this._config.columns || 2}">${rest.map((r) => html`
       <button class="ptile" @click=${() => this._more(r.id)}><span class="face">${this._avatar(r, "xl")}${fmtStay(r.stay, true) ? html`<span class="t">${fmtStay(r.stay, true)}</span>` : nothing}</span>
         <span class="txt"><span class="n"><span class="nm">${r.name}</span>${this._act(r)}</span>
-          <span class="rline"><span class="room ${r.away ? "two" : ""}" title=${this._where(r, false)}>${where(r)}</span></span>${withChip(r)}</span></button>`)}</div>` : nothing}`;
+          <span class="rline"><span class="room two" title=${this._where(r, false)}>${where(r)}</span></span>${withChip(r)}</span></button>`)}</div>` : nothing}`;
   }
 
   // Glance and faces: the photo with only what a glance needs on it, a moon while a collar rests and the
@@ -326,7 +326,8 @@ class SextantWhereCard extends LitElement {
     /* The glow (ring_style) sits behind the ring in ::before, sized to the face so the small rings glow less. */
     .ring.lit::before { content: ""; position: absolute; inset: calc(var(--s) * -.04); border-radius: 50%; z-index: -1; }
     :host([ring="arc"]) .ring.lit::before, :host([ring="comet"]) .ring.lit::before {
-      background: conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0); filter: blur(calc(var(--s) * .1)); }
+      background: conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0); filter: blur(calc(var(--s) * .1));
+      will-change: opacity; } /* its own layer: WebKit, compositing a ring that overlaps a pulsing one, clipped the blur to this box */
     :host([ring="comet"]) .ring.lit::before { opacity: .5; }
     :host([ring="comet"]) .ring.lit { background: conic-gradient(color-mix(in srgb, var(--c) 10%, transparent), var(--c) calc(var(--p) * 1%), color-mix(in srgb, var(--c) 14%, transparent) 0); }
     /* comet's tip: a lit dot on the middle of the ring at the confidence */
