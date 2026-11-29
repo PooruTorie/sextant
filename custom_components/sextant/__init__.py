@@ -6256,11 +6256,13 @@ def _publish_classes(hass, keys, spots, rows, presence_of, classes, names, hold,
         mine = [r if scope == "room" else {**r, "zone": r.get("sub_zone")} for r in rows if classes.get(r.get("ent")) == cls]
         answers[(scope, cls)] = rooms_mod.occupancy(keys if scope == "room" else spots, mine, presence_of, classes, names,
                                                     stands_for_someone=lambda _ent: True)
+    parents = {(k["floor"], k["room"]): k["parent"] for k in spots}   # this cycle's, so a renamed room shows
     for (scope, key, cls), sensor in sensors.items():
         on, a = answers[(scope, cls)].get(key) or (False, {})
         sensor.memory = rooms_mod.settle(sensor.memory, on, now, hold)
         m = sensor.memory
-        sensor.set_occupancy(m["on"], {**sensor.place, "class": cls, "count": a.get("count") or 0, "things": a.get("things") or [],
+        place = {"spot": key[1], "room": parents.get(key)} if scope == "spot" else {"room": key[1]}
+        sensor.set_occupancy(m["on"], {**place, "floor": key[0], "class": cls, "count": a.get("count") or 0, "things": a.get("things") or [],
                                        "presence": a.get("presence"), "state": m["state"],
                                        "since": datetime.fromtimestamp(m["since"], timezone.utc).isoformat(timespec="seconds")})
 
@@ -9103,7 +9105,7 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     hass.data.pop("sextant_initialized", None)
     hass.data.pop("sextant_sensors", None)
     hass.data.pop("sextant_add_entities", None)
-    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked"):
+    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_class_sensors", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked"):
         hass.data.pop(key, None)
 
     return True

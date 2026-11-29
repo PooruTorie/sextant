@@ -149,13 +149,15 @@ class SextantClassOccupancy(SextantSpotOccupancy):
     the Peninsula keeps its lights on while its owner is placed by his watch. Made disabled: enable the ones you use."""
 
     _attr_entity_registry_enabled_default = False
-    ICONS = {"phone": ("mdi:cellphone", "mdi:cellphone-off"), "watch": ("mdi:watch", "mdi:watch-off")}
 
     def __init__(self, key, ids, room_ids, room, cls, spot):
         super().__init__(key, ids, room_ids, room, False)
-        self.icons = self.ICONS.get(cls)
-        self.place = {"spot": key[1], "room": room, "floor": key[0]} if spot else {"room": key[1], "floor": key[0]}
-        self._attr_extra_state_attributes = {**self.place, "class": cls, "count": 0, "things": []}
+        self.icons = CLASS_ICONS.get(cls)
+        place = {"spot": key[1], "room": room} if spot else {"room": key[1]}
+        self._attr_extra_state_attributes = {**place, "floor": key[0], "class": cls, "count": 0, "things": []}
+
+
+CLASS_ICONS = {"phone": ("mdi:cellphone", "mdi:cellphone-off"), "watch": ("mdi:watch", "mdi:watch-off")}
 
 
 @callback
@@ -176,19 +178,20 @@ def ensure_class_sensors(hass, layout):
             wanted[("spot", key, cls)] = (class_ids(both["all"], cls), rooms[(key[0], parents[key])], parents[key])
     for ck in [c for c in cache if c not in wanted]:
         del cache[ck]
-    uids = {ids["unique_id"] for ids, _r, _n in wanted.values()}
     ent_reg = er.async_get(hass)
-    for entry in list(ent_reg.entities.values()):
-        if (entry.platform == "sextant" and entry.entity_id.startswith("binary_sensor.") and isinstance(entry.unique_id, str)
-                and entry.unique_id.startswith(CLASS_PREFIX) and entry.unique_id not in uids):
-            ent_reg.async_remove(entry.entity_id)
     new = []
+    # Survivors follow their new ids before the sweep, so one gaining a hash keeps its registry entry (and its enabled flag).
     for ck, (ids, room_ids, room) in wanted.items():
         if cache.get(ck) is not None:
             _follow_ids(ent_reg, cache[ck], ids)
         else:
             cache[ck] = SextantClassOccupancy(ck[1], ids, room_ids, room, ck[2], ck[0] == "spot")
             new.append(cache[ck])
+    uids = {ids["unique_id"] for ids, _r, _n in wanted.values()}
+    for entry in list(ent_reg.entities.values()):
+        if (entry.platform == "sextant" and entry.entity_id.startswith("binary_sensor.") and isinstance(entry.unique_id, str)
+                and entry.unique_id.startswith(CLASS_PREFIX) and entry.unique_id not in uids):
+            ent_reg.async_remove(entry.entity_id)
     if new:
         add_entities(new, update_before_add=False)
 
