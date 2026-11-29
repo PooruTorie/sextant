@@ -21,7 +21,8 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .assist import expose
-from .rooms import HOUSE_ID, floor_ids, ids_for, people_aggregate_ids, people_ids, room_keys, spot_ids, spot_keys
+from .rooms import (CLASS_PREFIX, CLASS_SENSORS, HOUSE_ID, class_ids, floor_ids, ids_for, people_aggregate_ids, people_ids,
+                    room_keys, spot_ids, spot_keys)
 from .storage import get_layout
 
 _LOGGER = logging.getLogger(__name__)
@@ -141,6 +142,59 @@ class SextantSpotOccupancy(SextantAggregateOccupancy):
 
     async def async_added_to_hass(self):
         pass
+
+
+class SextantClassOccupancy(SextantSpotOccupancy):
+    """Whether a thing of one class (a phone, a watch) is in a room or at a spot, whoever it speaks for: a phone on
+    the Peninsula keeps its lights on while its owner is placed by his watch. Made disabled: enable the ones you use."""
+
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, key, ids, room_ids, room, cls, spot):
+        super().__init__(key, ids, room_ids, room, False)
+        self.icons = CLASS_ICONS.get(cls)
+        place = {"spot": key[1], "room": room} if spot else {"room": key[1]}
+        self._attr_extra_state_attributes = {**place, "floor": key[0], "class": cls, "count": 0, "things": []}
+
+
+CLASS_ICONS = {"phone": ("mdi:cellphone", "mdi:cellphone-off"), "watch": ("mdi:watch", "mdi:watch-off"),
+               "headphones": ("mdi:headphones", "mdi:headphones-off")}
+
+
+@callback
+def ensure_class_sensors(hass, layout):
+    """A sensor per room and per spot for each of CLASS_SENSORS (phone, watch, headphones), made and dropped with the plan's rooms and spots."""
+    cache = hass.data.get("sextant_class_sensors")
+    add_entities = hass.data.get("sextant_room_add")
+    if cache is None or add_entities is None:
+        return
+    rooms = ids_for(room_keys(layout))
+    keys = spot_keys(layout)
+    parents = {(k["floor"], k["room"]): k["parent"] for k in keys}
+    wanted = {}
+    for cls in CLASS_SENSORS:
+        for key, ids in rooms.items():
+            wanted[("room", key, cls)] = (class_ids(ids, cls), ids, key[1])
+        for key, both in spot_ids(keys).items():
+            wanted[("spot", key, cls)] = (class_ids(both["all"], cls), rooms[(key[0], parents[key])], parents[key])
+    for ck in [c for c in cache if c not in wanted]:
+        del cache[ck]
+    ent_reg = er.async_get(hass)
+    new = []
+    # Survivors follow their new ids before the sweep, so one gaining a hash keeps its registry entry (and its enabled flag).
+    for ck, (ids, room_ids, room) in wanted.items():
+        if cache.get(ck) is not None:
+            _follow_ids(ent_reg, cache[ck], ids)
+        else:
+            cache[ck] = SextantClassOccupancy(ck[1], ids, room_ids, room, ck[2], ck[0] == "spot")
+            new.append(cache[ck])
+    uids = {ids["unique_id"] for ids, _r, _n in wanted.values()}
+    for entry in list(ent_reg.entities.values()):
+        if (entry.platform == "sextant" and entry.entity_id.startswith("binary_sensor.") and isinstance(entry.unique_id, str)
+                and entry.unique_id.startswith(CLASS_PREFIX) and entry.unique_id not in uids):
+            ent_reg.async_remove(entry.entity_id)
+    if new:
+        add_entities(new, update_before_add=False)
 
 
 @callback
@@ -331,10 +385,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     hass.data.setdefault("sextant_room_people", {})
     hass.data.setdefault("sextant_aggregate_sensors", {})
     hass.data.setdefault("sextant_spot_sensors", {})
+    hass.data.setdefault("sextant_class_sensors", {})
     hass.data["sextant_room_add"] = async_add_entities
     layout = get_layout(hass)
     layout = layout if isinstance(layout, dict) else {}
     ensure_spot_sensors(hass, layout)   # before the rooms: a dropped room's device must be empty when it is pruned
+    ensure_class_sensors(hass, layout)
     prune_room_sensors(hass, layout)
     ensure_room_sensors(hass, layout)
     ensure_aggregate_sensors(hass, layout)

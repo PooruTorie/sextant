@@ -736,7 +736,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     from .persons import PERSON_SENSOR_KINDS  # noqa: PLC0415
     # Not a thing's: the people's sensors and trackers, and the rooms' occupancy.
     person_prefixes = tuple(f"{suffix}_" for suffix, _label in PERSON_SENSOR_KINDS) + ("sextant_person_tracker_",)
-    room_prefixes = ("sextant_room_occupancy_", "sextant_room_people_", "sextant_floor_occupancy_", "sextant_floor_people_occupancy_", "sextant_house_occupancy", "sextant_house_people_occupancy")
+    room_prefixes = ("sextant_room_occupancy_", "sextant_room_people_", "sextant_spot_occupancy_", "sextant_spot_people_", "sextant_class_occupancy_","sextant_floor_occupancy_", "sextant_floor_people_occupancy_", "sextant_house_occupancy", "sextant_house_people_occupancy")
     force_prefix = "sextant_room_force_"     # the rooms' force switches (switch.py)
     # The things' Release buttons (button.py), renamed or not; an untracked thing's goes in prune_sensors_for_untracked.
     release_prefix = "sextant_release_"

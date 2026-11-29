@@ -266,6 +266,20 @@ actions:
     target: { entity_id: light.peninsula_hanging_lights }
 ```
 
+The people sensors count a person once, where the thing speaking for them
+is. While your watch places you, the phone you left on the Peninsula counts
+for no one. To keep the Peninsula lights on for the phone itself, each
+room and each spot also has a phone, a watch and a headphones sensor:
+`binary_sensor.<room>_sextant_phone_occupancy` (and `_watch_occupancy`,
+`_headphones_occupancy`), and
+`binary_sensor.<spot>_sextant_spot_phone_occupancy` (and
+`_spot_watch_occupancy`, `_spot_headphones_occupancy`). Each is `on` while a
+thing of that class is there, whoever owns it and whichever thing speaks
+for them. They are made disabled, so enable the ones you use (Settings >
+Entities). Attributes: `room` (and `spot`), `floor`, `class`, `things`,
+`count`, `presence`, `state` and `since`. Like the spot sensors, they are
+held for `room_hold_secs` and are not restored over a restart.
+
 `sensor.sextant_people_home` counts the people Sextant hears in the house
 (presence `here` or `quiet`), with `home` and `away` listing them by name
 and `pets_home` the pets, kept apart (a cat may be a person to Home

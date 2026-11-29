@@ -925,3 +925,46 @@ def test_spot_sensors_tell_a_person_at_the_peninsula_from_the_cat(hass):
     assert pen_people._attr_is_on is True and pen_people._attr_extra_state_attributes["people"] == ["Alex"]
     assert pen_people._attr_extra_state_attributes["pets"] == ["Meg"] and pen_people._attr_extra_state_attributes["since"] == "1970-01-01T00:17:40+00:00"
     assert pen._attr_extra_state_attributes["since"] == "1970-01-01T00:16:40+00:00"   # the cat was there first
+
+
+def test_class_sensors_count_a_phone_whoever_it_speaks_for(hass):
+    added = _added(hass)
+    hass.data["sextant_class_sensors"] = {}
+    platform.ensure_class_sensors(hass, SPOTS)
+    assert [s.entity_id for s in added][:3] == [
+        "binary_sensor.kitchen_sextant_phone_occupancy", "binary_sensor.peninsula_sextant_spot_phone_occupancy",
+        "binary_sensor.pantry_sextant_spot_phone_occupancy"]
+    assert len(added) == 9 and all(s._attr_entity_registry_enabled_default is False for s in added)   # enabled one by one
+    sensors = hass.data["sextant_class_sensors"]
+    pen = sensors[("spot", ("Ground Floor", "Peninsula"), "phone")]
+    assert pen._attr_unique_id == "sextant_class_occupancy_spot_phone_ground_floor_peninsula"
+    assert pen._attr_name == "Peninsula Sextant Spot Phone Occupancy" and pen.icon == "mdi:cellphone-off"
+    assert pen._attr_device_info["identifiers"] == {("sextant", "room_ground_floor_kitchen")}
+    platform.ensure_class_sensors(hass, SPOTS)
+    assert len(added) == 9                                   # nothing created twice
+    # Alex's phone on the Peninsula while the watch speaks for Alex: the spot's own sensors say no one, this one says a phone.
+    rows = [{"ent": "alex_phone", "zone": "Kitchen", "floor": "Ground Floor", "sub_zone": "Peninsula"},
+            {"ent": "meg", "zone": "Kitchen", "floor": "Ground Floor", "sub_zone": "Pantry"}]
+    sextant._publish_classes(hass, rooms.room_keys(SPOTS), rooms.spot_keys(SPOTS), rows, PRESENCE.get, CLASSES, NAMES, 60.0, 1000.0)
+    kitchen = sensors[("room", ("Ground Floor", "Kitchen"), "phone")]
+    assert pen._attr_is_on is True and kitchen._attr_is_on is True
+    assert pen._attr_extra_state_attributes["things"] == ["Alex Phone"] and pen._attr_extra_state_attributes["room"] == "Kitchen"
+    assert kitchen._attr_extra_state_attributes["room"] == "Kitchen" and "spot" not in kitchen._attr_extra_state_attributes
+    assert sensors[("spot", ("Ground Floor", "Pantry"), "phone")]._attr_is_on is False       # the cat is no phone
+    assert sensors[("spot", ("Ground Floor", "Peninsula"), "watch")]._attr_is_on is False
+    # Picked up: held for the hold, then off.
+    sextant._publish_classes(hass, rooms.room_keys(SPOTS), rooms.spot_keys(SPOTS), rows[1:], PRESENCE.get, CLASSES, NAMES, 60.0, 1030.0)
+    assert pen._attr_is_on is True
+    sextant._publish_classes(hass, rooms.room_keys(SPOTS), rooms.spot_keys(SPOTS), rows[1:], PRESENCE.get, CLASSES, NAMES, 60.0, 1100.0)
+    assert pen._attr_is_on is False
+    # A dropped spot takes its class sensors with it; the room's stay.
+    from homeassistant.helpers import entity_registry as er
+    ent_reg = er.async_get(hass)
+    ent_reg.add("binary_sensor.pantry_sextant_spot_phone_occupancy", unique_id="sextant_class_occupancy_spot_phone_ground_floor_pantry")
+    ent_reg.add("binary_sensor.kitchen_sextant_phone_occupancy", unique_id="sextant_class_occupancy_room_phone_ground_floor_kitchen")
+    fewer = json.loads(json.dumps(SPOTS))
+    fewer["floor"][0]["subzones"] = fewer["floor"][0]["subzones"][:1]
+    platform.ensure_class_sensors(hass, fewer)
+    assert ("spot", ("Ground Floor", "Pantry"), "phone") not in sensors
+    assert ent_reg.async_get("binary_sensor.pantry_sextant_spot_phone_occupancy") is None
+    assert ent_reg.async_get("binary_sensor.kitchen_sextant_phone_occupancy") is not None

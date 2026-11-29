@@ -6172,10 +6172,12 @@ def _update_room_sensors(hass):
 
     # Rooms and spots come and go with the plan: only re-walked when the plan changed.
     spots = rooms_mod.spot_keys(layout)
+    keys = rooms_mod.room_keys(layout)
+    if hass.data.get("sextant_spot_keys") != spots or hass.data.get("sextant_room_keys") != keys:
+        rooms_platform.ensure_class_sensors(hass, layout)   # before the rooms, as the spots' are
     if hass.data.get("sextant_spot_keys") != spots:
         rooms_platform.ensure_spot_sensors(hass, layout)   # before the rooms: a dropped room's device must be empty when it is pruned
         hass.data["sextant_spot_keys"] = spots
-    keys = rooms_mod.room_keys(layout)
     if hass.data.get("sextant_room_keys") != keys:
         rooms_platform.prune_room_sensors(hass, layout)
         rooms_platform.ensure_room_sensors(hass, layout)
@@ -6233,6 +6235,7 @@ def _update_room_sensors(hass):
     at_spots = [{**r, "zone": r.get("sub_zone")} for r in rows]
     _publish_spots(hass, rooms_mod.occupancy(spots, at_spots, presence_of, classes, names, person_spots, stands_for_someone=counts),
                    spots, _tuning(layout, "room_hold_secs"), now)
+    _publish_classes(hass, keys, spots, rows, presence_of, classes, names, _tuning(layout, "room_hold_secs"), now)
     # Nobody owning anything publishes 0 and empty lists, not the last count.
     count, attrs = rooms_mod.people_home(presences, pet_persons)
     update_sextant_sensor_state(hass, PEOPLE_HOME_ENTITY_ID, count, attrs)
@@ -6242,6 +6245,26 @@ def _update_room_sensors(hass):
                **{k: p[k] for k in ("things", "classes") if p.get(k)}} for p in habits_mod.running_pauses(layout, time.time())]
     update_sextant_sensor_state(hass, HABIT_PAUSES_ENTITY_ID, len(pauses),
                                 {"pauses": pauses, "until": pauses[-1]["until"] if pauses else None})
+
+
+def _publish_classes(hass, keys, spots, rows, presence_of, classes, names, hold, now):
+    """Each room's and spot's phone and watch sensors: on while a thing of that class is there, whoever it
+    speaks for (a phone on the counter while its owner is placed by his watch), held for room_hold_secs like a spot."""
+    sensors = hass.data.get("sextant_class_sensors") or {}
+    answers = {}
+    for scope, cls in {(s, c) for s, _k, c in sensors}:
+        mine = [r if scope == "room" else {**r, "zone": r.get("sub_zone")} for r in rows if classes.get(r.get("ent")) == cls]
+        answers[(scope, cls)] = rooms_mod.occupancy(keys if scope == "room" else spots, mine, presence_of, classes, names,
+                                                    stands_for_someone=lambda _ent: True)
+    parents = {(k["floor"], k["room"]): k["parent"] for k in spots}   # this cycle's, so a renamed room shows
+    for (scope, key, cls), sensor in sensors.items():
+        on, a = answers[(scope, cls)].get(key) or (False, {})
+        sensor.memory = rooms_mod.settle(sensor.memory, on, now, hold)
+        m = sensor.memory
+        place = {"spot": key[1], "room": parents.get(key)} if scope == "spot" else {"room": key[1]}
+        sensor.set_occupancy(m["on"], {**place, "floor": key[0], "class": cls, "count": a.get("count") or 0, "things": a.get("things") or [],
+                                       "presence": a.get("presence"), "state": m["state"],
+                                       "since": datetime.fromtimestamp(m["since"], timezone.utc).isoformat(timespec="seconds")})
 
 
 def _publish_spots(hass, answers, spots, hold, now):
@@ -9082,7 +9105,7 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     hass.data.pop("sextant_initialized", None)
     hass.data.pop("sextant_sensors", None)
     hass.data.pop("sextant_add_entities", None)
-    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked"):
+    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_class_sensors", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked"):
         hass.data.pop(key, None)
 
     return True
