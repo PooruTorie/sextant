@@ -14,6 +14,8 @@ export const HISTORY_HOURS = 24;
 export const detailStyles = css`
   .head { display: flex; align-items: center; gap: 10px; }
   .head > div { min-width: 0; overflow-wrap: anywhere; }
+  .head.big { align-items: flex-start; gap: 14px; }   /* the sheet: a large face, everything else beside it */
+  .head.big .avatar { width: 72px; height: 72px; --mdc-icon-size: 40px; }
   img.avatar { object-fit: cover; background: none; }
   img.avatar:not(.broken) + .avatar, img.avatar.broken { display: none; }   /* the icon stands in for a photo that will not load */
   .avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
@@ -36,11 +38,11 @@ export const detailStyles = css`
 `;
 
 /** The summary's head: their photo, else a round icon (amber for a pet), the name when given, then ``body``. */
-function head(hass, pet, name, icon, body, picture = null) {
+function head(hass, pet, name, icon, body, picture = null, big = false) {
   const who = pet ? "var(--amber-color, #ffc107)" : "var(--primary-color)";
   let src = null;
   try { src = picture && hass?.hassUrl(picture); } catch (e) { /* a malformed picture URL: the icon instead */ }
-  return html`<div class="head">
+  return html`<div class=${big ? "head big" : "head"}>
       ${src ? html`<img class="avatar" src=${src} alt="" @load=${(e) => e.target.classList.remove("broken")} @error=${(e) => e.target.classList.add("broken")}>` : nothing}
       <span class="avatar" style=${`--c: ${who}`}><ha-icon icon=${icon || (pet ? "mdi:paw" : "mdi:account")}></ha-icon></span>
       <div>${name ? html`<div class="who-name" style=${`--c: ${who}`}>${name}</div>` : nothing}${body}</div>
@@ -51,7 +53,7 @@ function head(hass, pet, name, icon, body, picture = null) {
  *  facts with icons. The numbers behind "Confident" are in its tooltip, and written out under the facts when ``full``
  *  (the history sheet, where a phone has no hover). ``name`` heads it in the popup; the sheet's own title names them. */
 export function details(hass, d, pet = false, full = false, name = null, icon = null) {
-  if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`);
+  if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`, null, full);
 
   const room = d.outside ? "Outside" : d.room && d.room !== "unknown" ? d.room : "Somewhere unknown";
   const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor : null;
@@ -68,16 +70,19 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const level = shown == null ? null : confidenceLevel(Math.round(shown * 100) / 100);   // the word agrees with the rounded figure
   const why = d.conf == null ? "" : d.settled == null || pct(d.settled) === pct(d.conf) ? `Confidence ${pct(d.conf)}` : `Confidence ${pct(d.settled)} over the stay, ${pct(d.conf)} this moment`;
   const fact = (icon, text, colour, title = text) => text ? html`<span class="fact" style=${`--c: ${colour}`} title=${title}><ha-icon icon=${icon}></ha-icon>${text}</span>` : nothing;
-  return html`${head(hass, pet, name, icon || classIcon(d.thingClass), html`
+  const place = html`
         <div class="place">${room}${d.spot && !d.outside ? html`<span class="muted"> · ${d.spot}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
-        ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`, d.picture)}
-    <div class="facts">
+        ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`;
+  const facts = html`<div class="facts">
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
       ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
       ${fact(pet ? "mdi:paw" : classIcon(d.thingClass) || "mdi:cellphone", device && d.locked ? `${device} (locked)` : device, "var(--secondary-text-color)", `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
-    </div>
-    ${full && why ? html`<div class="why">${why}</div>` : nothing}`;
+    </div>`;
+  const hIcon = icon || classIcon(d.thingClass);
+  // The sheet: the facts beside the face; the hover popup is narrow, so under it.
+  return full ? head(hass, pet, name, hIcon, html`${place}${facts}${why ? html`<div class="why">${why}</div>` : nothing}`, d.picture, true)
+    : html`${head(hass, pet, name, hIcon, place, d.picture)}${facts}`;
 }
 
 class SextantHistory extends LitElement {
