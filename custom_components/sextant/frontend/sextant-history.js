@@ -15,6 +15,7 @@ export const detailStyles = css`
   .head { display: flex; align-items: center; gap: 10px; }
   .head > div { min-width: 0; overflow-wrap: anywhere; }
   img.avatar { object-fit: cover; background: none; }
+  img.avatar:not(.broken) + .avatar, img.avatar.broken { display: none; }   /* the icon stands in for a photo that will not load */
   .avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
     color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent); --mdc-icon-size: 20px; }
   .who-name { font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--c) 45%, var(--primary-text-color)); }
@@ -40,8 +41,8 @@ function head(hass, pet, name, icon, body, picture = null) {
   let src = null;
   try { src = picture && hass?.hassUrl(picture); } catch (e) { /* a malformed picture URL: the icon instead */ }
   return html`<div class="head">
-      ${src ? html`<img class="avatar" src=${src} alt="">`
-        : html`<span class="avatar" style=${`--c: ${who}`}><ha-icon icon=${icon || (pet ? "mdi:paw" : "mdi:account")}></ha-icon></span>`}
+      ${src ? html`<img class="avatar" src=${src} alt="" @load=${(e) => e.target.classList.remove("broken")} @error=${(e) => e.target.classList.add("broken")}>` : nothing}
+      <span class="avatar" style=${`--c: ${who}`}><ha-icon icon=${icon || (pet ? "mdi:paw" : "mdi:account")}></ha-icon></span>
       <div>${name ? html`<div class="who-name" style=${`--c: ${who}`}>${name}</div>` : nothing}${body}</div>
     </div>`;
 }
