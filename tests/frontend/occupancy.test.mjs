@@ -432,6 +432,7 @@ test("thingGroups puts a person's things with them, elsewhere or not heard latel
   assert.equal(thingGroups([{ slug: "x", state: st("Den", "G", "here") }], "unknown", "unknown").elsewhere.length, 1);
   assert.deepEqual(["Michelle's Purse", "Michelle S Phone", "michelle watch", "Michelle", "Shelly plug"].map((n) => ownName(n, "Michelle Coulson")),
     ["Purse", "Phone", "Watch", "Michelle", "Shelly plug"]);
+  assert.deepEqual(["iPad", "David iPad", "David's keys"].map((n) => ownName(n, "David Coulson")), ["iPad", "iPad", "Keys"]);
 });
 
 test("awaySpans finds each spell away from home, unknown ending one, and the last running to now", async () => {
