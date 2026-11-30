@@ -14,8 +14,8 @@ export const HISTORY_HOURS = 24;
 export const detailStyles = css`
   .head { display: flex; align-items: center; gap: 10px; }
   .head > div { min-width: 0; overflow-wrap: anywhere; }
-  .head.big { align-items: flex-start; gap: 14px; }   /* the sheet: a large face, everything else beside it */
-  .head.big .avatar { width: 72px; height: 72px; --mdc-icon-size: 40px; }
+  .head.big { gap: 16px; }   /* the sheet: a large face, the place and facts beside it */
+  .head.big .avatar { width: 108px; height: 108px; --mdc-icon-size: 56px; }
   img.avatar { object-fit: cover; background: none; }
   img.avatar:not(.broken) + .avatar, img.avatar.broken { display: none; }   /* the icon stands in for a photo that will not load */
   .avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
@@ -80,8 +80,8 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
       ${fact(pet ? "mdi:paw" : classIcon(d.thingClass) || "mdi:cellphone", device && d.locked ? `${device} (locked)` : device, "var(--secondary-text-color)", `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
     </div>`;
   const hIcon = icon || classIcon(d.thingClass);
-  // The sheet: the facts beside the face; the hover popup is narrow, so under it.
-  return full ? head(hass, pet, name, hIcon, html`${place}${facts}${why ? html`<div class="why">${why}</div>` : nothing}`, d.picture, true)
+  // The sheet: the facts beside the face, the confidence line under both; the hover popup is narrow, so facts under it.
+  return full ? html`${head(hass, pet, name, hIcon, html`${place}${facts}`, d.picture, true)}${why ? html`<div class="why">${why}</div>` : nothing}`
     : html`${head(hass, pet, name, hIcon, place, d.picture)}${facts}`;
 }
 
