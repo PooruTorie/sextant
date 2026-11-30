@@ -53,7 +53,7 @@ function head(hass, pet, name, icon, body, picture = null, big = false) {
  *  facts with icons. The numbers behind "Confident" are in its tooltip, and written out under the facts when ``full``
  *  (the history sheet, where a phone has no hover). ``name`` heads it in the popup; the sheet's own title names them. */
 export function details(hass, d, pet = false, full = false, name = null, icon = null) {
-  if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`);
+  if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`, null, full);
 
   const room = d.outside ? "Outside" : d.room && d.room !== "unknown" ? d.room : "Somewhere unknown";
   const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor : null;
