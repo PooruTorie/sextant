@@ -3,7 +3,7 @@
 import { LitElement, html, css, nothing } from "./lit.js";
 import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, personTime, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
+  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
 import { thingColor } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -136,14 +136,14 @@ class SextantHistory extends LitElement {
     try {
       // Home Assistant's recorder keeps every state of the room and floor sensors, and any user may read it.
       // A person's sheet reads everyone's, for who they were with.
-      const ids = [...all.flatMap((p) => [p.room, p.floor]), ...modes.map((m) => m.ent)];
+      const ids = [...all.flatMap((p) => [p.room, p.floor]), ...modes.map((m) => m.ent), ...(subject.kind === "person" ? [people[0].id] : [])];
       const r = ids.length ? await this.hass.callWS({
         type: "history/history_during_period", start_time: new Date((now - HISTORY_HOURS * 3600) * 1000).toISOString(),
         entity_ids: [...new Set(ids)], minimal_response: true, no_attributes: true, significant_changes_only: false,
       }) : {};
       if (token !== this._token) return;
       const end = Date.now() / 1000;
-      this._hist = { end, pid: subject.kind === "person" ? people[0].id : null,
+      this._hist = { end, pid: subject.kind === "person" ? people[0].id : null, away: subject.kind === "person" ? awaySpans(r?.[people[0].id], end) : [],
         people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
         modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
@@ -221,6 +221,10 @@ class SextantHistory extends LitElement {
     .lane .ln, .bar .ln { flex: none; width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--c) 45%, var(--primary-text-color)); }
     .track { position: relative; flex: 1; height: 14px; border-radius: 4px; background: var(--secondary-background-color); }
     .track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--c); }
+    .track b, .key .away { position: absolute; top: 0; bottom: 0; --h: color-mix(in srgb, var(--secondary-text-color) 65%, transparent);
+      background: repeating-linear-gradient(45deg, var(--h) 0 1px, transparent 1px 4px), repeating-linear-gradient(-45deg, var(--h) 0 1px, transparent 1px 4px); }
+    .key { display: flex; align-items: center; gap: 6px; margin: 6px 0 0 80px; font-size: 11px; color: var(--secondary-text-color); }
+    .key .away { position: relative; display: inline-block; width: 14px; height: 10px; border-radius: 2px; background-color: var(--secondary-background-color); }
     .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color); }
     .lanes + .axis { margin-left: 80px; }
     .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -258,13 +262,17 @@ class SextantHistory extends LitElement {
     if (i !== this._page) this._page = i;
   }
 
-  /** Lanes over the last hours, one per {label, c, spans}, with the time axis under them. */
-  _lanes(lanes, from, span, now) {
+  /** Lanes over the last hours, one per {label, c, spans}, with the time axis under them; ``away`` spans are
+   *  cross-hatched on every track. */
+  _lanes(lanes, from, span, now, away = []) {
+    const pos = ([a, b]) => `left: ${((Math.max(a, from) - from) / span) * 100}%; width: ${((b - Math.max(a, from)) / span) * 100}%`;
+    away = away.filter(([a, b]) => b > from);
     const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
     return html`<div class="lanes">${lanes.map((l) => { const spans = l.spans.filter(([a, b]) => b > a);
         return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.title || l.label}>${l.label}</span>
-          <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
-      <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>`;
+          <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${away.map((s) => html`<b style=${pos(s)}></b>`)}${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
+      <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>
+      ${away.length ? html`<div class="key" role="img" aria-label=${`Away: ${away.map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}`}><span class="away"></span>away</div>` : nothing}`;
   }
 
   /** Bars of time, one per {label, c, secs}, the longest full width. */
@@ -293,7 +301,7 @@ class SextantHistory extends LitElement {
     const rows = [...(fold ? t.rooms.filter((r) => !minor.includes(r)) : t.rooms).map((r) => ({ label: label(r), c, spans: r.spans, secs: r.secs })),
       ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans).sort((x, y) => x[0] - y[0]), secs: minor.reduce((n, r) => n + r.secs, 0) }] : [])];
     const pages = [
-      ["Last 24 hours", this._lanes(rows, from, span, now)],
+      ["Last 24 hours", this._lanes(rows, from, span, now, h.away)],
       ["Time by room", html`<div class="tiles"><div><b>${t.rooms.length}</b><small>${t.rooms.length === 1 ? "room" : "rooms"}</small></div>
           <div><b>${t.moves}</b><small>moves</small></div><div><b>${fmtAge(t.longest.secs)}</b><small>longest · ${t.longest.room}</small></div></div>
         <div class="lbl">Time in each room</div>${this._bars(rows)}`],
