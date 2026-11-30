@@ -221,7 +221,7 @@ class SextantHistory extends LitElement {
     .lane .ln, .bar .ln { flex: none; width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--c) 45%, var(--primary-text-color)); }
     .track { position: relative; flex: 1; height: 14px; border-radius: 4px; background: var(--secondary-background-color); }
     .track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--c); }
-    .track b, .key .away { position: absolute; top: 0; bottom: 0; --h: color-mix(in srgb, var(--secondary-text-color) 45%, transparent);
+    .track b, .key .away { position: absolute; top: 0; bottom: 0; --h: color-mix(in srgb, var(--secondary-text-color) 65%, transparent);
       background: repeating-linear-gradient(45deg, var(--h) 0 1px, transparent 1px 4px), repeating-linear-gradient(-45deg, var(--h) 0 1px, transparent 1px 4px); }
     .key { display: flex; align-items: center; gap: 6px; margin: 6px 0 0 80px; font-size: 11px; color: var(--secondary-text-color); }
     .key .away { position: relative; display: inline-block; width: 14px; height: 10px; border-radius: 2px; background-color: var(--secondary-background-color); }
@@ -272,7 +272,7 @@ class SextantHistory extends LitElement {
         return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.title || l.label}>${l.label}</span>
           <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${away.map((s) => html`<b style=${pos(s)}></b>`)}${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
       <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>
-      ${away.length ? html`<div class="key" aria-label=${`Away: ${away.map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}`}><span class="away"></span>away</div>` : nothing}`;
+      ${away.length ? html`<div class="key" role="img" aria-label=${`Away: ${away.map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}`}><span class="away"></span>away</div>` : nothing}`;
   }
 
   /** Bars of time, one per {label, c, secs}, the longest full width. */
