@@ -372,7 +372,7 @@ export function ownName(name, owner) {
   const esc = first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const rest = String(name).replace(new RegExp(`^${esc}(?:['’]s|\\s+s(?=\\s))?\\s+`, "i"), "");
   // A name with its own capitals (iPad, eBay) keeps them; "watch" becomes "Watch".
-  return !rest ? name : /[A-Z]/.test(rest) ? rest : rest[0].toUpperCase() + rest.slice(1);
+  return !rest ? name : /\p{Lu}/u.test(rest) ? rest : rest[0].toUpperCase() + rest.slice(1);
 }
 
 /** A time of day for a history row. Within the last 24 hours a clock time names one moment, so it needs no
