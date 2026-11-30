@@ -282,6 +282,41 @@ export function roomTime(people, room, floor, from, to) {
   return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours };
 }
 
+/** One person's time over [from, to] from everyone's stays (``people`` as roomTime takes it): their time in each room
+ *  (``rooms``, [{room, floor, secs, spans}] most first), how often they changed room (``moves``), their longest stay
+ *  (``longest``, {room, secs}) and who they were with (``withs``, [{name, pet, secs}] most first): the same room on
+ *  the same floor at the same time, a minute or more. Not placed is no room; Outside is one, but nobody's company. */
+export function personTime(people, name, from, to) {
+  const clip = (s) => [Math.max(s.start, from), Math.min(s.end, to)];
+  const me = (people || []).find((p) => p.name === name);
+  const mine = (me?.stays || []).filter((s) => s.room && clip(s)[1] > clip(s)[0]);
+  const rooms = new Map();
+  let longest = null, moves = 0;
+  mine.forEach((s, i) => {
+    const [a, b] = clip(s), k = `${s.floor}\n${s.room}`;
+    if (!rooms.has(k)) rooms.set(k, { room: s.room, floor: s.floor, secs: 0, spans: [] });
+    const r = rooms.get(k);
+    r.secs += b - a; r.spans.push([a, b]);
+    if (!longest || b - a > longest.secs) longest = { room: s.room, secs: b - a };
+    if (i && (s.room !== mine[i - 1].room || s.floor !== mine[i - 1].floor)) moves++;
+  });
+  const withs = [];
+  for (const p of people || []) {
+    if (p === me) continue;
+    let secs = 0;
+    for (const s of mine) {
+      if (s.room === "Outside") continue;
+      for (const o of p.stays || []) {
+        if (o.room !== s.room || o.floor !== s.floor) continue;
+        const [a, b] = clip(s), [c, d] = clip(o);
+        secs += Math.max(0, Math.min(b, d) - Math.max(a, c));
+      }
+    }
+    if (secs >= 60) withs.push({ name: p.name, pet: p.pet, secs });
+  }
+  return { rooms: [...rooms.values()].sort((x, y) => y.secs - x.secs), moves, longest, withs: withs.sort((x, y) => y.secs - x.secs) };
+}
+
 /** A room's empty spells of ``min`` seconds or more as history rows ({empty, start, end, ongoing}), newest first:
  *  the gaps between ``stays`` (the ones its timeline shows) and from the last of them to ``to``. */
 export function emptySpells(stays, to, min = SHORT_VISIT_SECS) {
