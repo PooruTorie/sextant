@@ -209,6 +209,7 @@ class SextantHistory extends LitElement {
     .face img:not(.broken) + .letter, .face img.broken { display: none; }
     /* Two charts side by side, swiped between, or picked with the pills over them. */
     .pills, .who { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
+    .who + .who { margin-top: 0; }
     .pills button, .who button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; cursor: pointer; color: var(--primary-text-color);
       border: 1px solid var(--c, var(--divider-color)); background: none; }
     .pills button.on, .who button.on { background: var(--c, var(--primary-color)); border-color: var(--c, var(--primary-color)); color: var(--text-primary-color, #fff); }
@@ -340,16 +341,19 @@ class SextantHistory extends LitElement {
     const title = s.kind === "person" ? s.label : s.kind === "room" ? s.room : s.floor;
     // A room's or floor's timeline leaves out short visits (and short modes), and a room's shows its empty spells.
     const place = s.kind !== "person", all = h?.people ? [...subjectHistory(h.people, s, Infinity), ...(h.modes || [])] : [];
-    let kept = place ? all.filter((r) => r.ongoing || r.end - r.start >= SHORT_VISIT_SECS) : all;
-    const hidden = all.length - kept.length;
-    if (s.kind === "room" && h?.people) kept = [...kept, ...emptySpells(all.filter((r) => !r.mode), h.end)];   // short visits still break an empty spell
+    // The filter: everyone, a group (":people", ":pets", ":modes", which no name can be) or one name.
+    const who = this._who, group = (r) => (r.mode ? ":modes" : r.pet ? ":pets" : ":people");
+    const picked = who ? all.filter((r) => (who[0] === ":" ? group(r) === who : !r.mode && r.name === who)) : all;
+    let kept = place ? picked.filter((r) => r.ongoing || r.end - r.start >= SHORT_VISIT_SECS) : picked;
+    const hidden = picked.length - kept.length;
+    // Empty of everyone, or of the people or the pets shown; short visits still break an empty spell.
+    if (s.kind === "room" && h?.people && (!who || who === ":people" || who === ":pets")) kept = [...kept, ...emptySpells(picked.filter((r) => !r.mode), h.end)];
     const names = [...new Set(all.filter((r) => !r.mode).map((r) => r.name))];
-    const shown = this._who ? kept.filter((r) => (this._who === "modes" ? r.mode : r.name === this._who)) : kept;
     // Joined before the limit, so a long run of one move counts every visit.
-    const rows = joinRepeats(shown.sort((a, b) => b.start - a.start)).slice(0, 100);
+    const rows = joinRepeats(kept.sort((a, b) => b.start - a.start)).slice(0, 100);
     const floors = new Set(rows.map((r) => r.floor).filter(Boolean));
     // "Michelle Great Room → Master Bedroom": the name only when the sheet is not one person's.
-    const what = (r) => r.empty ? html`<span class="to">Empty</span>` : s.kind === "room" ? (r.mode ? html`<span class="to">${r.mode}</span> on${r.count > 1
+    const what = (r) => r.empty ? html`<span class="to">${who === ":people" ? "No people" : who === ":pets" ? "No pets" : "Empty"}</span>` : s.kind === "room" ? (r.mode ? html`<span class="to">${r.mode}</span> on${r.count > 1
       ? html` <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : nothing}` : html`<b>${r.pet ? r.name : firstName(r.name)}</b> ${r.count > 1
       ? html`in and out <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : r.from ? html`in <span class="from">from ${r.from}</span>` : "in"}`)
       : r.mode ? html`<span class="from">${r.room} →</span> <span class="to">${r.mode}</span>${r.count > 1
@@ -377,11 +381,13 @@ class SextantHistory extends LitElement {
         if (groups[groups.length - 1]?.k !== k) groups.push({ k, rows: [] });
         groups[groups.length - 1].rows.push(r);
       }
-      const opts = s.kind === "room" && names.length + (h.modes?.length ? 1 : 0) > 1
-        ? [[null, "Everyone", null], ...names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]),
-          ...(h.modes?.length ? [["modes", "Modes", "var(--amber-color, #ffc107)"]] : [])] : [];
-      body = html`${opts.length ? html`<div class="who" role="group" aria-label="Show">${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
-          style=${c ? `--c: ${c}` : ""} aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>` : nothing}
+      const pets = all.some((r) => !r.mode && r.pet), people = all.some((r) => !r.mode && !r.pet);
+      const kinds = s.kind === "room" ? [[null, "Everyone", null], ...(pets && people ? [[":people", "People", null], [":pets", "Pets", null]] : []),
+        ...(h.modes?.length ? [[":modes", "Modes", "var(--amber-color, #ffc107)"]] : [])] : [];
+      const each = s.kind === "room" && names.length > 1 ? names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]) : [];
+      const chips = (opts, label) => html`<div class="who" role="group" aria-label=${label}>${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
+          style=${c ? `--c: ${c}` : ""} aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>`;
+      body = html`${kinds.length + each.length > 1 ? chips(kinds, "Show") : nothing}${each.length ? chips(each, "Show one") : nothing}
         ${groups.map((g) => html`${g.k ? html`<div class="lbl">${g.k}</div>` : nothing}<ol class="tl">${g.rows.map(ev)}</ol>`)}
         ${rows.length ? nothing : html`<div class="hint">Nothing to show.</div>`}
         ${hidden ? html`<div class="hint">${hidden} short ${hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;
