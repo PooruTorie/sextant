@@ -141,3 +141,12 @@ def test_since_tracks_changes_and_restarts():
     track = {}
     before = {"phones": {"p": True}, "phones_since": {"p": [200, False]}, "watches": {"p": False}, "watches_since": {"p": [5, False]}}
     assert wa.since(track, {"p": True}, 960, before, key="phones") == {"p": [200, False]}
+
+
+def test_ipads_and_macbooks_are_logged_beside_phones_and_watches():
+    _logged = wa._logged
+    assert _logged("device_tracker.private_ble_device_david_ipad")
+    assert _logged("device_tracker.private_ble_device_david_macbook")
+    assert _logged("device_tracker.private_ble_device_david_phone")
+    assert not _logged("device_tracker.private_ble_device_davids_backpack")
+    assert not _logged("device_tracker.david_ipad")

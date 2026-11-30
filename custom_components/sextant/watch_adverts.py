@@ -12,7 +12,8 @@ byte, which ``ni`` lists as [status, action, flags]. The unlocked flag is
 believed to be in one of these. Phones (``*phone*``) are logged too, since
 2026-11-26, to test whether an iPhone's action nibble follows its use (screen
 on 0x07, recent use 0x0B, call 0x0E, idle 0x03, driving 0x0D, per furiousMAC's
-continuity notes); on watches it does not.
+continuity notes); on watches it does not. iPads and MacBooks (``*ipad*``,
+``*macbook*``) since 2026-11-30, to see whether their Nearby Info shows lock and use too.
 The flags byte's 0x80 bit is set while the watch is on a wrist and unlocked,
 and clear when it is locked: off a wrist, on a table or its charger (tested on
 two watches 2026-11-25). ``worn_now`` reads it for persons.pick, and ``in_use_now`` an
@@ -150,7 +151,7 @@ def since(track: dict, worn_by_ent: dict, now: float, before=None, key="watches"
 
 
 def _logged(eid: str) -> bool:
-    return eid.startswith("device_tracker.private_ble_") and ("watch" in eid or "phone" in eid)
+    return eid.startswith("device_tracker.private_ble_") and any(k in eid for k in ("watch", "phone", "ipad", "macbook"))
 
 
 def setup(hass):
