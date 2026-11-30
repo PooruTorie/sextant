@@ -145,6 +145,11 @@ moves, or when the locked room has kept under a tenth of the evidence for
 twice `zone_unlock_secs`: the lock holds through jitter on a boundary, not
 through the thing being somewhere else.
 
+**A clear move.** A fix with nine tenths of its uncertainty in another room
+and `zone_clear_inset_m` in from that room's walls, for `zone_clear_secs`,
+changes the room at once: no smoothing, dwell or lock to wait out. A thing
+resting by a wall splits its evidence and stays under the rules above.
+
 **Across a restart.** A cycle's state - each thing's filter, its room and
 spot elections with their smoothed probabilities and timers, the proxy it
 is anchored to, and when it arrived where it is - is written to `.storage/sextant_runtime` every two

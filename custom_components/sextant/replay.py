@@ -20,8 +20,7 @@ import time
 import types
 
 import numpy as np
-from shapely import make_valid
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point
 
 from . import election_log
 
@@ -32,6 +31,7 @@ ROOM_KEYS = (
     "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "stationary_speed", "stationary_secs",
     "zone_lock_warmup_secs", "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs",
     "zone_anchor_inset_m", "habit_margin_gain", "motion_settle_secs", "motion_hold_secs",
+    "zone_clear_secs", "zone_clear_inset_m",
 )
 
 
@@ -52,12 +52,9 @@ def _floors(core, layout):
     for f in layout.get("floor") or []:
         polys = []
         for z in f.get("zones") or []:
-            c = z.get("cords") or []
-            if len(c) < 3:
+            p = core._zone_polygon(z)
+            if p is None:
                 continue
-            p = Polygon([(q["x"], q["y"]) for q in c])
-            if not p.is_valid:
-                p = make_valid(p)
             polys.append((z["entity_id"], p, 0.0, bool(z.get("no_go"))))
         floors[f.get("name")] = (core._FloorZones(polys), f.get("scale"))
         for rx in f.get("receivers") or []:

@@ -9,7 +9,8 @@ LAYOUT = {"floor": [{"name": "F", "scale": SCALE, "receivers": [{"entity_id": "p
     {"entity_id": "A", "cords": [{"x": 0, "y": 0}, {"x": 300, "y": 0}, {"x": 300, "y": 300}, {"x": 0, "y": 300}]},
     {"entity_id": "B", "cords": [{"x": 300, "y": 0}, {"x": 600, "y": 0}, {"x": 600, "y": 300}, {"x": 300, "y": 300}]},
 ]}], "tuning": {"zone_switch_secs": 0, "zone_switch_margin": 0.05, "zone_prob_smoothing": 1.0,
-                    "far_move_secs": 0, "far_move_margin": 0, "zone_lock_warmup_secs": 3600}}   # neither the far-move dwell nor the stationary lock
+                    "far_move_secs": 0, "far_move_margin": 0, "zone_lock_warmup_secs": 3600,
+                    "zone_clear_secs": 0}}   # no far-move dwell, stationary lock or clear-move fast path: the dwell alone
 
 
 def _rows(t0=1000.0):
@@ -33,6 +34,15 @@ def test_a_longer_dwell_replays_as_fewer_bounces_and_leaves_the_live_state_alone
     assert out["things_changed"]["cat"]["trial"] == {"switches": 0, "bounces": 0}
     assert sextant._zone_state == {}                       # ran on its own state
     assert replay.compare(sextant, LAYOUT, [], {}) == {"rows": 0}
+
+
+def test_a_room_drawn_with_a_spike_replays():
+    """Such an outline repairs to a polygon plus a stray line: the replay keeps the polygon, as the live loop does."""
+    spiked = json.loads(json.dumps(LAYOUT))
+    spiked["floor"][0]["zones"][1]["cords"][3:3] = [{"x": 650, "y": 350}, {"x": 600, "y": 300}]
+    # A dwell longer than the hops: only the clear move, which measures depth on the repaired outline, can switch.
+    out = replay.compare(sextant, spiked, _rows(), {"zone_switch_secs": 120, "zone_clear_secs": 5, "zone_clear_inset_m": 0.5})
+    assert out["rows"] == 120 and out["trial"]["switches"] > 3
 
 
 def test_load_rows_keeps_the_window_and_skips_what_cannot_be_replayed(tmp_path):
