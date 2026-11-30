@@ -14,6 +14,7 @@ export const HISTORY_HOURS = 24;
 export const detailStyles = css`
   .head { display: flex; align-items: center; gap: 10px; }
   .head > div { min-width: 0; overflow-wrap: anywhere; }
+  img.avatar { object-fit: cover; background: none; }
   .avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
     color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent); --mdc-icon-size: 20px; }
   .who-name { font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--c) 45%, var(--primary-text-color)); }
@@ -33,11 +34,14 @@ export const detailStyles = css`
   .hint { font-size: 12px; color: var(--secondary-text-color); }
 `;
 
-/** The summary's head: a round icon (amber for a pet), the name when given, then ``body``. */
-function head(pet, name, icon, body) {
+/** The summary's head: their photo, else a round icon (amber for a pet), the name when given, then ``body``. */
+function head(hass, pet, name, icon, body, picture = null) {
   const who = pet ? "var(--amber-color, #ffc107)" : "var(--primary-color)";
+  let src = null;
+  try { src = picture && hass?.hassUrl(picture); } catch (e) { /* a malformed picture URL: the icon instead */ }
   return html`<div class="head">
-      <span class="avatar" style=${`--c: ${who}`}><ha-icon icon=${icon || (pet ? "mdi:paw" : "mdi:account")}></ha-icon></span>
+      ${src ? html`<img class="avatar" src=${src} alt="">`
+        : html`<span class="avatar" style=${`--c: ${who}`}><ha-icon icon=${icon || (pet ? "mdi:paw" : "mdi:account")}></ha-icon></span>`}
       <div>${name ? html`<div class="who-name" style=${`--c: ${who}`}>${name}</div>` : nothing}${body}</div>
     </div>`;
 }
@@ -46,7 +50,7 @@ function head(pet, name, icon, body) {
  *  facts with icons. The numbers behind "Confident" are in its tooltip, and written out under the facts when ``full``
  *  (the history sheet, where a phone has no hover). ``name`` heads it in the popup; the sheet's own title names them. */
 export function details(hass, d, pet = false, full = false, name = null, icon = null) {
-  if (!d) return head(pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`);
+  if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`);
 
   const room = d.outside ? "Outside" : d.room && d.room !== "unknown" ? d.room : "Somewhere unknown";
   const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor : null;
@@ -63,9 +67,9 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const level = shown == null ? null : confidenceLevel(Math.round(shown * 100) / 100);   // the word agrees with the rounded figure
   const why = d.conf == null ? "" : d.settled == null || pct(d.settled) === pct(d.conf) ? `Confidence ${pct(d.conf)}` : `Confidence ${pct(d.settled)} over the stay, ${pct(d.conf)} this moment`;
   const fact = (icon, text, colour, title = text) => text ? html`<span class="fact" style=${`--c: ${colour}`} title=${title}><ha-icon icon=${icon}></ha-icon>${text}</span>` : nothing;
-  return html`${head(pet, name, icon || classIcon(d.thingClass), html`
+  return html`${head(hass, pet, name, icon || classIcon(d.thingClass), html`
         <div class="place">${room}${d.spot && !d.outside ? html`<span class="muted"> · ${d.spot}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
-        ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`)}
+        ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`, d.picture)}
     <div class="facts">
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
@@ -196,7 +200,7 @@ class SextantHistory extends LitElement {
         <div class="sh"><div><b>${title}</b><small>${s.kind === "room" ? `${s.floor} · ` : ""}last ${HISTORY_HOURS} hours</small></div>
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
-          ${s.kind === "person" ? html`<div class="now">${details(this.hass, d, s.pet, true)}</div>` : nothing}
+          ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}</div>` : nothing}
           ${body}
         </div>
       </dialog>`;

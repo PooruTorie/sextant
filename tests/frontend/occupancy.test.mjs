@@ -26,7 +26,7 @@ test("rooms group by floor, top floor first, with people and pets counted", () =
 test("chipDetail finds a pet's spot through its person, and a bare thing through the room's ids", async () => {
   const { chipDetail } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
   const states = {
-    "person.fry": { state: "home", attributes: { friendly_name: "Fry" } },
+    "person.fry": { state: "home", attributes: { friendly_name: "Fry", entity_picture: "/local/fry.jpg" } },
     "sensor.fry_sextant_pet_location": { state: "Meg's Cafe", attributes: { room: "Catwalk", spot: "Meg's Cafe", floor: "Second Floor", conf: 0.72, source: "ble", via: "fry_tag" } },
     "sensor.fry_tag_sextant_location": { state: "Meg's Cafe", attributes: { room: "Catwalk", spot: "Meg's Cafe", last_heard: "2026-11-18T18:30:26+00:00" } },
     "sensor.cat_tag_sextant_location": { state: "Kitchen", attributes: { room: "Kitchen", spot: null, floor: "Ground", conf: 0.5 } },
@@ -42,6 +42,7 @@ test("chipDetail finds a pet's spot through its person, and a bare thing through
   assert.equal(david.thing, null); assert.equal(david.source, "wifi"); assert.equal(david.accessPoint, "Hall AP");
   assert.equal(chipDetail(states, "Nobody", {}), null);
   assert.equal(fry.locked, false); assert.equal(david.locked, false);
+  assert.equal(fry.picture, "/local/fry.jpg"); assert.equal(david.picture, null); assert.equal(cat.picture, null);   // the sheet's photo
   // No layout (the Where card): the class comes from the sensor's via_class; a layout's class wins.
   states["sensor.fry_sextant_pet_location"].attributes.via_class = "cat";
   assert.equal(chipDetail(states, "Fry", {}).thingClass, "cat");
