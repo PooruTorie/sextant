@@ -201,8 +201,8 @@ test("trackedPeople finds each person's or pet's room and floor sensors", async 
     "person.guest": { state: "not_home", attributes: {} },
   };
   assert.deepEqual(trackedPeople(states), [
-    { name: "Meg", pet: true, room: "sensor.meg_sextant_pet_room", floor: "sensor.meg_sextant_pet_floor" },
-    { name: "Michelle", pet: false, room: "sensor.michelle_sextant_person_room", floor: "sensor.michelle_sextant_person_floor" },
+    { id: "person.meg", name: "Meg", pet: true, room: "sensor.meg_sextant_pet_room", floor: "sensor.meg_sextant_pet_floor" },
+    { id: "person.michelle", name: "Michelle", pet: false, room: "sensor.michelle_sextant_person_room", floor: "sensor.michelle_sextant_person_floor" },
   ]);
 });
 
@@ -369,4 +369,50 @@ test("roomChip finds an accented name's person entity the way Home Assistant slu
   const { roomChip } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
   const states = { "binary_sensor.r": { state: "on", attributes: { people: ["José Silva"] } }, "person.jose_silva": { attributes: { entity_picture: "/p" } } };
   assert.equal(roomChip(states, "binary_sensor.r").faces[0].picture, "/p");
+});
+
+test("roomTime merges hand-overs, counts each one's time and the minutes in each clock hour", async () => {
+  const { roomTime } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const h0 = new Date(2026, 10, 29, 20, 0, 0).getTime() / 1000;
+  const people = [
+    { name: "Michelle", stays: [{ start: h0 - 600, end: h0 + 600, room: "Den", floor: "G" }, { start: h0 + 600, end: h0 + 900, room: "Hall", floor: "G" }] },
+    { name: "David", stays: [{ start: h0 + 630, end: h0 + 1800, room: "Den", floor: "G" }, { start: h0, end: h0 + 60, room: "Den", floor: "Up" }] },
+  ];
+  const t = roomTime(people, "Den", "G", h0 - 300, h0 + 3600);
+  assert.deepEqual(t.spells, [[h0 - 300, h0 + 1800]]);   // David came in 30 s after Michelle left: one spell
+  assert.deepEqual(t.each.map((e) => [e.name, e.secs]), [["David", 1170], ["Michelle", 900]]);
+  assert.deepEqual(t.hours.map((x) => Math.round(x.min)), [5, 30]);   // 7:55-8 PM, then 8-9 PM
+  assert.equal(roomTime([], "Den", "G", 0, 100).total, 0);
+});
+
+test("emptySpells lists the gaps of 3 minutes or more, the current one marked ongoing", async () => {
+  const { emptySpells } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const stays = [{ start: 0, end: 100 }, { start: 150, end: 400 }, { start: 1000, end: 1200 }];
+  assert.deepEqual(emptySpells(stays, 2000).map((e) => [e.start, e.end, e.ongoing]), [[1200, 2000, true], [400, 1000, false]]);
+  assert.deepEqual(emptySpells([{ start: 0, end: 2000 }], 2000), []);
+});
+
+test("partOfDay heads rows by today's or yesterday's part of the day", async () => {
+  const { partOfDay } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const at = (d, h) => new Date(2026, 10, d, h, 30).getTime() / 1000, now = at(29, 21);
+  assert.deepEqual([at(29, 20), at(29, 14), at(29, 8), at(29, 2), at(28, 22), at(28, 9)].map((t) => partOfDay(t, now)),
+    ["Tonight", "This afternoon", "This morning", "After midnight", "Yesterday evening", "Yesterday morning"]);
+});
+
+test("thingGroups puts a person's things with them, elsewhere or not heard lately", async () => {
+  const { thingGroups, ownName } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const st = (room, floor, presence, spot = null) => ({ attributes: { room, floor, presence, spot, last_heard: "2026-11-29T20:00:00Z" } });
+  const g = thingGroups([
+    { slug: "phone", state: st("Great Room", "G", "here", "Couch") },
+    { slug: "purse", state: st("Kitchen", "G", "here", "Peninsula") },
+    { slug: "hall", state: st("Great Room", "Up", "here") },
+    { slug: "pods", state: st("unknown", "unknown", "quiet") },
+    { slug: "gone", state: undefined },
+  ], "Great Room", "G");
+  assert.deepEqual([g.with, g.elsewhere, g.quiet].map((l) => l.map((t) => t.slug)), [["phone"], ["purse", "hall"], ["pods", "gone"]]);
+  assert.equal(g.with[0].spot, "Couch");
+  assert.equal(g.quiet[0].room, null);
+  assert.equal(thingGroups([{ slug: "x", state: st("Den", "G", "here") }], "unknown", "unknown").elsewhere.length, 1);
+  assert.deepEqual(["Michelle's Purse", "Michelle S Phone", "michelle watch", "Michelle", "Shelly plug"].map((n) => ownName(n, "Michelle Coulson")),
+    ["Purse", "Phone", "Watch", "Michelle", "Shelly plug"]);
 });

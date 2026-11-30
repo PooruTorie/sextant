@@ -99,7 +99,7 @@ export function chipDetail(states, name, ids, classes) {
   };
 }
 
-/** The people and pets with Sextant room sensors: {name, pet, room, floor} (entity ids), by name. */
+/** The people and pets with Sextant room sensors: {id, name, pet, room, floor} (entity ids), by name. */
 export function trackedPeople(states) {
   states = states || {};
   const out = [];
@@ -108,7 +108,7 @@ export function trackedPeople(states) {
     const slug = id.slice(7);
     for (const kind of ["person", "pet"]) {
       const room = `sensor.${slug}_sextant_${kind}_room`;
-      if (states[room]) { out.push({ name: s.attributes?.friendly_name || slug, pet: kind === "pet", room, floor: `sensor.${slug}_sextant_${kind}_floor` }); break; }
+      if (states[room]) { out.push({ id, name: s.attributes?.friendly_name || slug, pet: kind === "pet", room, floor: `sensor.${slug}_sextant_${kind}_floor` }); break; }
     }
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -234,13 +234,95 @@ export function joinRepeats(rows) {
   for (const r of rows) {
     const g = out[out.length - 1];
     // The current stay stays its own row, so "now" is how long this visit has lasted.
-    if (g && !g.ongoing && !r.ongoing && g.name === r.name && g.from === r.from && g.room === r.room && g.floor === r.floor && g.mode === r.mode) {
+    if (g && !g.ongoing && !r.ongoing && !g.empty && g.name === r.name && g.from === r.from && g.room === r.room && g.floor === r.floor && g.mode === r.mode) {
       g.count += 1; g.first = r.start; g.total += r.end - r.start;
       continue;
     }
     out.push({ ...r, count: 1, first: r.start, total: r.end - r.start });
   }
   return out;
+}
+
+/** Visits shorter than this are left out of a room's or floor's timeline: passing through, or a reading that wobbled. */
+export const SHORT_VISIT_SECS = 180;
+// Stays a moment apart are a hand-over between people, not an empty room.
+const HANDOVER_SECS = 60;
+
+/** [[start, end]] spans joined where they overlap or are under ``gap`` seconds apart, oldest first. */
+export function mergeSpans(spans, gap = HANDOVER_SECS) {
+  const out = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && a - last[1] < gap) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/** A room's time over [from, to] from the people's stays (``people`` is [{name, pet, stays}]): when it was occupied
+ *  (``spells``, [[start, end]]), seconds in all (``total``), each one's seconds there (``each``, most first) and the
+ *  minutes occupied in each clock hour (``hours``, [{t, min}] oldest first). */
+export function roomTime(people, room, floor, from, to) {
+  const spans = [], each = [];
+  for (const p of people || []) {
+    let secs = 0;
+    for (const s of p.stays || []) {
+      const a = Math.max(s.start, from), b = Math.min(s.end, to);
+      if (s.room !== room || s.floor !== floor || b <= a) continue;
+      secs += b - a; spans.push([a, b]);
+    }
+    if (secs) each.push({ name: p.name, pet: p.pet, secs });
+  }
+  const spells = mergeSpans(spans);
+  // The hour ``from`` falls in, back from ``from`` itself: rebuilding it from the local clock picks the wrong
+  // one of the two 1 AMs on the night the clocks go back.
+  const d = new Date(from * 1000), hours = [];
+  for (let t = from - d.getMinutes() * 60 - d.getSeconds() - d.getMilliseconds() / 1000; t < to; t += 3600)
+    hours.push({ t, min: spells.reduce((m, [a, b]) => m + Math.max(0, Math.min(b, t + 3600) - Math.max(a, t)), 0) / 60 });
+  return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours };
+}
+
+/** A room's empty spells of ``min`` seconds or more as history rows ({empty, start, end, ongoing}), newest first:
+ *  the gaps between ``stays`` (the ones its timeline shows) and from the last of them to ``to``. */
+export function emptySpells(stays, to, min = SHORT_VISIT_SECS) {
+  const spells = mergeSpans(stays.map((s) => [s.start, s.end]));
+  return spells.map(([, b], i) => ({ empty: true, start: b, end: spells[i + 1]?.[0] ?? to, ongoing: i === spells.length - 1 }))
+    .filter((e) => e.end - e.start >= min).reverse();
+}
+
+/** The heading a timeline row sits under: "Tonight", "This afternoon", "This morning" or "After midnight", the same
+ *  for yesterday ("Yesterday evening"), and the weekday before that. */
+export function partOfDay(t, now = Date.now() / 1000) {
+  const d = new Date(t * 1000), n = new Date(now * 1000), y = new Date(n);
+  y.setDate(n.getDate() - 1);
+  const h = d.getHours(), part = h < 5 ? 0 : h < 12 ? 1 : h < 17 ? 2 : 3;
+  if (d.toDateString() === n.toDateString()) return ["After midnight", "This morning", "This afternoon", "Tonight"][part];
+  if (d.toDateString() === y.toDateString()) return ["Yesterday after midnight", "Yesterday morning", "Yesterday afternoon", "Yesterday evening"][part];
+  return d.toLocaleDateString([], { weekday: "long" });
+}
+
+/** A person's things for their sheet: ``with`` them (heard, in their room), ``elsewhere`` (heard, another room) and
+ *  ``quiet`` (not heard lately, or placed nowhere). ``things`` is [{slug, state}], each with its location sensor's
+ *  state; ``room``/``floor`` is where the person is. */
+export function thingGroups(things, room, floor) {
+  const out = { with: [], elsewhere: [], quiet: [] };
+  const known = (v) => v != null && !NOWHERE.has(String(v).toLowerCase());
+  for (const t of things || []) {
+    const a = t.state?.attributes || {}, placed = known(a.room);
+    const g = !placed || a.presence !== "here" ? out.quiet : known(room) && a.room === room && a.floor === floor ? out.with : out.elsewhere;
+    g.push({ slug: t.slug, room: placed ? a.room : null, spot: known(a.spot) ? a.spot : null, floor: a.floor,
+      since: typeof a.since === "number" ? a.since : null, heardAt: a.last_heard ? Date.parse(a.last_heard) / 1000 : null });
+  }
+  return out;
+}
+
+/** A thing's name on its owner's sheet, without the owner: "Michelle's Purse" is "Purse" under Michelle. */
+export function ownName(name, owner) {
+  const first = String(owner || "").trim().split(/\s+/)[0];
+  if (!first) return name;
+  const esc = first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rest = String(name).replace(new RegExp(`^${esc}(?:['’]s|\\s+s(?=\\s))?\\s+`, "i"), "");
+  return rest ? rest[0].toUpperCase() + rest.slice(1) : name;
 }
 
 /** A time of day for a history row. Within the last 24 hours a clock time names one moment, so it needs no

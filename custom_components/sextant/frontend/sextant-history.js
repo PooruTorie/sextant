@@ -1,9 +1,9 @@
 /** The history sheet: a person's, pet's, room's or floor's last 24 hours as a timeline, up from the bottom
  *  on a phone, a panel on the right when wide. The Occupancy tab and the Where card open it. Read only. */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES } from "./sextant-ui.js";
+import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  clockAt, confidenceLevel, firstName } from "./sextant-occupancy-data.js";
+  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
 import { thingColor } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -85,8 +85,21 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
     : html`${head(hass, pet, name, hIcon, place, d.picture)}${facts}`;
 }
 
+/** A person's or pet's round face on a room's sheet: their photo, else their initial (a paw for a pet) in their colour. */
+function face(hass, p) {
+  const pic = p.id && hass?.states?.[p.id]?.attributes?.entity_picture;
+  let src = null;
+  try { src = pic && hass?.hassUrl(pic); } catch (e) { /* a malformed picture URL: the initial instead */ }
+  return html`<span class="face" title=${p.name} style=${`--c: ${thingColor(p.name)}`}>
+      ${src ? html`<img src=${src} alt="" @load=${(e) => e.target.classList.remove("broken")} @error=${(e) => e.target.classList.add("broken")}>` : nothing}
+      <span class="letter">${p.pet ? html`<ha-icon icon="mdi:paw"></ha-icon>` : p.name.slice(0, 1).toUpperCase()}</span></span>`;
+}
+
+const hourName = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric" });
+
 class SextantHistory extends LitElement {
-  static properties = { hass: { attribute: false }, layout: { attribute: false }, _subject: { state: true }, _hist: { state: true } };
+  static properties = { hass: { attribute: false }, layout: { attribute: false }, _subject: { state: true }, _hist: { state: true },
+    _page: { state: true }, _who: { state: true } };
 
   constructor() {
     super();
@@ -98,14 +111,23 @@ class SextantHistory extends LitElement {
   async open(subject, opener = null) {
     this._opener = opener;
     this._subject = subject;
-    this._hist = null;
+    this._hist = null; this._page = 0; this._who = null;
     const token = (this._token = {});
     const all = trackedPeople(this.hass?.states);
     const people = subject.kind === "person" ? all.filter((p) => p.name === subject.name) : all;
     // A pet known only by its tag has no room sensors of its own, so no history to read.
     if (subject.kind === "person" && !people.length) { this._hist = { untracked: true }; return; }
+    // The Where card and the room chip have no layout: read it (any user may) for the rooms' modes, and for a
+    // person's things and their names.
+    let data = null;
+    if (subject.kind === "person" || !this.layout) {
+      try { data = await this.hass.callWS({ type: "sextant/layout/get" }); } catch (e) { /* no modes, no things */ }
+      if (token !== this._token) return;
+    }
+    this._data = data;
+    const layout = this.layout || data?.layout;
     // A room's or floor's sheet also shows its rooms' modes ("Eilee's Room → Sleep"), from each mode entity.
-    const modes = subject.kind === "person" ? [] : (this.layout?.floor || []).flatMap((f) => (f.zones || []).map((z) => {
+    const modes = subject.kind === "person" ? [] : (layout?.floor || []).flatMap((f) => (f.zones || []).map((z) => {
       const ent = modeEntityOf(z.mode_entity), label = typeof z.mode_label === "string" ? z.mode_label.trim().slice(0, 40) || null : null;
       return ent && z.entity_id && (subject.kind === "floor" ? f.name === subject.floor : f.name === subject.floor && z.entity_id === subject.room)
         ? { room: z.entity_id, floor: f.name, ent, label, option: /^(input_)?select\./.test(ent) } : null;
@@ -120,7 +142,8 @@ class SextantHistory extends LitElement {
       }) : {};
       if (token !== this._token) return;
       const end = Date.now() / 1000;
-      this._hist = { people: people.map((p) => ({ name: p.name, pet: p.pet, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
+      this._hist = { end, pid: subject.kind === "person" ? people[0].id : null,
+        people: people.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
         modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
@@ -129,7 +152,7 @@ class SextantHistory extends LitElement {
 
   close() {
     this.shadowRoot?.querySelector("dialog.sheet")?.close();   // while modal, the page behind it takes no focus
-    this._subject = null; this._hist = null; this._token = null;
+    this._subject = null; this._hist = null; this._token = null; this._data = null;
     if (this._opener?.isConnected) this._opener.focus();   // gone when its row changed while the sheet was open
   }
 
@@ -172,17 +195,163 @@ class SextantHistory extends LitElement {
     .ev .d { flex: none; white-space: nowrap; font-size: 12px; }
     .ev.cur .d { color: var(--primary-color); }
     .ev.nowhere .to { color: var(--secondary-text-color); font-style: italic; }
+    .lbl { margin: 14px 0 6px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--secondary-text-color); }
+    .lbl.warn { color: var(--warning-color, #ffa600); }
+    /* A room's now card: the faces of who is here, overlapping, then how long it has been occupied. */
+    .rnow { display: flex; align-items: center; gap: 14px; }
+    .rnow > div:last-child { min-width: 0; }
+    .faces { display: flex; flex: none; }
+    .face { position: relative; width: 56px; height: 56px; margin-left: -14px; border-radius: 50%; overflow: hidden; display: flex; align-items: center;
+      justify-content: center; border: 2px solid var(--card-background-color); background: var(--c); color: #fff; font-size: 22px; font-weight: 700; --mdc-icon-size: 28px; }
+    .face:first-child { margin-left: 0; }
+    .face.none { background: var(--secondary-background-color); color: var(--secondary-text-color); }
+    .face img { width: 100%; height: 100%; object-fit: cover; }
+    .face img:not(.broken) + .letter, .face img.broken { display: none; }
+    /* Two charts side by side, swiped between, or picked with the pills over them. */
+    .pills, .who { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
+    .pills button, .who button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; cursor: pointer; color: var(--primary-text-color);
+      border: 1px solid var(--c, var(--divider-color)); background: none; }
+    .pills button.on, .who button.on { background: var(--c, var(--primary-color)); border-color: var(--c, var(--primary-color)); color: var(--text-primary-color, #fff); }
+    .pages { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+    .pages::-webkit-scrollbar { display: none; }
+    .page { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; box-sizing: border-box; }
+    .lane { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+    .lane .ln, .bar .ln { flex: none; width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--c) 45%, var(--primary-text-color)); }
+    .track { position: relative; flex: 1; height: 14px; border-radius: 4px; background: var(--secondary-background-color); }
+    .track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--c); }
+    .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color); }
+    .lanes + .axis { margin-left: 80px; }
+    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .tiles div { padding: 10px; border-radius: 10px; background: var(--secondary-background-color); }
+    .tiles b { display: block; font-size: 17px; }
+    .tiles small { color: var(--secondary-text-color); font-size: 11px; }
+    .hours { display: flex; align-items: flex-end; gap: 2px; height: 64px; }
+    .hours i { flex: 1; min-height: 2px; border-radius: 2px; background: var(--divider-color); }
+    .hours i.on { background: var(--primary-color); }
+    .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+    .bar .track i { left: 0; }
+    .bar .v { flex: none; width: 52px; text-align: end; font-variant-numeric: tabular-nums; }
+    /* A person's things: those with them as chips in a green box, the rest as rows with where they are. */
+    .withbox { margin-top: 12px; padding: 10px 12px; border-radius: 12px; --c: var(--success-color, #43a047);
+      background: color-mix(in srgb, var(--c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); }
+    .withbox .lbl { margin-top: 0; color: color-mix(in srgb, var(--c) 60%, var(--primary-text-color)); }
+    .withbox .facts { margin-top: 0; }
+    .thing { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
+    .thing:last-of-type { border-bottom: 0; }
+    .thing ha-icon { flex: none; color: var(--secondary-text-color); --mdc-icon-size: 22px; }
+    .thing .n { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .thing .n small, .thing .d { display: block; font-size: 12px; color: var(--secondary-text-color); }
+    .thing .d { flex: none; display: inline; }
+    .thing.quiet ha-icon, .thing.quiet .d { color: var(--warning-color, #ffa600); }
   `];
+
+  _goPage(i) {
+    const el = this.shadowRoot?.querySelector(".pages");
+    el?.scrollTo({ left: i * el.clientWidth, behavior: "smooth" });
+    this._page = i;
+  }
+
+  _onPages(e) {
+    const el = e.currentTarget, i = Math.round(Math.abs(el.scrollLeft) / (el.clientWidth || 1));
+    if (i !== this._page) this._page = i;
+  }
+
+  /** A room's sheet over its timeline: who is here now and since when, then its last 24 hours as lanes (each one's
+   *  stays, and its modes) or as time here, a swipe apart. */
+  _room(s, h, now) {
+    const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
+    const t = roomTime(h.people, s.room, s.floor, from, end);
+    const inRoom = (x) => x.room === s.room && x.floor === s.floor;
+    // Who is here now from the live room sensors, so the card keeps up while the sheet stays open.
+    const st = this.hass?.states || {};
+    const here = h.people.filter((p) => st[p.roomEnt]?.state === s.room && st[p.floorEnt]?.state === s.floor);
+    if (!t.spells.length && !here.length) return nothing;
+    const last = t.spells[t.spells.length - 1], mode = (h.modes || []).find((m) => m.ongoing);
+    // Still in the spell the history ended in, or come in since; left since, it has been empty about that long.
+    const ongoing = last && end - last[1] < 60;
+    const since = here.length ? (ongoing ? last[0] : end) : ongoing ? end : last[1];
+    const who = (p) => (p.pet ? p.name : firstName(p.name));
+    const visits = subjectHistory(h.people, s, Infinity).length;
+    const clip = (a, b) => [Math.max(a, from), Math.min(b, end)];
+    const modeSecs = {};
+    for (const m of h.modes || []) { const [a, b] = clip(m.start, m.end); if (b > a) modeSecs[m.mode] = (modeSecs[m.mode] || 0) + b - a; }
+    const amber = "var(--amber-color, #ffc107)";
+    const lanes = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name),
+        spans: (h.people.find((p) => p.name === e.name)?.stays || []).filter(inRoom).map((x) => clip(x.start, x.end)) })),
+      ...Object.keys(modeSecs).map((m) => ({ label: m, c: amber, spans: (h.modes || []).filter((x) => x.mode === m).map((x) => clip(x.start, x.end)) }))];
+    const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
+      ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
+    const most = Math.max(...bars.map((b) => b.secs), 1);
+    const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
+    const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
+    const pages = [
+      html`<div class="lanes">${lanes.map((l) => html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln">${l.label}</span>
+          <span class="track" role="img" aria-label=${`${l.label}: ${l.spans.filter(([a, b]) => b > a).map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${l.spans.filter(([a, b]) => b > a).map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`)}</div>
+        <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>`,
+      html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
+          <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
+        <div class="lbl">Minutes occupied, by hour</div>
+        <div class="hours">${t.hours.map((x) => html`<i class=${x.min ? "on" : ""} title=${`${hourName(x.t)}: ${Math.round(x.min)} min`} style=${`height: ${(x.min / 60) * 100}%`}></i>`)}</div>
+        <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
+        <div class="lbl">Time here</div>
+        ${bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln">${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
+          <span class="v">${fmtAge(b.secs)}</span></div>`)}`,
+    ];
+    // Four faces fit a narrow phone beside the text; more are a count.
+    const faces = here.length > 4 ? [...here.slice(0, 3).map((p) => face(this.hass, p)), html`<span class="face none">+${here.length - 3}</span>`]
+      : here.map((p) => face(this.hass, p));
+    return html`<div class="now rnow">
+        <div class="faces">${here.length ? faces : html`<span class="face none"><ha-icon icon="mdi:door-open"></ha-icon></span>`}</div>
+        <div><div class="place">${here.length ? "Occupied" : "Empty"} ${fmtAge(now - since)}</div>
+          <div class="floorname">${here.length ? `${here.map(who).join(", ")} · ` : ""}since ${clockAt(since, now)}</div>
+          <div class="facts">${mode ? html`<span class="fact" style=${`--c: ${amber}`}><ha-icon icon="mdi:tune-variant"></ha-icon>${mode.mode}</span>` : nothing}
+            <span class="fact" style="--c: var(--primary-color)"><ha-icon icon="mdi:account-group"></ha-icon>${t.each.length} here today</span></div></div>
+      </div>
+      <div class="pills" role="group" aria-label="Charts">${["Last 24 hours", "Time here"].map((l, i) => html`<button class=${this._page === i ? "on" : ""}
+          aria-pressed=${this._page === i ? "true" : "false"} @click=${() => this._goPage(i)}>${l}</button>`)}</div>
+      <div class="pages" @scroll=${this._onPages}>${pages.map((pg, i) => html`<section class="page" aria-label=${["Last 24 hours", "Time here"][i]}>${pg}</section>`)}</div>`;
+  }
+
+  /** A person's things, as their sheet lists them: with them, elsewhere (maybe on purpose), and not heard lately. */
+  _things(s, h, d) {
+    const layout = this._data?.layout || this.layout, owners = layout?.thing_owners || {}, states = this.hass?.states || {};
+    const mine = Object.entries(owners).filter(([, p]) => p === h.pid).map(([slug]) => ({ slug, state: states[`sensor.${slug}_sextant_location`] }));
+    if (!mine.length) return nothing;
+    const g = thingGroups(mine, d?.outside ? null : d?.room, d?.floor), first = firstName(s.name);
+    const name = (t) => ownName(thingName(this._data, t.slug), s.name);
+    const icon = (t) => classIcon(layout?.thing_classes?.[t.slug]) || "mdi:tag-outline";
+    const place = (t) => (t.spot ? `${t.room} · ${t.spot}` : t.room);
+    const now = Date.now() / 1000;
+    return html`
+      ${g.with.length ? html`<div class="withbox"><div class="lbl">With ${first} · ${d.room}</div><div class="facts">${g.with.map((t) => html`<span class="fact"
+          title=${place(t)}><ha-icon icon=${icon(t)}></ha-icon>${name(t)}</span>`)}</div></div>` : nothing}
+      ${g.elsewhere.length ? html`<div class="lbl">Elsewhere · ${g.elsewhere.length}</div>${g.elsewhere.map((t) => html`<div class="thing">
+          <ha-icon icon=${icon(t)}></ha-icon><span class="n">${name(t)}<small>${place(t)}</small></span>
+          ${t.since ? html`<span class="d">since ${clockAt(t.since, now)}</span>` : nothing}</div>`)}` : nothing}
+      ${g.quiet.length ? html`<div class="lbl warn">Not heard lately · ${g.quiet.length}</div>${g.quiet.map((t) => html`<div class="thing quiet">
+          <ha-icon icon=${icon(t)}></ha-icon><span class="n">${name(t)}<small>${t.room ? `last in ${place(t)}` : "not placed"}</small></span>
+          ${t.heardAt ? html`<span class="d">${fmtAge(now - t.heardAt)}</span>` : nothing}</div>`)}` : nothing}`;
+  }
 
   render() {
     const s = this._subject, h = this._hist, now = Date.now() / 1000;
     if (!s) return nothing;
     const title = s.kind === "person" ? s.label : s.kind === "room" ? s.room : s.floor;
+    // A room's or floor's timeline leaves out short visits (and short modes), and a room's shows its empty spells.
+    const place = s.kind !== "person", all = h?.people ? [...subjectHistory(h.people, s, Infinity), ...(h.modes || [])] : [];
+    let kept = place ? all.filter((r) => r.ongoing || r.end - r.start >= SHORT_VISIT_SECS) : all;
+    const hidden = all.length - kept.length;
+    if (s.kind === "room" && h?.people) kept = [...kept, ...emptySpells(kept.filter((r) => !r.mode), h.end)];
+    const names = [...new Set(all.filter((r) => !r.mode).map((r) => r.name))];
+    const shown = this._who ? kept.filter((r) => (this._who === "modes" ? r.mode : r.name === this._who)) : kept;
     // Joined before the limit, so a long run of one move counts every visit.
-    const rows = h?.people ? joinRepeats([...subjectHistory(h.people, s, Infinity), ...(h.modes || [])].sort((a, b) => b.start - a.start)).slice(0, 100) : [];
+    const rows = joinRepeats(shown.sort((a, b) => b.start - a.start)).slice(0, 100);
     const floors = new Set(rows.map((r) => r.floor).filter(Boolean));
     // "Michelle Great Room → Master Bedroom": the name only when the sheet is not one person's.
-    const what = (r) => r.mode ? html`<span class="from">${r.room} →</span> <span class="to">${r.mode}</span>${r.count > 1
+    const what = (r) => r.empty ? html`<span class="to">Empty</span>` : s.kind === "room" ? (r.mode ? html`<span class="to">${r.mode}</span> on${r.count > 1
+      ? html` <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : nothing}` : html`<b>${r.pet ? r.name : firstName(r.name)}</b> ${r.count > 1
+      ? html`in and out <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : r.from ? html`in <span class="from">from ${r.from}</span>` : "in"}`)
+      : r.mode ? html`<span class="from">${r.room} →</span> <span class="to">${r.mode}</span>${r.count > 1
       ? html` <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : nothing}` : html`${s.kind === "person" ? nothing : html`<b>${r.pet ? r.name : firstName(r.name)}</b> `}${r.from
       ? html`<span class="from">${r.from} →</span> ` : nothing}<span class="to">${r.room || "Not placed"}</span>${s.kind === "person" && floors.size > 1 && r.floor ? html` <small>· ${r.floor}</small>` : nothing}${r.count > 1
       ? html` <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : nothing}`;
@@ -190,15 +359,32 @@ class SextantHistory extends LitElement {
     if (!h) body = html`<div class="hint">Loading…</div>`;
     else if (h.error) body = html`<div class="hint">History is not available (${h.error}). It comes from Home Assistant's recorder, so the people's and pets' room and floor sensors need to be recorded.</div>`;
     else if (h.untracked) body = html`<div class="hint">Sextant keeps no room history for ${title}: only people and pets with a person entity have one.</div>`;
-    else if (!rows.length) body = html`<div class="hint">${s.kind === "person" ? "No history" : "Nobody"} in the last ${HISTORY_HOURS} hours.</div>`;
-    else body = html`<ol class="tl">${rows.map((r) => {
-      const cur = r.ongoing;
-      // Each one's dot in the colour the map gives their name, so a room's list shows who is who at a glance.
-      return html`<li class="ev ${cur ? "cur" : ""} ${r.room ? "" : "nowhere"}" style=${`--who: ${r.mode ? "var(--amber-color, #ffc107)" : thingColor(r.name)}`}>
-        <span class="t">${clockAt(r.start, now)}</span>
-        <span class="what">${what(r)}</span>
-        <span class="d" title=${r.count > 1 ? "Time there in all" : ""}>${cur ? `now · ${fmtAge(now - r.start)}` : fmtAge(r.total)}</span></li>`;
-    })}</ol>`;
+    else if (!all.length) body = html`<div class="hint">${s.kind === "person" ? "No history" : "Nobody"} in the last ${HISTORY_HOURS} hours.</div>`;
+    else {
+      const ev = (r) => {
+        const cur = r.ongoing;
+        // Each one's dot in the colour the map gives their name, so a room's list shows who is who at a glance.
+        return html`<li class="ev ${cur ? "cur" : ""} ${r.room || r.mode ? "" : "nowhere"}" style=${`--who: ${r.mode ? "var(--amber-color, #ffc107)" : thingColor(r.name)}`}>
+          <span class="t">${clockAt(r.start, now)}</span>
+          <span class="what">${what(r)}</span>
+          <span class="d" title=${r.count > 1 ? "Time there in all" : ""}>${cur ? `now · ${fmtAge(now - r.start)}` : fmtAge(r.total)}</span></li>`;
+      };
+      // A room's or floor's rows under "Tonight", "This afternoon" and so on.
+      const groups = [];
+      for (const r of rows) {
+        const k = place ? partOfDay(r.start, now) : "";
+        if (groups[groups.length - 1]?.k !== k) groups.push({ k, rows: [] });
+        groups[groups.length - 1].rows.push(r);
+      }
+      const opts = s.kind === "room" && names.length + (h.modes?.length ? 1 : 0) > 1
+        ? [[null, "Everyone", null], ...names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]),
+          ...(h.modes?.length ? [["modes", "Modes", "var(--amber-color, #ffc107)"]] : [])] : [];
+      body = html`${opts.length ? html`<div class="who" role="group" aria-label="Show">${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
+          style=${c ? `--c: ${c}` : ""} aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>` : nothing}
+        ${groups.map((g) => html`${g.k ? html`<div class="lbl">${g.k}</div>` : nothing}<ol class="tl">${g.rows.map(ev)}</ol>`)}
+        ${rows.length ? nothing : html`<div class="hint">Nothing to show.</div>`}
+        ${hidden ? html`<div class="hint">${hidden} short ${hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;
+    }
     const d = s.kind === "person" ? chipDetail(this.hass?.states, s.name, s.ids, this.layout?.thing_classes) : null;
     return html`<dialog class="sheet" aria-label=${`${title}: history`}
         @cancel=${(e) => { e.preventDefault(); this.close(); }}
@@ -206,7 +392,8 @@ class SextantHistory extends LitElement {
         <div class="sh"><div><b>${title}</b><small>${s.kind === "room" ? `${s.floor} · ` : ""}last ${HISTORY_HOURS} hours</small></div>
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
-          ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}</div>` : nothing}
+          ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
+          ${s.kind === "room" && h?.people ? this._room(s, h, now) : nothing}
           ${body}
         </div>
       </dialog>`;
