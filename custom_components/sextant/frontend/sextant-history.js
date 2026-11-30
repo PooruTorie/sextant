@@ -315,7 +315,8 @@ class SextantHistory extends LitElement {
   /** A person's things, as their sheet lists them: with them, elsewhere (maybe on purpose), and not heard lately. */
   _things(s, h, d) {
     const layout = this._data?.layout || this.layout, owners = layout?.thing_owners || {}, states = this.hass?.states || {};
-    const mine = Object.entries(owners).filter(([, p]) => p === h.pid).map(([slug]) => ({ slug, state: states[`sensor.${slug}_sextant_location`] }));
+    // A pet's own tag has the pet's slug: it is the pet, not something with it.
+    const mine = Object.entries(owners).filter(([slug, p]) => p === h.pid && p !== `person.${slug}`).map(([slug]) => ({ slug, state: states[`sensor.${slug}_sextant_location`] }));
     if (!mine.length) return nothing;
     const g = thingGroups(mine, d?.outside ? null : d?.room, d?.floor), first = firstName(s.name);
     const name = (t) => ownName(thingName(this._data, t.slug), s.name);
@@ -364,7 +365,7 @@ class SextantHistory extends LitElement {
       const ev = (r) => {
         const cur = r.ongoing;
         // Each one's dot in the colour the map gives their name, so a room's list shows who is who at a glance.
-        return html`<li class="ev ${cur ? "cur" : ""} ${r.room || r.mode ? "" : "nowhere"}" style=${`--who: ${r.mode ? "var(--amber-color, #ffc107)" : thingColor(r.name)}`}>
+        return html`<li class="ev ${cur ? "cur" : ""} ${r.room || r.mode ? "" : "nowhere"}" style=${`--who: ${r.mode ? "var(--amber-color, #ffc107)" : r.empty ? "var(--divider-color, #888)" : thingColor(r.name)}`}>
           <span class="t">${clockAt(r.start, now)}</span>
           <span class="what">${what(r)}</span>
           <span class="d" title=${r.count > 1 ? "Time there in all" : ""}>${cur ? `now · ${fmtAge(now - r.start)}` : fmtAge(r.total)}</span></li>`;
