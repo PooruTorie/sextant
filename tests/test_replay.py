@@ -40,7 +40,8 @@ def test_a_room_drawn_with_a_spike_replays():
     """Such an outline repairs to a polygon plus a stray line: the replay keeps the polygon, as the live loop does."""
     spiked = json.loads(json.dumps(LAYOUT))
     spiked["floor"][0]["zones"][1]["cords"][3:3] = [{"x": 650, "y": 350}, {"x": 600, "y": 300}]
-    out = replay.compare(sextant, spiked, _rows(), {"zone_clear_secs": 5, "zone_clear_inset_m": 0.5})
+    # A dwell longer than the hops: only the clear move, which measures depth on the repaired outline, can switch.
+    out = replay.compare(sextant, spiked, _rows(), {"zone_switch_secs": 120, "zone_clear_secs": 5, "zone_clear_inset_m": 0.5})
     assert out["rows"] == 120 and out["trial"]["switches"] > 3
 
 

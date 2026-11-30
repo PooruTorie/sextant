@@ -761,7 +761,7 @@ def _new_zone_state(floor_name, now):
         "floor": floor_name, "zone": None, "since": now, "probs": {},
         "challenge": None, "still_since": None, "moving_since": None,
         "away_since": None, "outvoted_since": None, "locked": False, "born": now,
-        "probs_at": None,
+        "probs_at": None, "clear": None,
     }
 
 
@@ -5081,7 +5081,7 @@ async def _restore_runtime(hass):
     for entity, state in back["zone"].items():
         # Filled out against the live shape: a key the snapshot predates (or
         # never carried) has to read as "no value", not raise mid-election.
-        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state}
+        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None}   # downtime is not dwell
     for entity, state in back["spot"].items():
         # The election stores its answer as a tuple; JSON made it a list.
         value = state.get("value")
@@ -7204,7 +7204,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             st["probs"] = {az: 1.0}
-            st.update(zone=az, since=now, challenge=None, locked=False,
+            st.update(zone=az, since=now, challenge=None, locked=False, clear=None,
                       still_since=None, away_since=None, outvoted_since=None)
             _habits_last[entity] = now
             return az, False, speed
@@ -7216,10 +7216,11 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     cz = None
     if clear_secs > 0 and shares and not hold and not still and incumbent != home:
         top = max(shares, key=shares.get)
+        depth = _inset_m(zone_polys, top, center, scale)   # 0 outside the room: samples out of every room vote for the nearest
         if (top != incumbent and top not in closed and shares[top] >= ZONE_CLEAR_SHARE
-                and _inset_m(zone_polys, top, center, scale) >= _tuning(layout, "zone_clear_inset_m")):
+                and depth > 0 and depth >= _tuning(layout, "zone_clear_inset_m")):
             cz = top
-    clear = st.get("clear")
+    clear = st["clear"]
     st["clear"] = clear = None if cz is None else clear if clear and clear[0] == cz else (cz, now)
     if clear and now - clear[1] >= clear_secs:
         st["probs"] = {cz: 1.0}
@@ -7324,7 +7325,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     else:
         since = challenge_since if challenge_since is not None else now
     if now - since >= dwell and not hold:
-        st.update(zone=best, since=now, challenge=None, locked=False)
+        st.update(zone=best, since=now, challenge=None, locked=False, clear=None)
         return best, False, speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
@@ -7790,6 +7791,28 @@ def _snap_geometry(zone_polys):
     return valid, nogo_union
 
 
+def _zone_polygon(zone):
+    """A room's outline as a polygon, or None when it encloses nothing."""
+    coords = zone.get("cords") or []
+    if len(coords) < 3:
+        return None
+    if not zone.get("poly") and len(coords) == 4:
+        # A legacy rectangle's corners were stored in scan order: sorted round the centroid so they do not cross.
+        # Drawn polygons (poly: true) keep their order - the sort would corrupt a concave shape.
+        cx, cy = (sum(c[k] for c in coords) / 4 for k in ("x", "y"))
+        coords = sorted(coords, key=lambda c: math.atan2(c["y"] - cy, c["x"] - cx))
+    polygon = Polygon([(coord["x"], coord["y"]) for coord in coords])
+    if polygon.is_valid:
+        return polygon
+    # Self-intersecting drawing; make_valid keeps every lobe (buffer(0) can
+    # drop one). Keep only the areal parts of the repair.
+    repaired = shapely_make_valid(polygon) if shapely_make_valid else polygon.buffer(0)
+    if repaired.geom_type == "GeometryCollection":
+        parts = [g for g in repaired.geoms if g.geom_type in ("Polygon", "MultiPolygon")]
+        repaired = unary_union(parts) if parts else None
+    return None if repaired is None or repaired.is_empty else repaired
+
+
 class _FloorZones(list):
     """A floor's (zone_id, polygon, buffer_size, no_go) tuples, plus the
     geometry the per-cycle lookups derive from them, built once per layout
@@ -7843,52 +7866,16 @@ def _floor_zone_polygons(hass, data, entity, floor_name):
 
     buffer_percent = 0.05  # set to 5%
 
-    def order_zone_points(coords):
-        """Order polygon points clockwise around centroid to avoid self-intersections.
-
-        Only for legacy rectangle zones, whose four corners were stored in
-        scan order. Polygon zones (poly: true) keep their drawn order — a
-        centroid sort would corrupt concave shapes.
-        """
-        if len(coords) < 3:
-            return coords
-        center_x = sum(coord["x"] for coord in coords) / len(coords)
-        center_y = sum(coord["y"] for coord in coords) / len(coords)
-        return sorted(
-            coords,
-            key=lambda coord: np.arctan2(coord["y"] - center_y, coord["x"] - center_x)
-        )
-
     results, doors = [], {}
     for entity_data in data:
         if entity_data["entity"] == entity:
             for floor in entity_data["data"]["floor"]:
                 if floor["name"] == floor_name:
                     for zone in floor["zones"]:
-                        coords = zone.get("cords") or []
-                        if len(coords) < 3:
+                        polygon = _zone_polygon(zone)
+                        if polygon is None:
                             continue
-                        if not zone.get("poly") and len(coords) == 4:
-                            coords = order_zone_points(coords)
-                        polygon = Polygon([(coord["x"], coord["y"]) for coord in coords])
-                        if not polygon.is_valid:
-                            # Self-intersecting drawing; make_valid keeps every
-                            # lobe (buffer(0) can drop one). Keep only the
-                            # areal parts of the repair.
-                            repaired = (
-                                shapely_make_valid(polygon)
-                                if shapely_make_valid
-                                else polygon.buffer(0)
-                            )
-                            if repaired.geom_type == "GeometryCollection":
-                                parts = [
-                                    g for g in repaired.geoms
-                                    if g.geom_type in ("Polygon", "MultiPolygon")
-                                ]
-                                repaired = unary_union(parts) if parts else None
-                            if repaired is None or repaired.is_empty:
-                                continue
-                            polygon = repaired
+                        coords = zone["cords"]
                         xs = [coord["x"] for coord in coords]
                         ys = [coord["y"] for coord in coords]
                         width = max(xs) - min(xs)

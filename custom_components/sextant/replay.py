@@ -20,9 +20,7 @@ import time
 import types
 
 import numpy as np
-from shapely import make_valid
-from shapely.ops import unary_union
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point
 
 from . import election_log
 
@@ -54,14 +52,9 @@ def _floors(core, layout):
     for f in layout.get("floor") or []:
         polys = []
         for z in f.get("zones") or []:
-            c = z.get("cords") or []
-            if len(c) < 3:
+            p = core._zone_polygon(z)
+            if p is None:
                 continue
-            p = Polygon([(q["x"], q["y"]) for q in c])
-            if not p.is_valid:
-                p = make_valid(p)
-                if p.geom_type == "GeometryCollection":   # as the live loop: the areal parts only
-                    p = unary_union([g for g in p.geoms if g.geom_type in ("Polygon", "MultiPolygon")])
             polys.append((z["entity_id"], p, 0.0, bool(z.get("no_go"))))
         floors[f.get("name")] = (core._FloorZones(polys), f.get("scale"))
         for rx in f.get("receivers") or []:
