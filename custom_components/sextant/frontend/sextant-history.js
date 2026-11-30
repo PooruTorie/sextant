@@ -291,7 +291,7 @@ class SextantHistory extends LitElement {
     // Rooms they were in under 20 minutes in all share one "Other" lane and bar, when there are two or more.
     const minor = t.rooms.filter((r) => r.secs < 20 * 60), fold = minor.length > 1;
     const rows = [...(fold ? t.rooms.filter((r) => !minor.includes(r)) : t.rooms).map((r) => ({ label: label(r), c, spans: r.spans, secs: r.secs })),
-      ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans), secs: minor.reduce((n, r) => n + r.secs, 0) }] : [])];
+      ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans).sort((x, y) => x[0] - y[0]), secs: minor.reduce((n, r) => n + r.secs, 0) }] : [])];
     const pages = [
       ["Last 24 hours", this._lanes(rows, from, span, now)],
       ["Time by room", html`<div class="tiles"><div><b>${t.rooms.length}</b><small>${t.rooms.length === 1 ? "room" : "rooms"}</small></div>
