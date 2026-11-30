@@ -105,10 +105,12 @@ def test_setup_and_unload_round_trip(tmp_path, monkeypatch):
     assert run(sextant.async_setup(hass, {})) is True
     assert len(hass.http.views) == 6 and len(hass.data["_ws_commands"]) == len(handlers) + 1
 
+    hass.data["sextant_trackers"], hass.data["sextant_tracker_add"] = {"jack": object()}, object()   # as the tracker platform leaves them
     assert run(sextant.async_unload_entry(hass, entry)) is True
     assert entry.unloaded == [["sensor", "binary_sensor", "switch", "device_tracker", "button"]] and len(entry.on_unload) == 2   # the options listener and the Marketplace repair listener
     assert hass.tasks[-1].cancelled and hass.tasks[-2].cancelled
-    for key in ("sextant_initialized", "sextant_sensors", "sextant_add_entities", "sextant_update_task", "sextant_radar_task"):
+    for key in ("sextant_initialized", "sextant_sensors", "sextant_add_entities", "sextant_update_task", "sextant_radar_task",
+                "sextant_trackers", "sextant_tracker_add"):
         assert key not in hass.data
 
     # And it comes back after an unload (a reload from the options flow).

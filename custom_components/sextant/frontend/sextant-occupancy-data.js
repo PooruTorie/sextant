@@ -119,12 +119,12 @@ const NOWHERE = new Set(["unknown", "unavailable", "", "none"]);
 const changes = (rows) => (rows || []).map((r) => ({ t: r.lc ?? r.lu, v: NOWHERE.has(String(r.s ?? "").toLowerCase()) ? null : r.s })).filter((r) => typeof r.t === "number");
 
 /** The spans [[start, end]] a person was away, from the history rows of their person entity: any state but
- *  home (a zone or not_home). Unknown and unavailable (a restart) change nothing. The last span runs to ``now``. */
+ *  home (a zone or not_home). Unknown and unavailable are not away: a restart leaves a gap of seconds, and
+ *  a tracker that is down may hide that they came home. The last span runs to ``now``. */
 export function awaySpans(rows, now) {
   const out = [];
   for (const r of changes(rows)) {
-    if (r.v === null) continue;
-    const away = r.v !== "home", last = out[out.length - 1];
+    const away = r.v !== null && r.v !== "home", last = out[out.length - 1];
     if (away && !(last && last[1] === null)) out.push([r.t, null]);
     else if (!away && last && last[1] === null) last[1] = r.t;
   }

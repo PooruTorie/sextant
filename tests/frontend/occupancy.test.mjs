@@ -434,10 +434,10 @@ test("thingGroups puts a person's things with them, elsewhere or not heard latel
     ["Purse", "Phone", "Watch", "Michelle", "Shelly plug"]);
 });
 
-test("awaySpans finds each spell away from home, a restart changing nothing, and the last running to now", async () => {
+test("awaySpans finds each spell away from home, unknown ending one, and the last running to now", async () => {
   const { awaySpans } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
   const rows = [{ s: "home", lu: 0 }, { s: "not_home", lu: 100 }, { s: "School", lu: 150 }, { s: "home", lu: 300 },
     { s: "unavailable", lu: 400 }, { s: "not_home", lu: 500 }, { s: "unavailable", lu: 600 }, { s: "not_home", lu: 620 }];
-  assert.deepEqual(awaySpans(rows, 900), [[100, 300], [500, 900]]);
+  assert.deepEqual(awaySpans(rows, 900), [[100, 300], [500, 600], [620, 900]]);
   assert.deepEqual(awaySpans(undefined, 900), []);
 });
