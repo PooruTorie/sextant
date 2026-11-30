@@ -2739,6 +2739,29 @@ def test_an_anchor_moves_the_room_at_once_even_through_a_lock():
     assert elect(450, 64.0)[0] == "Office"                              # anchor gone: the shares carry it
 
 
+def test_a_fix_clearly_in_another_room_moves_the_room_without_waiting_out_the_lock():
+    """Whole uncertainty in the next room and well in from its walls, for zone_clear_secs: switch, lock or not."""
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+
+    def run(x, hold=False, **tuning):
+        sextant._zone_state.clear()
+        lay = {"tuning": {"zone_lock_warmup_secs": 0.0, **tuning}}
+
+        def elect(px, t, hold=False):
+            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
+                                       rooms, 100.0, lay, now=float(t), hold=hold)
+        for t in range(0, 65, 5):
+            assert elect(200, t)[0] == "Kitchen"
+        assert elect(200, 65)[1] is True                       # settled: locked
+        return [elect(x, t, hold)[:2] for t in (70, 75, 81)]
+
+    assert run(600) == [("Kitchen", True), ("Kitchen", True), ("Den", False)]   # 2 m inside the Den for 10 s
+    assert run(600, zone_clear_secs=0)[-1] == ("Kitchen", True)                  # off: the lock's own 30 s
+    assert run(440)[-1][0] == "Kitchen"                                          # 0.4 m in: by the wall, the usual rules
+    assert run(600, hold=True)[-1][0] == "Kitchen"                               # a floor challenge holds the room
+
+
 def test_a_position_only_proxy_does_not_vote_for_its_floor():
     """floor_vote: false keeps the proxy in its floor's fix but out of proximity and fit score."""
     floor = {"name": "Basement", "scale": SCALE, "receivers": []}

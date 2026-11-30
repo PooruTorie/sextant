@@ -21,6 +21,7 @@ import types
 
 import numpy as np
 from shapely import make_valid
+from shapely.ops import unary_union
 from shapely.geometry import Point, Polygon
 
 from . import election_log
@@ -32,6 +33,7 @@ ROOM_KEYS = (
     "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "stationary_speed", "stationary_secs",
     "zone_lock_warmup_secs", "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs",
     "zone_anchor_inset_m", "habit_margin_gain", "motion_settle_secs", "motion_hold_secs",
+    "zone_clear_secs", "zone_clear_inset_m",
 )
 
 
@@ -58,6 +60,8 @@ def _floors(core, layout):
             p = Polygon([(q["x"], q["y"]) for q in c])
             if not p.is_valid:
                 p = make_valid(p)
+                if p.geom_type == "GeometryCollection":   # as the live loop: the areal parts only
+                    p = unary_union([g for g in p.geoms if g.geom_type in ("Polygon", "MultiPolygon")])
             polys.append((z["entity_id"], p, 0.0, bool(z.get("no_go"))))
         floors[f.get("name")] = (core._FloorZones(polys), f.get("scale"))
         for rx in f.get("receivers") or []:

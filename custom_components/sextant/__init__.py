@@ -964,6 +964,11 @@ TUNING_SPEC = {
     # An anchored thing's room is its proxy's room at once (see _elect_zone),
     # when that proxy sits at least this far (m) inside the room. 0 = never.
     "zone_anchor_inset_m": (0.5, float, 0.0, 5.0),
+    # A thing clearly in another room (see _elect_zone): the fix's whole
+    # uncertainty inside that room and the fix at least zone_clear_inset_m in
+    # from its walls, for zone_clear_secs, moves the room at once. 0 s = off.
+    "zone_clear_secs": (10.0, float, 0.0, 600.0),
+    "zone_clear_inset_m": (0.75, float, 0.0, 5.0),
     # How long a thing may go unheard before the Live page draws it as a
     # ghost - translucent, with how long ago it was last heard - because the
     # position shown is then a memory rather than a reading. Display only:
@@ -7203,6 +7208,25 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                       still_since=None, away_since=None, outvoted_since=None)
             _habits_last[entity] = now
             return az, False, speed
+    # Clearly in another room: the fix's whole uncertainty inside it and the
+    # point well in from its walls, for zone_clear_secs. The anchor rule from
+    # the fix instead of a proxy: no smoothing lag, dwell or lock to wait out.
+    # A thing resting by a wall splits its evidence and never gets here.
+    clear_secs = _tuning(layout, "zone_clear_secs")
+    cz = None
+    if clear_secs > 0 and shares and not hold and not still and incumbent != home:
+        top = max(shares, key=shares.get)
+        if (top != incumbent and top not in closed and shares[top] >= ZONE_CLEAR_SHARE
+                and _inset_m(zone_polys, top, center, scale) >= _tuning(layout, "zone_clear_inset_m")):
+            cz = top
+    clear = st.get("clear")
+    st["clear"] = clear = None if cz is None else clear if clear and clear[0] == cz else (cz, now)
+    if clear and now - clear[1] >= clear_secs:
+        st["probs"] = {cz: 1.0}
+        st.update(zone=cz, since=now, challenge=None, locked=False, clear=None,
+                  still_since=None, away_since=None, outvoted_since=None)
+        _habits_last[entity] = now
+        return cz, False, speed
     if best == incumbent and probs[best] >= HABIT_CONFIDENT_SHARE and not habits_mod.paused(layout, entity, now):
         habits_mod.learn(_habits, entity, _habit_zone(floor_name, incumbent), now, _habits_last.get(entity), _local_tz)
         _habits_step[entity] = (now, _habits_last.get(entity), _habit_zone(floor_name, incumbent))
@@ -7739,6 +7763,9 @@ ZONE_AWAY_RESET_FRACTION = 0.5
 # A locked zone holding less than this share of the smoothed membership
 # evidence has been left, whatever the distance margin says (see _elect_zone).
 ZONE_OUTVOTED_SHARE = 0.1
+# The share of this cycle's (unsmoothed) membership a room needs to count as
+# clearly the one the thing is in (see zone_clear_secs).
+ZONE_CLEAR_SHARE = 0.9
 
 
 def _snap_geometry(zone_polys):
