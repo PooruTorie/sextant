@@ -143,7 +143,7 @@ class SextantHistory extends LitElement {
       if (token !== this._token) return;
       const end = Date.now() / 1000;
       this._hist = { end, pid: subject.kind === "person" ? people[0].id : null,
-        people: people.map((p) => ({ id: p.id, name: p.name, pet: p.pet, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
+        people: people.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
         modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
@@ -261,10 +261,15 @@ class SextantHistory extends LitElement {
   _room(s, h, now) {
     const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
     const t = roomTime(h.people, s.room, s.floor, from, end);
-    if (!t.spells.length) return nothing;
     const inRoom = (x) => x.room === s.room && x.floor === s.floor;
-    const here = h.people.filter((p) => { const l = p.stays[p.stays.length - 1]; return l?.ongoing && inRoom(l); });
+    // Who is here now from the live room sensors, so the card keeps up while the sheet stays open.
+    const st = this.hass?.states || {};
+    const here = h.people.filter((p) => st[p.roomEnt]?.state === s.room && st[p.floorEnt]?.state === s.floor);
+    if (!t.spells.length && !here.length) return nothing;
     const last = t.spells[t.spells.length - 1], mode = (h.modes || []).find((m) => m.ongoing);
+    // Still in the spell the history ended in, or come in since; left since, it has been empty about that long.
+    const ongoing = last && end - last[1] < 60;
+    const since = here.length ? (ongoing ? last[0] : end) : ongoing ? end : last[1];
     const who = (p) => (p.pet ? p.name : firstName(p.name));
     const visits = subjectHistory(h.people, s, Infinity).length;
     const clip = (a, b) => [Math.max(a, from), Math.min(b, end)];
@@ -281,22 +286,24 @@ class SextantHistory extends LitElement {
     const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
     const pages = [
       html`<div class="lanes">${lanes.map((l) => html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln">${l.label}</span>
-          <span class="track">${l.spans.filter(([a, b]) => b > a).map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`)}</div>
+          <span class="track" role="img" aria-label=${`${l.label}: ${l.spans.filter(([a, b]) => b > a).map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${l.spans.filter(([a, b]) => b > a).map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`)}</div>
         <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>`,
       html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
           <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
         <div class="lbl">Minutes occupied, by hour</div>
         <div class="hours">${t.hours.map((x) => html`<i class=${x.min ? "on" : ""} title=${`${hourName(x.t)}: ${Math.round(x.min)} min`} style=${`height: ${(x.min / 60) * 100}%`}></i>`)}</div>
-        <div class="axis"><span>${hourName(t.hours[0].t)}</span><span>now</span></div>
+        <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
         <div class="lbl">Time here</div>
         ${bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln">${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
           <span class="v">${fmtAge(b.secs)}</span></div>`)}`,
     ];
-    const occupied = here.length && end - last[1] < 60;
+    // Four faces fit a narrow phone beside the text; more are a count.
+    const faces = here.length > 4 ? [...here.slice(0, 3).map((p) => face(this.hass, p)), html`<span class="face none">+${here.length - 3}</span>`]
+      : here.map((p) => face(this.hass, p));
     return html`<div class="now rnow">
-        <div class="faces">${occupied ? here.map((p) => face(this.hass, p)) : html`<span class="face none"><ha-icon icon="mdi:door-open"></ha-icon></span>`}</div>
-        <div><div class="place">${occupied ? `Occupied ${fmtAge(now - last[0])}` : `Empty ${fmtAge(now - last[1])}`}</div>
-          <div class="floorname">${occupied ? `${here.map(who).join(", ")} · since ${clockAt(last[0], now)}` : `since ${clockAt(last[1], now)}`}</div>
+        <div class="faces">${here.length ? faces : html`<span class="face none"><ha-icon icon="mdi:door-open"></ha-icon></span>`}</div>
+        <div><div class="place">${here.length ? "Occupied" : "Empty"} ${fmtAge(now - since)}</div>
+          <div class="floorname">${here.length ? `${here.map(who).join(", ")} · ` : ""}since ${clockAt(since, now)}</div>
           <div class="facts">${mode ? html`<span class="fact" style=${`--c: ${amber}`}><ha-icon icon="mdi:tune-variant"></ha-icon>${mode.mode}</span>` : nothing}
             <span class="fact" style="--c: var(--primary-color)"><ha-icon icon="mdi:account-group"></ha-icon>${t.each.length} here today</span></div></div>
       </div>
@@ -334,7 +341,7 @@ class SextantHistory extends LitElement {
     const place = s.kind !== "person", all = h?.people ? [...subjectHistory(h.people, s, Infinity), ...(h.modes || [])] : [];
     let kept = place ? all.filter((r) => r.ongoing || r.end - r.start >= SHORT_VISIT_SECS) : all;
     const hidden = all.length - kept.length;
-    if (s.kind === "room") kept = [...kept, ...emptySpells(kept.filter((r) => !r.mode), h.end)];
+    if (s.kind === "room" && h?.people) kept = [...kept, ...emptySpells(kept.filter((r) => !r.mode), h.end)];
     const names = [...new Set(all.filter((r) => !r.mode).map((r) => r.name))];
     const shown = this._who ? kept.filter((r) => (this._who === "modes" ? r.mode : r.name === this._who)) : kept;
     // Joined before the limit, so a long run of one move counts every visit.

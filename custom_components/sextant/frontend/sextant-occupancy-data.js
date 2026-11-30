@@ -274,9 +274,10 @@ export function roomTime(people, room, floor, from, to) {
     if (secs) each.push({ name: p.name, pet: p.pet, secs });
   }
   const spells = mergeSpans(spans);
-  const h0 = new Date(from * 1000); h0.setMinutes(0, 0, 0);
-  const hours = [];
-  for (let t = h0.getTime() / 1000; t < to; t += 3600)
+  // The hour ``from`` falls in, back from ``from`` itself: rebuilding it from the local clock picks the wrong
+  // one of the two 1 AMs on the night the clocks go back.
+  const d = new Date(from * 1000), hours = [];
+  for (let t = from - d.getMinutes() * 60 - d.getSeconds() - d.getMilliseconds() / 1000; t < to; t += 3600)
     hours.push({ t, min: spells.reduce((m, [a, b]) => m + Math.max(0, Math.min(b, t + 3600) - Math.max(a, t)), 0) / 60 });
   return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours };
 }
