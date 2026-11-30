@@ -262,15 +262,15 @@ class SextantHistory extends LitElement {
   _lanes(lanes, from, span, now) {
     const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
     return html`<div class="lanes">${lanes.map((l) => { const spans = l.spans.filter(([a, b]) => b > a);
-        return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.label}>${l.label}</span>
-          <span class="track" role="img" aria-label=${`${l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
+        return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.title || l.label}>${l.label}</span>
+          <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
       <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>`;
   }
 
   /** Bars of time, one per {label, c, secs}, the longest full width. */
   _bars(bars) {
     const most = Math.max(...bars.map((b) => b.secs), 1);
-    return bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln" title=${b.label}>${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
+    return bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln" title=${b.title || b.label}>${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
       <span class="v">${fmtAge(b.secs)}</span></div>`);
   }
 
@@ -288,11 +288,15 @@ class SextantHistory extends LitElement {
     if (!t.rooms.length) return nothing;
     const c = thingColor(s.name), dup = (r) => t.rooms.some((x) => x !== r && x.room === r.room);
     const label = (r) => (dup(r) ? `${r.room} (${r.floor})` : r.room);
+    // Rooms they were in under 20 minutes in all share one "Other" lane and bar, when there are two or more.
+    const minor = t.rooms.filter((r) => r.secs < 20 * 60), fold = minor.length > 1;
+    const rows = [...(fold ? t.rooms.filter((r) => !minor.includes(r)) : t.rooms).map((r) => ({ label: label(r), c, spans: r.spans, secs: r.secs })),
+      ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans), secs: minor.reduce((n, r) => n + r.secs, 0) }] : [])];
     const pages = [
-      ["Last 24 hours", this._lanes(t.rooms.map((r) => ({ label: label(r), c, spans: r.spans })), from, span, now)],
+      ["Last 24 hours", this._lanes(rows, from, span, now)],
       ["Time by room", html`<div class="tiles"><div><b>${t.rooms.length}</b><small>${t.rooms.length === 1 ? "room" : "rooms"}</small></div>
           <div><b>${t.moves}</b><small>moves</small></div><div><b>${fmtAge(t.longest.secs)}</b><small>longest · ${t.longest.room}</small></div></div>
-        <div class="lbl">Time in each room</div>${this._bars(t.rooms.map((r) => ({ label: label(r), c, secs: r.secs })))}`],
+        <div class="lbl">Time in each room</div>${this._bars(rows)}`],
       ...(t.withs.length ? [["With", html`<div class="lbl">Time in the same room</div>
         ${this._bars(t.withs.map((w) => ({ label: w.pet ? w.name : firstName(w.name), c: thingColor(w.name), secs: w.secs })))}`]] : []),
     ];
