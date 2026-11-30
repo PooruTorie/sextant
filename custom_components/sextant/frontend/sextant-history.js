@@ -3,7 +3,7 @@
 import { LitElement, html, css, nothing } from "./lit.js";
 import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
+  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, personTime, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
 import { thingColor } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -135,7 +135,8 @@ class SextantHistory extends LitElement {
     const now = Date.now() / 1000;
     try {
       // Home Assistant's recorder keeps every state of the room and floor sensors, and any user may read it.
-      const ids = [...people.flatMap((p) => [p.room, p.floor]), ...modes.map((m) => m.ent)];
+      // A person's sheet reads everyone's, for who they were with.
+      const ids = [...all.flatMap((p) => [p.room, p.floor]), ...modes.map((m) => m.ent)];
       const r = ids.length ? await this.hass.callWS({
         type: "history/history_during_period", start_time: new Date((now - HISTORY_HOURS * 3600) * 1000).toISOString(),
         entity_ids: [...new Set(ids)], minimal_response: true, no_attributes: true, significant_changes_only: false,
@@ -143,7 +144,7 @@ class SextantHistory extends LitElement {
       if (token !== this._token) return;
       const end = Date.now() / 1000;
       this._hist = { end, pid: subject.kind === "person" ? people[0].id : null,
-        people: people.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
+        people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
         modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
@@ -257,6 +258,47 @@ class SextantHistory extends LitElement {
     if (i !== this._page) this._page = i;
   }
 
+  /** Lanes over the last hours, one per {label, c, spans}, with the time axis under them. */
+  _lanes(lanes, from, span, now) {
+    const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
+    return html`<div class="lanes">${lanes.map((l) => { const spans = l.spans.filter(([a, b]) => b > a);
+        return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.label}>${l.label}</span>
+          <span class="track" role="img" aria-label=${`${l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
+      <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>`;
+  }
+
+  /** Bars of time, one per {label, c, secs}, the longest full width. */
+  _bars(bars) {
+    const most = Math.max(...bars.map((b) => b.secs), 1);
+    return bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln" title=${b.label}>${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
+      <span class="v">${fmtAge(b.secs)}</span></div>`);
+  }
+
+  /** Charts a swipe apart, with a pill for each over them; ``pages`` is [[label, content]]. */
+  _pages(pages) {
+    return html`<div class="pills" role="group" aria-label="Charts">${pages.map(([l], i) => html`<button class=${this._page === i ? "on" : ""}
+        aria-pressed=${this._page === i ? "true" : "false"} @click=${() => this._goPage(i)}>${l}</button>`)}</div>
+      <div class="pages" @scroll=${this._onPages}>${pages.map(([l, pg]) => html`<section class="page" aria-label=${l}>${pg}</section>`)}</div>`;
+  }
+
+  /** A person's last hours as charts: a lane for each room they were in, their time by room, and who they were with. */
+  _person(s, h, now) {
+    const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
+    const t = personTime(h.people, s.name, from, end);
+    if (!t.rooms.length) return nothing;
+    const c = thingColor(s.name), dup = (r) => t.rooms.some((x) => x !== r && x.room === r.room);
+    const label = (r) => (dup(r) ? `${r.room} (${r.floor})` : r.room);
+    const pages = [
+      ["Last 24 hours", this._lanes(t.rooms.map((r) => ({ label: label(r), c, spans: r.spans })), from, span, now)],
+      ["Time by room", html`<div class="tiles"><div><b>${t.rooms.length}</b><small>${t.rooms.length === 1 ? "room" : "rooms"}</small></div>
+          <div><b>${t.moves}</b><small>moves</small></div><div><b>${fmtAge(t.longest.secs)}</b><small>longest · ${t.longest.room}</small></div></div>
+        <div class="lbl">Time in each room</div>${this._bars(t.rooms.map((r) => ({ label: label(r), c, secs: r.secs })))}`],
+      ...(t.withs.length ? [["With", html`<div class="lbl">Time in the same room</div>
+        ${this._bars(t.withs.map((w) => ({ label: w.pet ? w.name : firstName(w.name), c: thingColor(w.name), secs: w.secs })))}`]] : []),
+    ];
+    return this._pages(pages);
+  }
+
   /** A room's sheet over its timeline: who is here now and since when, then its last 24 hours as lanes (each one's
    *  stays, and its modes) or as time here, a swipe apart. */
   _room(s, h, now) {
@@ -282,21 +324,15 @@ class SextantHistory extends LitElement {
       ...Object.keys(modeSecs).map((m) => ({ label: m, c: amber, spans: (h.modes || []).filter((x) => x.mode === m).map((x) => clip(x.start, x.end)) }))];
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
-    const most = Math.max(...bars.map((b) => b.secs), 1);
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
-    const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
     const pages = [
-      html`<div class="lanes">${lanes.map((l) => html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln">${l.label}</span>
-          <span class="track" role="img" aria-label=${`${l.label}: ${l.spans.filter(([a, b]) => b > a).map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${l.spans.filter(([a, b]) => b > a).map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`)}</div>
-        <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>`,
-      html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
+      ["Last 24 hours", this._lanes(lanes, from, span, now)],
+      ["Time here", html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
           <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
         <div class="lbl">Minutes occupied, by hour</div>
         <div class="hours">${t.hours.map((x) => html`<i class=${x.min ? "on" : ""} title=${`${hourName(x.t)}: ${Math.round(x.min)} min`} style=${`height: ${(x.min / 60) * 100}%`}></i>`)}</div>
         <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
-        <div class="lbl">Time here</div>
-        ${bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln">${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
-          <span class="v">${fmtAge(b.secs)}</span></div>`)}`,
+        <div class="lbl">Time here</div>${this._bars(bars)}`],
     ];
     // Four faces fit a narrow phone beside the text; more are a count.
     const faces = here.length > 4 ? [...here.slice(0, 3).map((p) => face(this.hass, p)), html`<span class="face none">+${here.length - 3}</span>`]
@@ -308,9 +344,7 @@ class SextantHistory extends LitElement {
           <div class="facts">${mode ? html`<span class="fact" style=${`--c: ${amber}`}><ha-icon icon="mdi:tune-variant"></ha-icon>${mode.mode}</span>` : nothing}
             <span class="fact" style="--c: var(--primary-color)"><ha-icon icon="mdi:account-group"></ha-icon>${t.each.length} here today</span></div></div>
       </div>
-      <div class="pills" role="group" aria-label="Charts">${["Last 24 hours", "Time here"].map((l, i) => html`<button class=${this._page === i ? "on" : ""}
-          aria-pressed=${this._page === i ? "true" : "false"} @click=${() => this._goPage(i)}>${l}</button>`)}</div>
-      <div class="pages" @scroll=${this._onPages}>${pages.map((pg, i) => html`<section class="page" aria-label=${["Last 24 hours", "Time here"][i]}>${pg}</section>`)}</div>`;
+      ${this._pages(pages)}`;
   }
 
   /** A person's things, as their sheet lists them: with them, elsewhere (maybe on purpose), and not heard lately. */
@@ -400,6 +434,7 @@ class SextantHistory extends LitElement {
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
+          ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
           ${s.kind === "room" && h?.people ? this._room(s, h, now) : nothing}
           ${body}
         </div>

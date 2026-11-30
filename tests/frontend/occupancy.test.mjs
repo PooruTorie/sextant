@@ -385,6 +385,23 @@ test("roomTime merges hand-overs, counts each one's time and the minutes in each
   assert.equal(roomTime([], "Den", "G", 0, 100).total, 0);
 });
 
+test("personTime sums each room, counts moves and the time with each other one in the same room", async () => {
+  const { personTime } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const people = [
+    { name: "Leela", pet: true, stays: [{ start: -600, end: 600, room: "Den", floor: "G" }, { start: 600, end: 700, room: null, floor: "G" },
+      { start: 700, end: 1000, room: "Den", floor: "G" }, { start: 1000, end: 1500, room: "Outside", floor: "G" }, { start: 1500, end: 2000, room: "Den", floor: "Up" }] },
+    { name: "David", stays: [{ start: 0, end: 900, room: "Den", floor: "G" }, { start: 900, end: 2000, room: "Outside", floor: "G" }] },
+    { name: "Fry", pet: true, stays: [{ start: 1500, end: 2000, room: "Den", floor: "G" }, { start: 0, end: 30, room: "Den", floor: "G" }] },
+  ];
+  const t = personTime(people, "Leela", 0, 2000);
+  assert.deepEqual(t.rooms.map((r) => [r.room, r.floor, r.secs]), [["Den", "G", 900], ["Outside", "G", 500], ["Den", "Up", 500]]);
+  assert.equal(t.moves, 2);   // not placed is no move: Den, Den, then Outside, then Den upstairs
+  assert.deepEqual(t.longest, { room: "Den", secs: 600 });
+  // David: 600 + 200 in the Den (Outside is nobody's company); Fry's 30 s is under a minute, and upstairs is not his Den.
+  assert.deepEqual(t.withs.map((w) => [w.name, w.secs]), [["David", 800]]);
+  assert.deepEqual(personTime(people, "Nobody", 0, 2000), { rooms: [], moves: 0, longest: null, withs: [] });
+});
+
 test("emptySpells lists the gaps of 3 minutes or more, the current one marked ongoing", async () => {
   const { emptySpells } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
   const stays = [{ start: 0, end: 100 }, { start: 150, end: 400 }, { start: 1000, end: 1200 }];
