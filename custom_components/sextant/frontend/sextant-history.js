@@ -384,13 +384,13 @@ class SextantHistory extends LitElement {
       const pets = all.some((r) => !r.mode && r.pet), people = all.some((r) => !r.mode && !r.pet);
       const kinds = s.kind === "room" ? [[null, "Everyone", null], ...(pets && people ? [[":people", "People", null], [":pets", "Pets", null]] : []),
         ...(h.modes?.length ? [[":modes", "Modes", "var(--amber-color, #ffc107)"]] : [])] : [];
-      const each = s.kind === "room" && names.length > 1 ? names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]) : [];
+      const each = s.kind === "room" && (names.length > 1 || (names.length && h.modes?.length)) ? names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]) : [];
       const chips = (opts, label) => html`<div class="who" role="group" aria-label=${label}>${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
           style=${c ? `--c: ${c}` : ""} aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>`;
       body = html`${kinds.length + each.length > 1 ? chips(kinds, "Show") : nothing}${each.length ? chips(each, "Show one") : nothing}
         ${groups.map((g) => html`${g.k ? html`<div class="lbl">${g.k}</div>` : nothing}<ol class="tl">${g.rows.map(ev)}</ol>`)}
         ${rows.length ? nothing : html`<div class="hint">Nothing to show.</div>`}
-        ${hidden ? html`<div class="hint">${hidden} short ${hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;
+        ${hidden ? html`<div class="hint">${hidden} short ${who === ":modes" ? (hidden === 1 ? "mode" : "modes") : hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;
     }
     const d = s.kind === "person" ? chipDetail(this.hass?.states, s.name, s.ids, this.layout?.thing_classes) : null;
     return html`<dialog class="sheet" aria-label=${`${title}: history`}
