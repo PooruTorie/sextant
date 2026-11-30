@@ -41,6 +41,7 @@ class SextantOccupancy extends LitElement {
     /* A row per room. Narrow: the name and icons on one line, the chips under them. */
     .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "n i" "w w"; gap: 4px 8px; padding: 8px 4px; border-top: 1px solid var(--divider-color); }
     .fh + .row { border-top: 0; }
+    .row.tap { cursor: pointer; }
     /* The left edge says why: solid occupied, faint pets only, orange a mode (which also tints the row). */
     .row.on { box-shadow: inset 3px 0 0 var(--primary-color); padding-left: 10px; }
     .row.pets { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--primary-color) 45%, transparent); padding-left: 10px; }
@@ -98,7 +99,11 @@ class SextantOccupancy extends LitElement {
 
   _room(f, r) {
     const icons = r.on ? r.sources : [];
-    return html`<div class="row ${r.on ? (r.peopleOn ? "on" : "pets") : ""} ${r.mode ? "mode" : ""}">
+    // A click anywhere on the row opens the room's sheet, as its name does; the chips open their own.
+    const tap = f.outside ? null : (e) => {
+      if (!e.target.closest("button")) this._openHistory({ currentTarget: e.currentTarget.querySelector(".rn button") }, { kind: "room", room: r.room, floor: r.floor });
+    };
+    return html`<div class="row ${r.on ? (r.peopleOn ? "on" : "pets") : ""} ${r.mode ? "mode" : ""} ${tap ? "tap" : ""}" @click=${tap}>
       <div class="rn">${f.outside ? "Outside" : this._roomLink(r)}${r.mode ? html`<span class="ml">${r.mode}</span>` : nothing}</div>
       <div class="w">
         ${r.people.map((p) => this._chip(r, p, "mdi:account", firstName(p)))}
