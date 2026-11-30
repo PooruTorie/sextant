@@ -118,6 +118,20 @@ export function trackedPeople(states) {
 const NOWHERE = new Set(["unknown", "unavailable", "", "none"]);
 const changes = (rows) => (rows || []).map((r) => ({ t: r.lc ?? r.lu, v: NOWHERE.has(String(r.s ?? "").toLowerCase()) ? null : r.s })).filter((r) => typeof r.t === "number");
 
+/** The spans [[start, end]] a person was away, from the history rows of their person entity: any state but
+ *  home (a zone or not_home). Unknown and unavailable (a restart) change nothing. The last span runs to ``now``. */
+export function awaySpans(rows, now) {
+  const out = [];
+  for (const r of changes(rows)) {
+    if (r.v === null) continue;
+    const away = r.v !== "home", last = out[out.length - 1];
+    if (away && !(last && last[1] === null)) out.push([r.t, null]);
+    else if (!away && last && last[1] === null) last[1] = r.t;
+  }
+  if (out.length && out[out.length - 1][1] === null) out[out.length - 1][1] = now;
+  return out;
+}
+
 /** One person's stays, [{start, end, room, floor}] oldest first, from Home Assistant's history
  *  (history/history_during_period, compressed rows {s, lu, lc?}) of their room and floor sensors.
  *  A stay is a run with the same room on the same floor; room null is "not placed". The last
