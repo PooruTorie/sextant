@@ -51,7 +51,7 @@ import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-edi
 import { spotInRoom, trackedPeople, firstName } from "./sextant-occupancy-data.js";
 import "./sextant-history.js";
 
-const MODE_ICONS = { sleep: "mdi:sleep", tv: "mdi:television-play", cooking: "mdi:chef-hat", gaming: "mdi:controller" };
+const MODE_ICONS = { sleep: "mdi:sleep", tv: "mdi:television-play", cooking: "mdi:chef-hat", gaming: "mdi:controller", nerding: "mdi:microsoft-windows" };
 const modeIcon = (mode) => MODE_ICONS[String(mode).toLowerCase()] || "mdi:home-variant-outline";
 const SOURCE_ICONS = { ble: "mdi:bluetooth", wifi: "mdi:wifi", gps: "mdi:map-marker-radius" };
 const LAYOUTS = ["tiles", "rooms", "strip", "rings", "pets", "glance", "faces"];

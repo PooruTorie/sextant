@@ -164,6 +164,7 @@ test("a room in a mode carries it, and the mode picks an icon", async () => {
   assert.equal(ht.mode, "Movie"); assert.equal(den.mode, null);
   assert.equal(modeIcon("Movie"), "mdi:movie-open");
   assert.equal(modeIcon("Gaming"), "mdi:controller");
+  assert.equal(modeIcon("Nerding"), "mdi:microsoft-windows");
   assert.equal(modeIcon("Chill"), "mdi:tag");
   assert.equal(modeIcon("Flowerbed"), "mdi:tag");
   assert.equal(modeIcon("Work then Movie"), "mdi:briefcase");
