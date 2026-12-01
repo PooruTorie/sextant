@@ -145,3 +145,30 @@ test("a drag the browser cancels goes back where it started", () => {
   assert.deepEqual(changes, []);
   assert.equal(map.lastDragMoved, true);
 });
+
+test("a locked room is selected for its settings but neither moves nor offers its corners", () => {
+  const { map, changes } = editMap();
+  const picked = [];
+  map.host.onSelect = (hit) => picked.push(hit);
+  map.setLocks({ zone: true });
+  start(map, 350, 350);
+  map._move(ev("pointermove", 400, 380));
+  map._up(ev("pointerup", 400, 380));
+  assert.equal(picked[0]?.kind, "zone");
+  assert.equal(picked[0]?.locked, true);
+  assert.deepEqual(map.floor.zones[0].cords[0], { x: 100, y: 100 });         // the press panned, the wall stayed
+  assert.deepEqual(changes, []);
+  assert.equal(map.hitTest({ x: 400, y: 400 })?.vertex, undefined);          // its corner is not a handle
+});
+
+test("a selected locked room stays selected when another layer is locked or rooms are relocked", () => {
+  const { map } = editMap();
+  map.setLocks({ zone: true });
+  start(map, 350, 350);
+  map._up(ev("pointerup", 350, 350));
+  map.setLocks({ subzone: true });
+  assert.equal(map.selection?.kind, "zone");
+  map.setLocks({ zone: false });
+  map.setLocks({ zone: true });
+  assert.equal(map.selection?.kind, "zone");
+});

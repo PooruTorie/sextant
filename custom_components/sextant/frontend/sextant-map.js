@@ -724,7 +724,7 @@ export class SextantMap {
     // staleAfter: seconds without a fix after which a thing is drawn as a ghost (0 = never).
     this.options = { circles: false, trails: true, fingerprint: false, grid: "off", labels: true, subzones: true, image: true, focus: null, staleAfter: 120 };
     this.authFetch = host.fetch || null; // (url) => Promise<Response>, e.g. hass.fetchWithAuth
-    this.locks = { zone: false, subzone: false, receiver: false, pin: false }; // edit mode: locked kinds cannot be selected or dragged
+    this.locks = { zone: false, subzone: false, receiver: false, pin: false }; // edit mode: locked kinds cannot be selected or dragged (a locked room can be selected, for its settings, but not reshaped)
     this.mode = "view";
     this.tool = "select";
     this.selection = null; // {kind:'receiver'|'zone'|'subzone'|'pin'|'thing', index, vertex?}
@@ -814,7 +814,7 @@ export class SextantMap {
   setMode(mode) { this.mode = mode; if (mode !== "edit") { this.draft = null; this.tool = "select"; } this.invalidate(); }
   setTool(tool) { this.tool = tool; this.draft = tool === "select" ? null : this.draft; this.invalidate(); }
   setSelection(sel) { this.selection = sel; this.invalidate(); }
-  setLocks(locks) { Object.assign(this.locks, locks || {}); if (this.selection && this.locks[this.selection.kind]) this.selection = null; this.invalidate(); }
+  setLocks(locks) { Object.assign(this.locks, locks || {}); if (this.selection && this.selection.kind !== "zone" && this.locks[this.selection.kind]) this.selection = null; this.invalidate(); }   // a locked room stays selected, for its settings
   finishDraft() {
     const pts = this.draft;
     this.draft = null; this._drawHover = null;
@@ -968,7 +968,12 @@ export class SextantMap {
       this.invalidate();
       return;
     }
-    if (this.mode === "edit" && hit && e.button === 0 && hit.kind !== "thing") {
+    if (this.mode === "edit" && hit?.locked && e.button === 0) {
+      // A locked room is selected for its settings; the press pans as on the floor.
+      this.selection = hit;
+      if (this.host.onSelect) this.host.onSelect(hit);
+      this.invalidate();
+    } else if (this.mode === "edit" && hit && e.button === 0 && hit.kind !== "thing") {
       this.selection = hit;
       if (this.host.onSelect) this.host.onSelect(hit);
       const m = this.toMap(p);
@@ -1122,10 +1127,10 @@ export class SextantMap {
     }
     if (!this._drag) {
       const hit = this.hitTest(p);
-      const key = hit ? `${hit.kind}:${hit.index}:${hit.vertex ?? ""}` : "";
+      const key = hit ? `${hit.kind}:${hit.index}:${hit.vertex ?? ""}:${hit.locked ? 1 : 0}` : "";
       if (key !== this._hoverKey) {
         this._hoverKey = key; this.hover = hit;
-        this.canvas.style.cursor = hit ? (this.mode === "edit" ? "move" : "pointer") : (this.mode === "edit" && this.tool !== "select" ? "crosshair" : "grab");
+        this.canvas.style.cursor = hit ? (this.mode === "edit" && !hit.locked ? "move" : "pointer") : (this.mode === "edit" && this.tool !== "select" ? "crosshair" : "grab");
         if (this.host.onHover) this.host.onHover(hit);
         this.invalidate();
       }
@@ -1325,7 +1330,7 @@ export class SextantMap {
     if (this.mode === "edit") {
       // Vertices and edge midpoints of the selected polygon first.
       const sel = this.selection;
-      if (sel && (sel.kind === "zone" || sel.kind === "subzone")) {
+      if (sel && (sel.kind === "zone" || sel.kind === "subzone") && !this.locks[sel.kind]) {
         const list = sel.kind === "zone" ? f.zones : f.subzones;
         const item = list[sel.index];
         if (item) {
@@ -1341,8 +1346,8 @@ export class SextantMap {
     }
     const subs = this.options.subzones && !(edit && this.locks.subzone) ? f.subzones || [] : [];
     for (let i = subs.length - 1; i >= 0; i--) if ((subs[i].cords || []).length >= 3 && pointInPolygon(m, subs[i].cords)) return { kind: "subzone", index: i, id: subs[i].entity_id };
-    if (edit && this.locks.zone) return null;
-    for (let i = (f.zones || []).length - 1; i >= 0; i--) if ((f.zones[i].cords || []).length >= 3 && pointInPolygon(m, f.zones[i].cords)) return { kind: "zone", index: i, id: f.zones[i].entity_id };
+    const locked = edit && this.locks.zone ? { locked: true } : {};
+    for (let i = (f.zones || []).length - 1; i >= 0; i--) if ((f.zones[i].cords || []).length >= 3 && pointInPolygon(m, f.zones[i].cords)) return { kind: "zone", index: i, id: f.zones[i].entity_id, ...locked };
     return null;
   }
 
@@ -1547,7 +1552,7 @@ export class SextantMap {
         this._label(ctx, item.entity_id, c.x, c.y, kind === "subzone" ? 11 : 13, kind === "subzone" ? 0.75 : 0.9,
           icon ? mdiPath(icon, () => this.invalidate()) : null, LABEL_PRIO.place);
       }
-      if (this.mode === "edit" && selected) {
+      if (this.mode === "edit" && selected && !this.locks[kind]) {
         for (let v = 0; v < pts.length; v++) this._handle(ctx, pts[v], VERTEX_SIZE / k, "#ffffff", ctx.strokeStyle);
         for (let v = 0; v < pts.length; v++) {
           const a = pts[v], b = pts[(v + 1) % pts.length];

@@ -101,7 +101,8 @@ where it leans to this one. The Basement and the Second Floor are compared
 with the floor nearest in level; a floor between two picks either. It
 shows the saved layout. Padlocks lock rooms, spots and
 proxies against selection so you cannot drag a wall while placing a proxy;
-rooms start locked. A spot belongs to one room: the room under its first
+rooms start locked. A locked room can still be clicked to see and change
+its settings; only its shape is held. A spot belongs to one room: the room under its first
 corner (or under its middle, if that corner is outside every room). Save
 trims any part that pokes through that room's walls, and a spot dragged
 wholly into another room moves to that room. A selected spot can be limited to the thing classes it
