@@ -231,14 +231,14 @@ class SextantHistory extends LitElement {
     .tiles div { padding: 10px; border-radius: 10px; background: var(--secondary-background-color); }
     .tiles b { display: block; font-size: 17px; }
     .tiles small { color: var(--secondary-text-color); font-size: 11px; }
-    .hours { display: flex; align-items: flex-end; gap: 2px; height: 64px; }
-    .hours span { flex: 1; height: 100%; display: flex; align-items: flex-end; position: relative; outline: none; }
+    .hours { display: flex; align-items: flex-end; gap: 2px; height: 64px; position: relative; }
+    .hours span { flex: 1; height: 100%; display: flex; align-items: flex-end; outline: none; }
+    .hours span:focus-visible i { outline: 2px solid var(--primary-color); outline-offset: 1px; }
     .hours i { flex: 1; min-height: 2px; border-radius: 2px; background: var(--divider-color); }
     .hours span:is(:hover, :focus) i { filter: brightness(1.25); }
-    /* The hour and its minutes over the bar; from the right edge in the later half, so it stays on the sheet. */
-    .hours span:is(:hover, :focus)::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 2; white-space: nowrap;
+    /* The hour and its minutes, centred over the graph (not the bar), so it fits a narrow phone. */
+    .hours span:is(:hover, :focus)::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 2; white-space: nowrap;
       padding: 3px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; background: var(--primary-text-color); color: var(--card-background-color, #1c1c1c); }
-    .hours span.r:is(:hover, :focus)::after { left: auto; right: 0; }
     .hours i.on { background: var(--sx-pets); }
     .hours, .hkey { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
     .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
@@ -347,17 +347,19 @@ class SextantHistory extends LitElement {
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
     const hourTip = (x) => `${hourName(x.t)} · ${x.min ? `people ${mins(x.people)} min · pets only ${mins(x.min - x.people)} min` : "empty"}`;
+    // One tab stop (the current hour); the arrow keys walk the hours.
+    const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
     const pages = [
-      ["Last 24 hours", this._lanes(lanes, from, span, now)],
       ["Time here", html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
           <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
         <div class="lbl">Minutes occupied, by hour</div>
-        <div class="hours">${t.hours.map((x, i) => html`<span class=${i < t.hours.length / 2 ? "" : "r"} tabindex="0" role="img" aria-label=${hourTip(x)} data-tip=${hourTip(x)}><i class=${x.min ? "on" : ""}
+        <div class="hours" @keydown=${hourKey}>${t.hours.map((x, i) => html`<span tabindex=${i === t.hours.length - 1 ? 0 : -1} role="img" aria-label=${hourTip(x)} data-tip=${hourTip(x)}><i class=${x.min ? "on" : ""}
             style=${`height: ${(x.min / 60) * 100}%${x.min ? `; background: linear-gradient(to top, var(--sx-people) ${(x.people / x.min) * 100}%, var(--sx-pets) 0)` : ""}`}></i></span>`)}</div>
         <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
         <div class="hkey"><span><i style="background: var(--sx-people)"></i>People</span><span><i style="background: var(--sx-pets)"></i>Pets only</span></div>
         <div class="lbl">Time here</div>${this._bars(bars)}`],
+      ["Last 24 hours", this._lanes(lanes, from, span, now)],
     ];
     // Four faces fit a narrow phone beside the text; more are a count.
     const faces = here.length > 4 ? [...here.slice(0, 3).map((p) => face(this.hass, p)), html`<span class="face none">+${here.length - 3}</span>`]
