@@ -14,6 +14,7 @@ message is meant to be shown to the user as is.
 
 from __future__ import annotations
 
+import collections
 import copy
 import json
 import logging
@@ -982,6 +983,13 @@ async def ws_thing_readings(hass, connection, msg):
                 "stale": bool(limit and age is not None and age > limit),
                 "stale_after": limit,
             })
+    # As the solver does: the usual-gap rule gives way when it would leave no
+    # floor three receivers.
+    kept = collections.Counter(r["floor"] for r in rows if r["distance"] is not None and not r["stale"])
+    if max(kept.values(), default=0) < 3:
+        for r in rows:
+            if r["stale"] and r["age"] <= max_age:
+                r["stale"], r["stale_after"] = False, max_age
     stem = ent.rsplit("_", 1)[0]
     prefixes = sorted({p for p, _a in by_address if p == ent or p.startswith(stem)})
     connection.send_result(msg["id"], {

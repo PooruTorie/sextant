@@ -761,3 +761,23 @@ def test_firmware_comes_from_the_node_the_scanner_hangs_off(tmp_path):
     # A malformed version is ignored rather than breaking the whole list.
     rows = ws.firmware_behind([{"firmware": "1+ble2026..11 (ESPHome 2026.11.0)"}, {"firmware": "1+ble2026.11 (ESPHome 2026.11.0)"}])
     assert [r["firmware_behind"] for r in rows] == [None, None]
+
+
+def test_thing_readings_show_the_stale_rule_giving_way_below_three_receivers(tmp_path, monkeypatch):
+    layout = {"floor": [{"name": "F", "scale": 100.0, "zones": [], "subzones": [], "receivers": [
+        {"entity_id": f"r{i}", "cords": {"x": i, "y": 0}} for i in range(4)]}], "tuning": {}}
+    hass = _hass_with_layout(tmp_path, layout)
+    history = [[-60, 100.0 - i] for i in range(8)]   # heard every second, so stale after 10 s
+    ages = {"r0": 20.0, "r1": 1.0, "r2": 1.0, "r3": 1.0}
+    monkeypatch.setattr(ws.bermuda_source, "async_get_readings_by_address", lambda h, include_history=False: {})
+    monkeypatch.setattr(ws.bermuda_source, "async_get_readings", lambda h, include_history=False: {
+        ("e", r): {"distance": 3.0, "age": a, "history": history} for r, a in ages.items()})
+
+    def stale():
+        conn = _Conn()
+        run(ws.ws_thing_readings(hass, conn, {"id": 1, "type": "sextant/thing/readings", "entity": "e"}))
+        return [r["stale"] for r in conn.results[0][1]["receivers"]]
+
+    assert stale() == [True, False, False, False]
+    del ages["r3"]                                   # two fresh receivers left: the solver keeps the old one
+    assert stale() == [False, False, False, False]

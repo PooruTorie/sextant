@@ -99,24 +99,26 @@ def test_radii_use_the_address_when_the_slug_has_drifted(monkeypatch):
 
 def test_stale_rule_runs_with_the_default_estimator(monkeypatch):
     """A proxy that hears the thing every second and then falls silent is dropped
-    after the usual-gap limit, not after the full reading_max_age."""
+    after the usual-gap limit, not after the full reading_max_age - unless that
+    would leave no floor the three receivers a fix needs."""
     import types
     asked = []
     history = [[-60, 100.0 - i] for i in range(8)]   # heard every second
+    ages = {"aa:bb:cc:01:02:0a": 20.0, "aa:bb:cc:01:02:0b": 1.0, "aa:bb:cc:01:02:0c": 1.0, "aa:bb:cc:01:02:0d": 1.0}
 
     def by_address(h, include_history=False):
         asked.append(include_history)
-        reading = {"distance": 3.0, "age": 20.0}
-        return {("e", "aa:bb:cc:01:02:0a"): dict(reading, history=history) if include_history else reading}
+        return {("e", a): dict({"distance": 3.0, "age": age}, **({"history": history} if include_history else {}))
+                for a, age in ages.items()}
 
     hass = make_hass()
     hass.states = types.SimpleNamespace(get=lambda eid: None)
     monkeypatch.setattr(bermuda_source, "async_get_readings", lambda h, include_history=False: {})
     monkeypatch.setattr(bermuda_source, "async_get_readings_by_address", by_address)
 
-    def radii(tuning):
+    def radii(tuning, fresh=3):
         data = {"tuning": tuning, "floor": [{"name": "F", "scale": 100.0, "receivers": [
-            {"entity_id": "p", "address": "aa:bb:cc:01:02:0a", "cords": {"x": 0, "y": 0}}]}]}
+            {"entity_id": f"p{i}", "address": a, "cords": {"x": i, "y": 0}} for i, a in enumerate(list(ages)[:1 + fresh])]}]}
         run(sextant.update_receiver_radii(hass, {"entity": "e", "data": data}))
         return data["floor"][0]["receivers"][0]
 
@@ -124,6 +126,9 @@ def test_stale_rule_runs_with_the_default_estimator(monkeypatch):
     assert asked[-1] is True
     assert radii({"stale_interval_factor": 0})["distance"] == 3.0    # rule off: the 45 s cap alone
     assert asked[-1] is False
+    assert radii({}, fresh=2)["distance"] == 3.0                     # only two others: the rule gives way
+    ages["aa:bb:cc:01:02:0a"] = 60.0
+    assert "distance" not in radii({}, fresh=2)                      # ... but never past reading_max_age
 
 
 def test_diagnostics_do_not_flag_a_placement_identified_by_address(monkeypatch):
