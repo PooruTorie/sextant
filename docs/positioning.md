@@ -156,6 +156,17 @@ someone left it. It changes room only after another room has led for
 `unattended_move_secs` (two minutes) without a break, so a quiet night does
 not walk it into the next room.
 
+**Agreed.** A phone or watch also moves at once when its fix is in another
+room and the nearest proxy it hears is in that room too, for
+`zone_agree_secs` (4 s). The fix wanders 2-3 m and the nearest proxy flips
+between neighbours, but they fail differently, so the two together need no
+lock or dwell. Replayed over 14 hours against Bermuda's area for two phones
+and two watches (62 moves), the median lag behind Bermuda fell from 34 s to
+17 s, for 28 short bounces where there were 18; following the nearest proxy
+alone gave 13 s and 664 bounces. Pets are left out: their bounces more than
+doubled. The time a thing spent outside a room that then unlocked also now
+counts toward the next room's dwell, whenever that room gets its lead.
+
 **Parked.** A thing that cannot move by itself (the same classes), once its
 room has locked, is parked where its point was. Its fit can creep a metre or
 more over a room line with no speed at all, so it leaves that room only when

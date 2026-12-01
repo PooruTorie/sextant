@@ -505,6 +505,7 @@ FLOOR_LASTING_LEAD_MIN_S = 120.0
 # Was 900: David's watch, up from the basement to the kitchen, read Basement for nine
 # minutes. A 24 h replay at 300 s cost Meg and Willow two more floor changes each.
 FLOOR_HELD_LEAD_S = 300.0
+LEFT_CREDIT_S = 120.0   # how long the time away that unlocked a room counts toward another room's dwell
 # A parked thing (see _elect_zone) needs this long: the MacBook on the Kitchen peninsula
 # had Second Floor leads of up to 7 minutes under the margin, three of them won in an hour.
 PARK_FLOOR_LEAD_S = 900.0
@@ -972,6 +973,7 @@ TUNING_SPEC = {
     # from its walls, for zone_clear_secs, moves the room at once. 0 s = off.
     "zone_clear_secs": (10.0, float, 0.0, 600.0),
     "zone_clear_inset_m": (0.75, float, 0.0, 5.0),
+    "zone_agree_secs": (4.0, float, 0.0, 600.0),         # phones and watches: fix and nearest proxy name the same room; 0 = off
     # A carried thing (a bag, a laptop, a case) with no person placed on its floor
     # was put down: it changes room only after another room leads for this long
     # without a break. No anchor or clear-move shortcut. 0 s = off.
@@ -3344,7 +3346,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     lowest_floor_name, challenge = _elect_floor(
         probs, incumbent, solved, _floor_challenge.get(entity),
         now=now, switch_secs=switch_secs, margin=margin, scores=scores,
-        held=bool(zs.get("locked")) and zs.get("still_since") is not None, shut_in=shut_in,
+        held=_floor_held(zs, (_floor_challenge.get(entity) or {}).get("led", now)), shut_in=shut_in,
         parked=bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
                     and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES),
     )
@@ -3477,6 +3479,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             still=_still_hold(entity, activity, now, layout),
             unattended=_unattended(hass, layout, entity, lowest_floor_name, now),
             parks=(layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES,
+            near_point=(Point(*min(weighted, key=lambda pt: pt[2])[:2])
+                        if weighted and (layout.get("thing_classes") or {}).get(entity) in ("phone", "watch") else None),
         )
         # Sub-zone: only the elected zone's own sub-zones are eligible, with
         # membership smoothing, exit hysteresis, dwell and the zone lock (see
@@ -5130,7 +5134,7 @@ async def _restore_runtime(hass):
     for entity, state in back["zone"].items():
         # Filled out against the live shape: a key the snapshot predates (or
         # never carried) has to read as "no value", not raise mid-election.
-        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None, "park_away": None}   # downtime is not dwell
+        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None, "park_away": None, "agree": None, "left_at": None}   # downtime is not dwell
     for entity, state in back["spot"].items():
         # The election stores its answer as a tuple; JSON made it a list.
         value = state.get("value")
@@ -6932,6 +6936,14 @@ def _door_let_out(entity, floor, scores, now):
         _let_out[entity] = _shut_in.pop(entity)
 
 
+def _floor_held(zs, led):
+    """Still and locked in a room it had been in for FLOOR_HELD_LEAD_S before the
+    other floor took its lead. David's phone locked in the Master Bedroom 27 s
+    after he carried it down to the Kitchen: that is an arrival, not a nap, and
+    it cost five minutes on the wrong floor."""
+    return bool(zs.get("locked")) and zs.get("still_since") is not None and (zs.get("since") or led) <= led - FLOOR_HELD_LEAD_S
+
+
 def _elect_floor(probs, incumbent, solved, challenge, now=None,
                  switch_secs=FLOOR_SWITCH_SECS, margin=FLOOR_SWITCH_MARGIN, scores=None, held=False, shut_in=False, parked=False):
     """Pick the floor to publish. Returns (floor, challenge_state).
@@ -7194,7 +7206,7 @@ def _doors_shut(hass, zone_polys, now=None):
             if (read := _door_read(hass, door, now)) is not None and rooms_mod.door_closed(read[0])}
 
 
-def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False, unattended=False, parks=False):
+def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False, unattended=False, parks=False, near_point=None):
     """The zone to PUBLISH for a thing this cycle. Returns
     (zone, locked, speed_m_s).
 
@@ -7318,7 +7330,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                 if lead is None or now - st["unseen"][1] < _tuning(layout, "door_leave_secs"):
                     return "unknown", False, speed
                 best = lead
-        st.update(zone=best, since=now, challenge=None, locked=False, away_since=None, entering=False)
+        st.update(zone=best, since=now, challenge=None, locked=False, away_since=None, entering=False, agree=None, left_at=None)
         return best, False, speed
     # Anchored: the thing sits on a proxy (one reads it within anchor_max_m,
     # every other at least anchor_ratio farther, for anchor_secs), so its room
@@ -7339,7 +7351,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             st["probs"] = {az: 1.0}
-            st.update(zone=az, since=now, challenge=None, locked=False, clear=None,
+            st.update(zone=az, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       still_since=None, away_since=None, outvoted_since=None)
             _habits_last[entity] = now
             return az, False, speed
@@ -7359,10 +7371,33 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     st["clear"] = clear = None if cz is None else clear if clear and clear[0] == cz else (cz, now)
     if clear and now - clear[1] >= clear_secs:
         st["probs"] = {cz: 1.0}
-        st.update(zone=cz, since=now, challenge=None, locked=False, clear=None,
+        st.update(zone=cz, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                   still_since=None, away_since=None, outvoted_since=None)
         _habits_last[entity] = now
         return cz, False, speed
+    # Agreed: the fix is in another room and the nearest proxy heard is in that room
+    # too, for zone_agree_secs. Two readings that fail differently (the fix wanders
+    # 2-3 m, the nearest proxy flips between neighbours), so together they need no
+    # lock, smoothing or dwell. The caller passes near_point for phones and watches
+    # only: replayed over 14 h, their median lag behind Bermuda went from 34 s to 17 s
+    # for 28 bounces instead of 18, while pets' bounces more than doubled.
+    agree_secs = _tuning(layout, "zone_agree_secs")
+    gz = None
+    if agree_secs > 0 and near_point is not None and not hold and not still and not lone_secs and not parked and incumbent != home \
+            and not _point_in_no_go(center, zone_polys) and not _point_in_no_go(near_point, zone_polys):
+        here = Point(center[0], center[1])
+        rooms = [(zid, p) for zid, p, _b, no_go in zone_polys if not no_go]
+        fz = next((zid for zid, p in rooms if p.covers(here)), None)
+        if fz is not None and fz != incumbent and fz not in closed and fz == next((zid for zid, p in rooms if p.covers(near_point)), None):
+            gz = fz
+    agree = st.get("agree")
+    st["agree"] = agree = None if gz is None else agree if agree and agree[0] == gz else (gz, now)
+    if agree and now - agree[1] >= agree_secs:
+        st["probs"] = {gz: 1.0}
+        st.update(zone=gz, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
+                  still_since=None, away_since=None, outvoted_since=None)
+        _habits_last[entity] = now
+        return gz, False, speed
     if best == incumbent and probs[best] >= HABIT_CONFIDENT_SHARE and not habits_mod.paused(layout, entity, now):
         habits_mod.learn(_habits, entity, _habit_zone(floor_name, incumbent), now, _habits_last.get(entity), _local_tz)
         _habits_step[entity] = (now, _habits_last.get(entity), _habit_zone(floor_name, incumbent))
@@ -7385,6 +7420,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         and now - st.get("born", now) >= _tuning(layout, "zone_lock_warmup_secs")  # not in the settling first minutes
     ):
         st["locked"] = True
+        st["left_at"] = None
         st["away_since"] = None
         st["outvoted_since"] = None
         st["park"], st["park_away"] = [center[0], center[1]], None
@@ -7405,7 +7441,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             return incumbent, True, speed
         # The time away counts toward the dwell so the switch follows at once; not under the collar's still hold.
         challenge_since = None if still else st["park_away"] or st["outvoted_since"]
-        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, park=None, park_away=None)
+        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, park=None, park_away=None,
+                  left_at=challenge_since)
     # A lead held while still (motion_hold_secs) goes on to its dwell when the collar next says moving,
     # rather than waiting on the lock's unlock clocks, which the still hold kept at zero.
     if st["locked"] and not still and not (st.get("challenge") or {}).get("still"):
@@ -7444,8 +7481,14 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             return incumbent, True, speed
         # Unlocked. Time already spent outside counts toward the dwell below.
         challenge_since = st["away_since"] or st["outvoted_since"]
-        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None)
+        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, left_at=challenge_since)
 
+    # The time away that unlocked a room counts toward the dwell even when no room had
+    # the margin yet at the unlock (David's phone, Office to Kitchen: published 21 s
+    # sooner). Until it switches, locks again, or the old room leads again.
+    if challenge_since is None and not st["locked"] and not still:
+        left = st.get("left_at")
+        challenge_since = left if left is not None and now - left <= LEFT_CREDIT_S else None
     # 2. Margin and dwell. A far move (see far_move_margin) is held to more.
     # A shut room is no challenger, so the strongest open one challenges instead (after the lock
     # check above, so a thing kept out of a room does not earn a lock where it is kept).
@@ -7474,6 +7517,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             margin = min(shifted, max(margin, 0.9))   # a habit never makes a unanimous challenger unable to win
     if best == incumbent or probs[best] - probs.get(incumbent, 0.0) < margin:
         st["challenge"] = None
+        if best == incumbent:
+            st["left_at"] = None
         return incumbent, bool(st["locked"]), speed   # locked only while still: the subzone guard keeps its spot
     ch = st["challenge"]
     if ch and ch.get("zone") == best:
@@ -7481,7 +7526,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     else:
         since = challenge_since if challenge_since is not None else now
     if now - since >= dwell and not hold:
-        st.update(zone=best, since=now, challenge=None, locked=False, clear=None)
+        st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
         return best, False, speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen

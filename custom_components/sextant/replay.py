@@ -31,7 +31,7 @@ ROOM_KEYS = (
     "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "stationary_speed", "stationary_secs",
     "zone_lock_warmup_secs", "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs",
     "zone_anchor_inset_m", "habit_margin_gain", "motion_settle_secs", "motion_hold_secs",
-    "zone_clear_secs", "zone_clear_inset_m",
+    "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs",
 )
 
 
@@ -41,7 +41,7 @@ def load_rows(dirpath: str, hours: float, now: float | None = None) -> list:
     rows = []
     for r in election_log.iter_rows(dirpath, since):
         if r.get("cords") and r.get("floor") and r.get("zone_raw"):
-            rows.append({k: r.get(k) for k in ("t", "ent", "floor", "cords", "zone_raw", "zone", "anchor", "rms_m", "speed", "activity", "closed")})
+            rows.append({k: r.get(k) for k in ("t", "ent", "floor", "cords", "zone_raw", "zone", "anchor", "rms_m", "speed", "activity", "closed", "floor_cands")})
     rows.sort(key=lambda r: r["t"])
     return rows
 
@@ -99,10 +99,14 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
             sig = max(0.05, (r.get("rms_m") or 1.0) * SIGMA_K) * scale
             kf = {"floor": r["floor"], "P": np.diag([sig * sig, sig * sig, 1.0, 1.0]),
                   "x": np.array([x, y, (r.get("speed") or 0.0) * scale, 0.0])}
+        heard = ((r.get("floor_cands") or {}).get(r["floor"]) or {}).get("heard") or []
+        near = (proxies.get(str(min(heard, key=lambda h: h[1])[0]))
+                if heard and (lay.get("thing_classes") or {}).get(r["ent"]) in ("phone", "watch") else None)
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
                                      closed=set(r.get("closed") or ()),
                                      still=still_hold(r["ent"], r.get("activity"), r["t"], lay),
-                                     parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES)
+                                     parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
+                                     near_point=near)
         out.setdefault(r["ent"], []).append((r["t"], r["floor"], zone))
     return out
 
