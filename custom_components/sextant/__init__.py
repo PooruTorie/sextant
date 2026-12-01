@@ -7298,8 +7298,8 @@ def _cross_over(entity, heard, cur, secs, now):
     top = max(score, key=score.get) if score else None
     avg, inf = st["avg"], float("inf")
     lead = top is not None and top != cur and score[top] >= CROSS_RATIO * score.get(cur, 0.0)
-    moved = lead and (near[top] <= CROSS_OVER * avg.get(top, inf) or near.get(cur, inf) >= avg.get(cur, 0.0) / CROSS_OVER)
-    strong = lead and score[top] >= CROSS_SLOW_RATIO * score.get(cur, 0.0)
+    moved = lead and (near[top] <= CROSS_OVER * avg.get(top, inf) or (cur in avg and near.get(cur, inf) >= avg[cur] / CROSS_OVER))
+    strong = lead and cur in near and score[top] >= CROSS_SLOW_RATIO * score.get(cur, 0.0)   # a room no proxy speaks for is not outvoted
     for name, on in (("fast", moved), ("slow", strong)):
         st[name] = None if not on else st[name] if st[name] and st[name][0] == top else (top, now)
     if (st["fast"] and now - st["fast"][1] >= secs) or (st["slow"] and now - st["slow"][1] >= CROSS_SLOW_S):

@@ -3540,3 +3540,13 @@ def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
     for t in range(80, 400, 5):
         assert elect(200, t, proxied={"Den"}) == "Den"                       # a Den proxy hears it: the fix alone moves nothing
     assert "Kitchen" in [elect(200, t) for t in range(400, 520, 5)]          # no proxy of its room heard: the fix decides again
+
+
+def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
+    """Sitting in A, whose only proxy has no floor vote (so is never passed in): B's steady proxy is no walk and no lead."""
+    sextant._cross_state.clear()
+    for i in range(40):
+        got, fired = sextant._cross_over("p", [(3.0, ("F", "B"))], ("F", "A"), 4.0, 1000.0 + 3 * i)
+        assert got == ("F", "A") and not fired
+    # walking up to B's proxy still claims it
+    assert any(sextant._cross_over("p", [(0.5, ("F", "B"))], ("F", "A"), 4.0, 1120.0 + 3 * i)[1] for i in range(3))
