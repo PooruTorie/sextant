@@ -14,7 +14,6 @@ message is meant to be shown to the user as is.
 
 from __future__ import annotations
 
-import collections
 import copy
 import json
 import logging
@@ -983,13 +982,19 @@ async def ws_thing_readings(hass, connection, msg):
                 "stale": bool(limit and age is not None and age > limit),
                 "stale_after": limit,
             })
-    # As the solver does: the usual-gap rule gives way when it would leave no
-    # floor three receivers.
-    kept = collections.Counter(r["floor"] for r in rows if r["distance"] is not None and not r["stale"])
-    if max(kept.values(), default=0) < 3:
+    # The usual-gap rule gives way when it would leave no floor three receivers.
+    # Ask the solver's own code, on a copy: if it took a reading the rule calls
+    # stale, it fell back to reading_max_age for this thing.
+    probe = copy.deepcopy(layout)
+    for floor in probe.get("floor", []):
+        for rx in floor.get("receivers", []):
+            rx.pop("distance", None)
+    await core.update_receiver_radii(hass, {"entity": ent, "data": probe})
+    used = {(f.get("name"), rx.get("entity_id")) for f in probe.get("floor", []) for rx in f.get("receivers", []) if "distance" in rx}
+    if any(r["stale"] and (r["floor"], r["receiver"]) in used for r in rows):
         for r in rows:
-            if r["stale"] and r["age"] <= max_age:
-                r["stale"], r["stale_after"] = False, max_age
+            r["stale_after"] = max_age
+            r["stale"] = bool(max_age and r["age"] is not None and r["age"] > max_age)
     stem = ent.rsplit("_", 1)[0]
     prefixes = sorted({p for p, _a in by_address if p == ent or p.startswith(stem)})
     connection.send_result(msg["id"], {

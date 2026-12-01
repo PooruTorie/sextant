@@ -779,5 +779,5 @@ def test_thing_readings_show_the_stale_rule_giving_way_below_three_receivers(tmp
         return [r["stale"] for r in conn.results[0][1]["receivers"]]
 
     assert stale() == [True, False, False, False]
-    del ages["r3"]                                   # two fresh receivers left: the solver keeps the old one
-    assert stale() == [False, False, False, False]
+    ages["r3"] = 60.0                                # two fresh receivers left: the solver keeps the 20 s one,
+    assert stale() == [False, False, False, True]    # but nothing past reading_max_age

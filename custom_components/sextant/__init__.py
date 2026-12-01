@@ -2915,7 +2915,7 @@ async def update_receiver_radii(hass, eids, gap_rule=True):
             # solve (see extract_candidate_floors).
             limit = _stale_limit(reading, max_age, stale_factor)
             if limit and age is not None and age > limit:
-                gap_dropped += age <= max_age
+                gap_dropped += age <= max_age and _solves(receiver)
                 receiver.pop("distance", None)
                 _LOGGER.debug(
                     "Ignoring stale distance for %s (%.0fs old, max %.0fs)",
@@ -2991,7 +2991,7 @@ async def update_receiver_radii(hass, eids, gap_rule=True):
                 receiver["distance"] = distance
                 receiver["raw_distance"] = distance_m  # before correction and trim, for truth marks
                 receiver["quality"] = quality
-                kept[floor["name"]] += 1
+                kept[floor["name"]] += _solves(receiver)  # only those the solve will take
             except ValueError:
                 #_LOGGER.info(f"Invalid numerical value: {rec_value.state}")
                 pass

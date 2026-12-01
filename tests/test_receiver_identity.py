@@ -116,9 +116,10 @@ def test_stale_rule_runs_with_the_default_estimator(monkeypatch):
     monkeypatch.setattr(bermuda_source, "async_get_readings", lambda h, include_history=False: {})
     monkeypatch.setattr(bermuda_source, "async_get_readings_by_address", by_address)
 
-    def radii(tuning, fresh=3):
+    def radii(tuning, fresh=3, no_solve=None):
         data = {"tuning": tuning, "floor": [{"name": "F", "scale": 100.0, "receivers": [
-            {"entity_id": f"p{i}", "address": a, "cords": {"x": i, "y": 0}} for i, a in enumerate(list(ages)[:1 + fresh])]}]}
+            {"entity_id": f"p{i}", "address": a, "cords": {"x": i, "y": 0}, "solve": i != no_solve}
+            for i, a in enumerate(list(ages)[:1 + fresh])]}]}
         run(sextant.update_receiver_radii(hass, {"entity": "e", "data": data}))
         return data["floor"][0]["receivers"][0]
 
@@ -127,6 +128,7 @@ def test_stale_rule_runs_with_the_default_estimator(monkeypatch):
     assert radii({"stale_interval_factor": 0})["distance"] == 3.0    # rule off: the 45 s cap alone
     assert asked[-1] is False
     assert radii({}, fresh=2)["distance"] == 3.0                     # only two others: the rule gives way
+    assert radii({}, fresh=3, no_solve=1)["distance"] == 3.0         # a third that positioning does not use is no third
     ages["aa:bb:cc:01:02:0a"] = 60.0
     assert "distance" not in radii({}, fresh=2)                      # ... but never past reading_max_age
 
