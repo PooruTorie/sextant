@@ -63,6 +63,8 @@ test("chipDetail marks a person tracked by a locked phone", async () => {
   // A phone beside the worn watch (the sensor's `with`) is a pair; alone it is not.
   const both = at("eilee_phone", {}); both["sensor.eilee_sextant_person_location"].attributes.with = "eilee_watch";
   assert.equal(chipDetail(both, "Eilee", {}, cls).paired, true);
+  both["sensor.eilee_sextant_person_location"].attributes.phones = { eilee_phone: false };
+  assert.equal(chipDetail(both, "Eilee", {}, cls).locked, false);   // the worn watch confirms a locked phone
   assert.equal(chipDetail(at("eilee_phone", {}), "Eilee", {}, cls).paired, false);
 });
 

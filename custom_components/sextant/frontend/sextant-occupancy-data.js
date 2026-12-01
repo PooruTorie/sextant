@@ -91,7 +91,7 @@ export function chipDetail(states, name, ids, classes) {
     picture: person ? states[person]?.attributes?.entity_picture || null : null,
     outside, thing, thingClass: thing ? classes?.[thing] || loc?.attributes?.via_class || null : null, tracker,   // via_class: the Where card has no layout
     paired: !!thing && !!loc?.attributes?.with,   // a phone beside the worn watch: the two place them together
-    locked: !!thing && loc?.attributes?.phones?.[thing] === false,   // tracked by a locked iPhone: less sure than one in use
+    locked: !!thing && !loc?.attributes?.with && loc?.attributes?.phones?.[thing] === false,   // tracked by a locked iPhone: less sure than one in use, unless the worn watch confirms it
     since: typeof since === "number" ? since * 1000 : null, spotSince: typeof spotSince === "number" ? spotSince * 1000 : null,
     room: a.room, spot, floor: a.floor, presence: a.presence,
     conf: a.conf ?? t.conf ?? null, source: a.source || "ble",
