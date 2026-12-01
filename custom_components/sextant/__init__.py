@@ -795,7 +795,7 @@ TUNING_SPEC = {
     "median_min_samples": (3, int, 1, 20),              # fewer -> fall back
     # A reading is stale after this many times the gap at which its receiver
     # usually hears the thing (floor STALE_FLOOR_SECS, cap reading_max_age);
-    # 0 = reading_max_age alone. Needs the median estimator's history.
+    # 0 = reading_max_age alone.
     "stale_interval_factor": (5.0, float, 0.0, 30.0),
     # Receivers per solve: everything within solver_near_always metres, plus
     # the nearest solver_max_receivers (0 = unlimited); readings beyond
@@ -1529,7 +1529,11 @@ def _stale_limit(reading, max_age, factor):
             continue
     if len(stamps) < 3:
         return max_age
-    gap = float(np.median(np.abs(np.diff(stamps))))
+    # Plain Python: this runs for every reading of every thing each cycle, on
+    # the event loop, and numpy on a 16-item list costs seven times as much.
+    gaps = sorted(abs(a - b) for a, b in zip(stamps, stamps[1:]))
+    mid = len(gaps) // 2
+    gap = gaps[mid] if len(gaps) % 2 else (gaps[mid - 1] + gaps[mid]) / 2
     return min(float(max_age), max(STALE_FLOOR_SECS, factor * gap))
 
 
@@ -2812,6 +2816,10 @@ async def update_receiver_radii(hass, eids):
     median_window = _tuning(eids["data"], "median_window_secs")
     median_min = _tuning(eids["data"], "median_min_samples")
     stale_factor = _tuning(eids["data"], "stale_interval_factor")
+    # The stale rule needs the stamps whichever estimator is in use: without
+    # them every reading lived the full reading_max_age, and a proxy that had
+    # stopped hearing a thing held the fix at the old spot for that long.
+    want_history = use_median or bool(stale_factor)
     close_fade = _close_fade_params(eids["data"])
     # Prefer Bermuda's direct API: it serves the same per-scanner readings from
     # memory without any of the distance_to entities existing, which avoids
@@ -2821,11 +2829,11 @@ async def update_receiver_radii(hass, eids):
     # Address-keyed readings need no slug map and cannot drift on a rename;
     # the slug-keyed dict remains for placements not yet resolved, and is
     # only built (a device x scanner join) once one of those is met.
-    by_address = bermuda_source.async_get_readings_by_address(hass, include_history=use_median)
+    by_address = bermuda_source.async_get_readings_by_address(hass, include_history=want_history)
     readings = None
     readings_built = by_address is None
     if readings_built:
-        readings = bermuda_source.async_get_readings(hass, include_history=use_median)
+        readings = bermuda_source.async_get_readings(hass, include_history=want_history)
     for floor in (f for f in eids["data"]["floor"] if f["scale"] is not None):
         for receiver in floor["receivers"]:
             if not _placed(receiver):
@@ -2841,7 +2849,7 @@ async def update_receiver_radii(hass, eids):
                 reading = by_address.get((eids["entity"], address.lower()))
             if reading is None and not readings_built:
                 readings_built = True
-                readings = bermuda_source.async_get_readings(hass, include_history=use_median)
+                readings = bermuda_source.async_get_readings(hass, include_history=want_history)
             if reading is None and readings is not None:
                 reading = readings.get((eids["entity"], receiver["entity_id"]))
             # Per-point reliability of this reading in (0, 1]; only the
