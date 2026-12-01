@@ -81,6 +81,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
     moved = {}   # the replay's own _last_moving
     cross = types.FunctionType(core._cross_over.__code__, {**vars(core), "_cross_state": {}}, "_cross_over")
     last = {}
+    mute = {str(rx.get("entity_id")) for f in lay.get("floor") or [] for rx in f.get("receivers") or [] if rx.get("floor_vote") is False}
 
     def still_hold(ent, activity, t, lay):
         if activity not in (None, "still"):   # moving, shake or fall
@@ -108,7 +109,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
         claim, proxied = None, ()
         secs = core._tuning(lay, "zone_cross_secs")
         if secs > 0 and near is not None:
-            rooms = [(m, (r["floor"], room)) for name, m in heard
+            rooms = [(m, (r["floor"], room)) for name, m in heard if str(name) not in mute
                      for room in [next((zid for zid, poly, _b, no_go in polys if not no_go and str(name) in proxies and poly.covers(proxies[str(name)])), None)]
                      if room is not None]
             got, fired = cross(r["ent"], rooms, (r["floor"], last.get(r["ent"])), secs, r["t"])
