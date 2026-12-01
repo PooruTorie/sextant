@@ -59,6 +59,8 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor : null;
   // A pet is its own tag: "Tracked by Cat" says nothing.
   const device = pet ? null : d.thing ? (THING_CLASSES.find(([k]) => k && k === d.thingClass) || [])[1] || d.thing : d.tracker;
+  // A locked phone says so with its icon; a locked laptop or tablet keeps "(locked)", there is no icon for each.
+  const phoneLocked = !pet && d.locked && !d.paired && (classIcon(d.thingClass) || "mdi:cellphone") === "mdi:cellphone";
   let src = WHERE_SOURCE[d.source] || d.source;
   if (d.source === "wifi" && d.accessPoint) src += ` (${d.accessPoint})`;
   if (d.source === "gps" && d.gpsAccuracy != null) src += ` (±${fmtLen(d.gpsAccuracy, hass, 0)})`;
@@ -77,7 +79,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
       ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
-      ${fact(pet ? "mdi:paw" : d.paired ? "mdi:vector-combine" : classIcon(d.thingClass) || "mdi:cellphone", device && d.paired ? `${device} + Watch` : device && d.locked ? `${device} (locked)` : device, "var(--secondary-text-color)", d.paired ? `Placed by ${device}, with the worn watch` : `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
+      ${fact(pet ? "mdi:paw" : d.paired ? "mdi:vector-combine" : phoneLocked ? "mdi:cellphone-lock" : classIcon(d.thingClass) || "mdi:cellphone", device && d.paired ? `${device} + Watch` : device && d.locked && !phoneLocked ? `${device} (locked)` : device, "var(--secondary-text-color)", d.paired ? `Placed by ${device}, with the worn watch` : `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
     </div>`;
   const hIcon = icon || classIcon(d.thingClass);
   // The sheet: the facts beside the face, the confidence line under both; the hover popup is narrow, so facts under it.
