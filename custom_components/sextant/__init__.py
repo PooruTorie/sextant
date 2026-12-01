@@ -3449,7 +3449,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         closed = _closed_rooms(hass, zone_polys, layout, now)
         if closed:
             closed -= _companion_rooms(hass, layout, entity, lowest_floor_name, now)
-        doors_shut = _doors_shut(hass, zone_polys)
+        doors_shut = _doors_shut(hass, zone_polys, now)
         activity = _activity(entity, _tag_beacons.get(entity))
         zone, zone_locked, zone_speed = _elect_zone(
             entity, lowest_floor_name, instant_zone, test_point,
@@ -5132,6 +5132,14 @@ async def _restore_runtime(hass):
     _person_sleep.update(back.get("sleep") or {})
     _gps_asked.update(back.get("asked") or {})
     _last_charging.update(back.get("charging") or {})
+    # Doors and who was shut in behind them: without these every reload made a closed door one
+    # nobody saw shut, which a long lead through the wall may enter.
+    doors = back.get("doors") or {}
+    for door, (state, changed, earns) in (doors.get("seen") or {}).items():
+        _door_seen[door] = (state, changed, earns)
+        _door_kept[door] = [state, changed, now + DOOR_KEPT_WAIT_S, None]
+    _shut_in.update(doors.get("in") or {})
+    _let_out.update(doors.get("out") or {})
     for ent, counts in (back.get("collars") or {}).items():
         _minor_counts[ent] = collections.Counter(counts)   # the saved counts are the whole truth: a second restore must not add them again
     if back.get("wifi"):
@@ -5278,6 +5286,9 @@ async def _save_runtime(hass, final=False):
         rows = _rows_with_last_seen(rows, _last_seen)
         data = runtime_mod.snapshot(time.time(), kf=_kf_position_state, zones=_zone_state,
                                     spots=_subzone_state, arrivals=_arrivals, rows=rows, visits=_person_visits, sleep=_person_sleep, asked=_gps_asked, wifi=_wifi_store, charging=_last_charging, anchors=_anchor_state, collars=_minor_counts,
+                                    doors={"seen": {d: v for d, v in _door_seen.items() if rooms_mod.door_closed(v[0])
+                                                    and (_door_kept.get(d) or (0, 0, 0, 1))[3] is not None},   # not one still waiting to be heard: a reload must not renew the wait
+                                           "in": _shut_in, "out": _let_out},
                                     floors=_floor_elections(), sensors={"bad": _sensor_bad_since, "on": {e: v[0] for e, v in _sensor_on_since.items()}})
         await save_runtime(hass, data)
     except Exception as e:  # noqa: BLE001
@@ -7045,6 +7056,35 @@ def _habit_zone(floor_name, zone):
 
 
 _door_seen: dict[str, tuple] = {}  # door entity -> (state last cycle, last_changed then, close earns grace)
+# Doors the saved state had closed (a code reload or a restart): door -> [state, last_changed then,
+# wait until, last_changed it came back closed with]. See _door_read.
+_door_kept: dict[str, list] = {}
+DOOR_KEPT_WAIT_S = 300.0   # how long a restored door may stay missing or unavailable and still read as it was saved
+
+
+def _door_read(hass, door, now=None):
+    """(state, last_changed) of a door, or None when it has no state.
+
+    A restart is not a new shutting. A door restored closed keeps its saved reading while it is
+    missing or unavailable after the restart (DOOR_KEPT_WAIT_S at most), and its saved last_changed
+    once it reads closed again: Home Assistant stamps every state anew when it starts, and a door
+    that looked just shut would let in whatever reads through the wall (Willow, 2026-12-01 01:29).
+    Anything else it does afterwards (opens, goes unavailable) is read as it is."""
+    st, kept = hass.states.get(door), _door_kept.get(door)
+    now = time.time() if now is None else now
+    real = None if st is None else (st.state, st.last_changed.timestamp())
+    if kept is None:
+        return real
+    if real is None or str(real[0]).lower() in ("unavailable", "unknown"):
+        if kept[3] is None and now < kept[2]:
+            return kept[0], kept[1]
+    elif rooms_mod.door_closed(real[0]) and (kept[3] == real[1] or (kept[3] is None and now < kept[2])):
+        kept[3] = real[1]
+        return real[0], kept[1]
+    if kept[3] is None and now >= kept[2]:
+        _door_seen.pop(door, None)   # never heard in time: what it reads now is a shutting nobody saw
+    _door_kept.pop(door, None)
+    return real
 
 
 def _closed_rooms(hass, zone_polys, layout, now):
@@ -7055,18 +7095,19 @@ def _closed_rooms(hass, zone_polys, layout, now):
     unknown, or is closed when Sextant starts (every HA restart does both), closes its room at once."""
     grace, out = _tuning(layout, "door_entry_grace_secs"), set()
     for zid, door in (getattr(zone_polys, "doors", None) or {}).items():
-        st = hass.states.get(door)
-        if st is None:
+        read = _door_read(hass, door, now)
+        if read is None:
             _door_seen.pop(door, None)
             continue
-        closed, changed = rooms_mod.door_closed(st.state), st.last_changed.timestamp()
+        state, changed = read
+        closed = rooms_mod.door_closed(state)
         prev = _door_seen.get(door)
         if prev is not None and prev[1] == changed:
             earns = prev[2]
         else:  # a cover's opening/closing counts as open; only unavailable/unknown is no sighting
             earns = prev is not None and str(prev[0]).lower() not in ("unavailable", "unknown", "none", "") and (
                 rooms_mod.door_closed(prev[0]) is not True or bool(closed))
-        _door_seen[door] = (st.state, changed, earns)
+        _door_seen[door] = (state, changed, earns)
         if closed and (not earns or now - changed >= grace):
             out.add(zid)
     return out
@@ -7099,14 +7140,14 @@ def _companion_rooms(hass, layout, entity, floor_name, now):
     return out
 
 
-def _doors_shut(hass, zone_polys):
+def _doors_shut(hass, zone_polys, now=None):
     """{zone: when seen shut} for the zones whose door reads closed now, grace or not: who is
     inside is decided when it shuts. The door's last_changed when its shutting was seen; False
     for a door found closed at start or back from unavailable (see _closed_rooms, which runs
     first): nobody saw who was inside then."""
-    return {zid: st.last_changed.timestamp() if (_door_seen.get(door) or (None, None, False))[2] else False
+    return {zid: read[1] if (_door_seen.get(door) or (None, None, False))[2] else False
             for zid, door in (getattr(zone_polys, "doors", None) or {}).items()
-            if (st := hass.states.get(door)) is not None and rooms_mod.door_closed(st.state)}
+            if (read := _door_read(hass, door, now)) is not None and rooms_mod.door_closed(read[0])}
 
 
 def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False):

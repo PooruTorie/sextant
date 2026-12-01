@@ -93,7 +93,7 @@ def _vector(value, size):
     return out if len(out) == size else None
 
 
-def snapshot(now, kf=None, zones=None, spots=None, arrivals=None, rows=None, floors=None, visits=None, wifi=None, asked=None, sensors=None, sleep=None, charging=None, anchors=None, collars=None):
+def snapshot(now, kf=None, zones=None, spots=None, arrivals=None, rows=None, floors=None, visits=None, wifi=None, asked=None, sensors=None, sleep=None, charging=None, anchors=None, collars=None, doors=None):
     """The state worth keeping, as JSON.
 
     ``rows`` are the published positions (ent, zone, sub_zone, floor, updated,
@@ -167,6 +167,10 @@ def snapshot(now, kf=None, zones=None, spots=None, arrivals=None, rows=None, flo
     counts = {str(e): {str(m): int(n) for m, n in c.items()} for e, c in (collars or {}).items() if c}
     if counts:
         out["collars"] = counts
+    # Closed doors as last read ("seen": door -> [state, last_changed, shutting seen]) and who was shut
+    # in or let out ("in", "out": thing -> [floor, room, when it shut]): a restart is not a new shutting.
+    if isinstance(doors, dict) and any(doors.values()):
+        out["doors"] = {k: {str(e): list(v) for e, v in (doors.get(k) or {}).items()} for k in ("seen", "in", "out")}
     return out
 
 
@@ -237,7 +241,7 @@ def restore(data, now, max_age=DEFAULT_MAX_AGE_SECS):
     so the Live page can still say where a thing was and when. A snapshot
     from the future (the clock moved) is treated as a long gap.
     """
-    out = {"kf": {}, "zone": {}, "spot": {}, "arrivals": {}, "floors": {}, "anchors": {}, "last": {}, "visits": {}, "asked": {}, "charging": {}, "wifi": None, "sensors": {"bad": {}, "on": {}}, "sleep": {}, "collars": {}, "age": None}
+    out = {"kf": {}, "zone": {}, "spot": {}, "arrivals": {}, "floors": {}, "anchors": {}, "last": {}, "visits": {}, "asked": {}, "charging": {}, "wifi": None, "sensors": {"bad": {}, "on": {}}, "sleep": {}, "collars": {}, "doors": {"seen": {}, "in": {}, "out": {}}, "age": None}
     if not isinstance(data, dict):
         return out
     # Kept whatever the gap, like the Wi-Fi learning: a collar's slots do not change while HA is down.
@@ -290,6 +294,17 @@ def restore(data, now, max_age=DEFAULT_MAX_AGE_SECS):
             if isinstance(sensors.get(k), dict):
                 out["sensors"][k] = {e: float(t) for e, t in sensors[k].items() if _epoch(t) is not None and t <= now}
     fresh = 0 <= age <= max(0.0, float(max_age))
+    doors = data.get("doors")
+    if fresh and isinstance(doors, dict):
+        def when(t):   # a door's last_changed, or None/False for a shutting nobody saw
+            return t in (None, False) or (isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t))
+        for door, v in (doors.get("seen") or {}).items() if isinstance(doors.get("seen"), dict) else ():
+            if isinstance(v, list) and len(v) == 3 and isinstance(v[0], str) and _epoch(v[1]) is not None:
+                out["doors"]["seen"][door] = (v[0], float(v[1]), bool(v[2]))
+        for k in ("in", "out"):
+            for ent, v in (doors.get(k) or {}).items() if isinstance(doors.get(k), dict) else ():
+                if isinstance(v, list) and len(v) == 3 and isinstance(v[0], str) and isinstance(v[1], str) and when(v[2]):
+                    out["doors"][k][ent] = (v[0], v[1], v[2])
     for entity, state in things.items():
         if not isinstance(state, dict):
             continue
