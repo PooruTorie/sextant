@@ -1,7 +1,7 @@
 // The "where is everyone" card's model, on the shapes Sextant's sensors really have.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { confLevel, fmtStay, whereRows, groupRooms, roomMode, stripChips, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, dropState, fmtDistance, balancedCols, floorColor } from "../../custom_components/sextant/frontend/sextant-where.js";
+import { confLevel, fmtStay, whereRows, groupRooms, roomMode, stripChips, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor } from "../../custom_components/sextant/frontend/sextant-where.js";
 import { entityOptions } from "../../custom_components/sextant/frontend/sextant-ha-editors.js";
 
 const NOW = 1795775000;
@@ -338,4 +338,12 @@ test("glance: a person's own room in their words, and a spot without what its ro
   assert.equal(spotIn(null, "Kitchen"), null);
   // the glance line drops the person's name too, as the rings do
   assert.equal(spotIn(spotIn("David Bedside Table", "Master Bedroom"), "David"), "Bedside Table");
+});
+
+test("pets: company badges are a letter each for two, then a count of the rest", () => {
+  const p = (...names) => names.map((name) => ({ name }));
+  assert.deepEqual(companyBadges([]), []);
+  assert.deepEqual(companyBadges(p("David", "michelle")), [{ text: "D", title: "David" }, { text: "M", title: "michelle" }]);
+  assert.deepEqual(companyBadges(p("Al", "Bo", "Cy")).map((b) => b.text), ["A", "B", "+1"]);
+  assert.deepEqual(companyBadges(p("Al", "Bo", "Cy", "Di", "Ed")).at(-1), { text: "+3", title: "Cy, Di and Ed" });
 });
