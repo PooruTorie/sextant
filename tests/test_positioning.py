@@ -3369,6 +3369,41 @@ def test_a_put_down_thing_moves_only_on_an_unbroken_lead(monkeypatch):
     assert elect(200, first + 25, unattended=False) == "Kitchen"
 
 
+def test_a_parked_thing_leaves_only_when_its_point_moves_well_away():
+    """2026-12-01 night: a laptop locked in the kitchen crept 1.3 m into the foyer with no speed and flipped
+    rooms for hours. A thing that cannot move by itself keeps its locked room until its point has stayed
+    park_move_m from where it parked for park_move_secs."""
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Foyer", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+
+    def run_night(parks, **tuning):
+        lay = {"tuning": {"zone_lock_warmup_secs": 0.0, **tuning}}
+        sextant._zone_state.clear()
+
+        def elect(px, t, sigma=5.0):
+            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
+                                       _kf(px, 200.0, sigma_px=sigma), rooms, 100.0, lay, now=float(t), parks=parks)
+        assert all(elect(380, t)[0] == "Kitchen" for t in range(0, 60, 5))
+        assert elect(380, 60)[1]                                          # locked (and parked) at the kitchen's edge
+        # 10 min crept 1.5 m into the foyer, its 2 m of uncertainty still reaching the kitchen (as the laptop's did)
+        return elect, [elect(530, t, sigma=200.0)[0] for t in range(65, 665, 5)]
+    _elect, crept = run_night(parks=False)
+    assert "Foyer" in crept                                               # the old lock lets the creep through
+    elect, crept = run_night(parks=True)
+    assert set(crept) == {"Kitchen"}
+    assert all(elect(750, t)[0] == "Kitchen" for t in range(665, 720, 5))  # carried off: under a minute away yet
+    first = next(t for t in range(720, 800, 5) if elect(750, t)[0] == "Foyer")
+    assert first <= 730                                                   # a minute away: the switch follows at once
+    _elect, crept = run_night(parks=True, park_move_m=0.0)
+    assert "Foyer" in crept                                               # 0 m: off
+    elect, _crept = run_night(parks=True)
+    assert elect(750, 665)[0] == "Kitchen"                                # one far fix, then the creep again:
+    assert all(elect(600, t)[0] == "Kitchen" for t in range(670, 750, 5))  # the clock does not keep running
+    # A move under 3 m (or a wrong first lock) ends once the room has all but no evidence for 5 min.
+    first = next(t for t in range(750, 1200, 5) if elect(600, t)[0] == "Foyer")
+    assert 670 + sextant.PARK_OUTVOTED_SECS <= first <= 670 + sextant.PARK_OUTVOTED_SECS + 30   # from 670, 2 m over
+
+
 def test_a_thing_is_unattended_with_no_person_on_its_floor():
     from types import SimpleNamespace as NS
     hass = NS(states=NS(get={}.get))

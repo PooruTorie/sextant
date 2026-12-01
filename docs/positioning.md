@@ -156,6 +156,18 @@ someone left it. It changes room only after another room has led for
 `unattended_move_secs` (two minutes) without a break, so a quiet night does
 not walk it into the next room.
 
+**Parked.** A thing that cannot move by itself (the same classes), once its
+room has locked, is parked where its point was. Its fit can creep a metre or
+more over a room line with no speed at all, so it leaves that room only when
+its point has stayed `park_move_m` (3 m) from where it parked for
+`park_move_secs` (a minute). On the night of 2026-12-01 a laptop at the
+kitchen's edge flipped to the foyer for hours this way; no creep that night
+held 3 m for 40 s. A proxy it sits on still moves it at once, and a room
+left with almost no evidence for five minutes lets it go, so a wrong first
+lock or a short move does not stay wrong for good. Replayed over that night,
+the laptop, backpack, purse and office AirPods kept their rooms while
+Michelle's AirPods still followed her upstairs.
+
 **Across a restart.** A cycle's state - each thing's filter, its room and
 spot elections with their smoothed probabilities and timers, the proxy it
 is anchored to, and when it arrived where it is - is written to `.storage/sextant_runtime` every two

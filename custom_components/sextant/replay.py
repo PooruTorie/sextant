@@ -101,7 +101,8 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
                   "x": np.array([x, y, (r.get("speed") or 0.0) * scale, 0.0])}
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
                                      closed=set(r.get("closed") or ()),
-                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay))
+                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay),
+                                     parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES)
         out.setdefault(r["ent"], []).append((r["t"], r["floor"], zone))
     return out
 
