@@ -396,6 +396,7 @@ test("roomTime merges hand-overs, counts each one's time and the minutes in each
   const cat = { name: "Fry", pet: true, stays: [{ start: h0, end: h0 + 3000, room: "Den", floor: "G" }] };
   const p = roomTime([...people, cat], "Den", "G", h0 - 300, h0 + 3600);
   assert.deepEqual(p.hours.map((x) => [Math.round(x.min), Math.round(x.people)]), [[5, 5], [50, 30]]);
+  assert.equal(Math.round(t.hours[1].people * 60), 1800);   // the 30 s hand-over between Michelle and David is people's time
 });
 
 test("personTime sums each room, counts moves and the time with each other one in the same room", async () => {

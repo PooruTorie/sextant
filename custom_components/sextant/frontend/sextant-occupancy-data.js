@@ -292,7 +292,7 @@ export function roomTime(people, room, floor, from, to) {
     }
     if (secs) each.push({ name: p.name, pet: p.pet, secs });
   }
-  const spells = mergeSpans(spans), peopled = mergeSpans(human, 0);
+  const spells = mergeSpans(spans), peopled = mergeSpans(human);   // a hand-over between people is people's time, not pets'
   const mins = (list, t) => list.reduce((m, [a, b]) => m + Math.max(0, Math.min(b, t + 3600) - Math.max(a, t)), 0) / 60;
   // The hour ``from`` falls in, back from ``from`` itself: rebuilding it from the local clock picks the wrong
   // one of the two 1 AMs on the night the clocks go back.
