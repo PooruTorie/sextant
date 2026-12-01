@@ -1545,7 +1545,7 @@ class SextantLive extends LitElement {
                   : locked ? "Locked: not on a wrist, so it places nobody"
                   : pair === "proves" ? "Worn, and beside the phone its owner is read from"
                   : pair ? `Where ${who || "its owner"} is read from right now, with the worn watch beside it${use ? ": in use" : use === false ? ": locked" : ""}`
-                  : who ? `Where ${who} is read from right now${use ? ": in use" : use === false ? ": locked" : ""}` : "Locked: not in use, and not the phone its owner is read from";
+                  : who ? `Where ${who} is read from right now${use ? ": in use" : use === false ? ": locked" : ""}` : "Locked: not in use, and not what its owner is read from";
                 return html`<span class="avslot" title=${why}>${this._avatar(p.ent)}${badge}${battery}</span>`;
               })()}
               <span class="name">${this._label(p.ent)}</span>
@@ -1597,10 +1597,10 @@ class SextantLive extends LitElement {
     return !!slug && this.hass?.states?.[`sensor.${slug}_sextant_person_location`]?.attributes?.via === ent;
   }
 
-  /** This iPhone's own advert this cycle: true in use, false locked, null unknown (its owner's `phones`). */
+  /** This iPhone's, iPad's or Mac's own advert this cycle: true in use, false locked, null unknown (its owner's `phones` or `screens`). */
   _phoneInUse(ent) {
     const slug = (this.data?.layout?.thing_owners || {})[ent]?.split(".")[1];
-    const v = slug ? this.hass?.states?.[`sensor.${slug}_sextant_person_location`]?.attributes?.phones?.[ent] : null;
+    const a = slug ? this.hass?.states?.[`sensor.${slug}_sextant_person_location`]?.attributes : null, v = a?.phones?.[ent] ?? a?.screens?.[ent];
     return typeof v === "boolean" ? v : null;
   }
 
@@ -1609,6 +1609,7 @@ class SextantLive extends LitElement {
     const slug = (this.data?.layout?.thing_owners || {})[ent]?.split(".")[1];
     const attrs = slug && this.hass?.states?.[`sensor.${slug}_sextant_person_location`]?.attributes;
     const worn = attrs?.watches?.[ent], use = attrs?.phones?.[ent];
+    if (typeof attrs?.screens?.[ent] === "boolean") return html`<dt>Screen</dt><dd title="By the device's own advert">${attrs.screens[ent] ? "In use" : "Locked"}</dd>`;
     if (typeof use === "boolean") return html`<dt>Phone</dt><dd title="By the iPhone's own advert">${use ? "In use" : "Locked"}</dd>`;
     if (typeof worn !== "boolean") return nothing;
     const [since, partial] = attrs?.watches_since?.[ent] || [];

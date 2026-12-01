@@ -62,7 +62,7 @@ def worn(data: bytes):
     return None if ni is None else bool(ni[2] & WORN)
 
 
-IN_USE = 0x4   # status nibble (the first byte's 0x40): 7 while an iPhone is in use, 3 locked
+IN_USE = 0x4   # status nibble (the first byte's 0x40): 7 while an iPhone is in use, 3 locked; a MacBook 4 and 0
 
 
 def in_use(data: bytes):
@@ -120,7 +120,7 @@ def worn_now(hass, ent: str, max_age: float):
 
 
 def in_use_now(hass, ent: str, max_age: float):
-    """Whether the iPhone ``device_tracker.<ent>`` is in use; None when unknown."""
+    """Whether the iPhone, iPad or Mac ``device_tracker.<ent>`` is in use; None when unknown."""
     data = _latest(hass, ent, max_age)
     return None if data is None else in_use(data)
 

@@ -5980,10 +5980,13 @@ def _update_person_sensors(hass):
                 "on_charger": charging,
                 "worn": worn,
                 "in_use": watch_adverts.in_use_now(hass, ent, stale) if classes.get(ent) == "phone" else None,
+                # A Mac or iPad says the same of itself; shown only (its own key, so pick and the sleep rules ignore it).
+                "screen": watch_adverts.in_use_now(hass, ent, stale) if classes.get(ent) in ("laptop", "tablet") else None,
             })
         # Their watches' lock state this cycle; not the held place's snapshot in considered.
         watches_now = {c["ent"]: c["worn"] for c in candidates if c.get("worn") is not None}
         phones_now = {c["ent"]: c["in_use"] for c in candidates if c.get("in_use") is not None}   # iPhones: in use or locked
+        screens_now = {c["ent"]: c["screen"] for c in candidates if c.get("screen") is not None}   # Macs and iPads
         # A locked watch is on nobody's wrist (as in persons.pick): it says nothing of whether they are
         # home, unless it is all they have. The person log still shows it.
         logged_presence = presence_by_ent
@@ -6120,6 +6123,7 @@ def _update_person_sensors(hass):
                 prev = hass.states.get(sensor_id)
                 attrs["watches"] = watches_now
                 attrs["phones"] = phones_now
+                attrs["screens"] = screens_now
                 attrs["watches_since"] = watch_adverts.since(_watch_worn, watches_now, now, prev.attributes if prev else None)
                 # When each iPhone went into use or locked: "in use for 5 minutes" (a sleep rule) needs it.
                 attrs["phones_since"] = watch_adverts.since(_phone_use, phones_now, now, prev.attributes if prev else None, key="phones")

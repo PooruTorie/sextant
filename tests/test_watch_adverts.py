@@ -81,6 +81,9 @@ def test_in_use_reads_the_iphone_status_bit(monkeypatch):
     assert wa.in_use(bytes.fromhex("10057b1caabbcc")) is True
     assert wa.in_use(bytes.fromhex("10053b1caabbcc")) is False
     assert wa.in_use(bytes.fromhex("0c0100")) is None
+    # A MacBook: status 4 in use, 0 locked (David's, 2026-11-30).
+    assert wa.in_use(bytes.fromhex("1005481daabbcc")) is True
+    assert wa.in_use(bytes.fromhex("10050e1daabbcc")) is False
     info = NS(time=time.monotonic(), manufacturer_data={wa.APPLE: bytes.fromhex("10057b1caabbcc")})
     bluetooth = NS(async_last_service_info=lambda h, a, c: info if a == "AA" else None)
     monkeypatch.setitem(sys.modules, "homeassistant.components.bluetooth", bluetooth)
