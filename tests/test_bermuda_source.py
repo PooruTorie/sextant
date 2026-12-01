@@ -640,8 +640,12 @@ def test_readings_carry_history_and_path_loss_when_asked(monkeypatch):
 
 def test_history_is_not_requested_from_a_build_without_the_feature(monkeypatch):
     api = _install_featureful_api(monkeypatch, _snapshot())
-    bermuda_source.async_get_readings(_hass_with_data(), include_history=True)
+    hass = _hass_with_data()
+    bermuda_source.async_get_readings(hass, include_history=True)
     assert api.calls[-1] == {"tracked_only": True}
+    # ... and its plain snapshot answers the next history request from cache.
+    bermuda_source.async_get_readings(hass, include_history=True)
+    assert len(api.calls) == 1
 
 
 def test_rssi_offset_helpers_pass_through_when_the_feature_exists(monkeypatch):

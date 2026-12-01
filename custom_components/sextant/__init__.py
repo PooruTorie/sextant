@@ -1524,9 +1524,11 @@ def _stale_limit(reading, max_age, factor):
     stamps = []
     for item in reading.get("history") or []:
         try:
-            stamps.append(float(item[1]))
+            stamp = float(item[1])
         except (TypeError, ValueError, IndexError):
             continue
+        if math.isfinite(stamp):
+            stamps.append(stamp)
     if len(stamps) < 3:
         return max_age
     # Plain Python: this runs for every reading of every thing each cycle, on
@@ -2021,7 +2023,10 @@ async def update_tracked_entities(hass):
                 # sweep_untracked_things has run out.
                 await sweep_untracked_things(hass, full_tracked)
                 unique_values = sorted(tracked_prefixes)
-                readings = bermuda_source.async_get_readings(hass) or {}
+                # With the stamps when the stale rule is on, so presence drops a
+                # reading by the rule the solver uses, from the one snapshot.
+                readings = bermuda_source.async_get_readings(
+                    hass, include_history=bool(_tuning(get_layout(hass) or {}, "stale_interval_factor"))) or {}
                 # Count device<->scanner pairs with a live distance, which is
                 # what the entity count approximated before.
                 num_points = sum(
