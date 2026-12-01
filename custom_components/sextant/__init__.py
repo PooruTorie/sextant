@@ -505,6 +505,9 @@ FLOOR_LASTING_LEAD_MIN_S = 120.0
 # Was 900: David's watch, up from the basement to the kitchen, read Basement for nine
 # minutes. A 24 h replay at 300 s cost Meg and Willow two more floor changes each.
 FLOOR_HELD_LEAD_S = 300.0
+# A parked thing (see _elect_zone) needs this long: the MacBook on the Kitchen peninsula
+# had Second Floor leads of up to 7 minutes under the margin, three of them won in an hour.
+PARK_FLOOR_LEAD_S = 900.0
 # A thing shut in a room is let out when another floor starts out-scoring its own within
 # DOOR_OUT_START_S of the door shutting and keeps it up, every cycle, for DOOR_OUT_LEAD_S:
 # it was on its way out when the door closed behind it (David's phone, 2026-11-29 05:23:
@@ -3342,6 +3345,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         probs, incumbent, solved, _floor_challenge.get(entity),
         now=now, switch_secs=switch_secs, margin=margin, scores=scores,
         held=bool(zs.get("locked")) and zs.get("still_since") is not None, shut_in=shut_in,
+        parked=bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
+                    and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES),
     )
     if challenge is None:
         _floor_challenge.pop(entity, None)
@@ -6928,7 +6933,7 @@ def _door_let_out(entity, floor, scores, now):
 
 
 def _elect_floor(probs, incumbent, solved, challenge, now=None,
-                 switch_secs=FLOOR_SWITCH_SECS, margin=FLOOR_SWITCH_MARGIN, scores=None, held=False, shut_in=False):
+                 switch_secs=FLOOR_SWITCH_SECS, margin=FLOOR_SWITCH_MARGIN, scores=None, held=False, shut_in=False, parked=False):
     """Pick the floor to publish. Returns (floor, challenge_state).
 
     The caller guarantees the incumbent is either solved this cycle or None
@@ -6963,6 +6968,10 @@ def _elect_floor(probs, incumbent, solved, challenge, now=None,
     ``shut_in``: the thing is shut in a room on the incumbent floor. A lead
     under the margin never wins, however long it lasts (Meg, on Eilee's bed
     over the Sewing Room proxy, lost his floor to a +0.1 lead held 10 minutes).
+
+    ``parked``: a put-down thing whose room is parked. A lead under the margin
+    has to last PARK_FLOOR_LEAD_S, and one over it still waits out the
+    dwell (one noisy cycle over the margin is not a carry).
     """
     now = time.time() if now is None else now
     contenders = {f: p for f, p in probs.items() if f in solved}
@@ -6983,11 +6992,12 @@ def _elect_floor(probs, incumbent, solved, challenge, now=None,
     lasting = not shut_in and now - led >= max(FLOOR_LASTING_LEAD_MIN_S, FLOOR_LASTING_LEAD_X * switch_secs)
     agree = not (scores and scores.get(best, 0.0) <= scores.get(incumbent, 0.0))
     if lead < margin:
-        if lasting and agree and not (held and now - led < FLOOR_HELD_LEAD_S):
+        need = PARK_FLOOR_LEAD_S if parked else FLOOR_HELD_LEAD_S if held else 0.0
+        if lasting and agree and now - led >= need:
             return best, None
         return incumbent, {"floor": best, "led": led}  # no "since": not a margin challenge
     since = mine.get("since", now)
-    if (lasting or now - since >= switch_secs) and agree:
+    if ((lasting and not parked) or now - since >= switch_secs) and agree:
         return best, None
     return incumbent, {"floor": best, "since": since, "led": led}
 

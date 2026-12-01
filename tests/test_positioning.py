@@ -249,6 +249,26 @@ def test_a_still_thing_in_a_locked_room_keeps_its_floor_against_a_small_lead():
     assert floor == "a"
 
 
+def test_a_parked_thing_keeps_its_floor_against_a_small_lead_for_a_quarter_hour():
+    # The MacBook on the Kitchen peninsula: Second Floor led by 0.02 for up to 7 min, and won.
+    small, ch = {"a": 0.38, "b": 0.36}, None
+    for t in (0.0, 300.0, 899.0):
+        floor, ch = sextant._elect_floor(small, "b", {"a", "b"}, ch, now=t, switch_secs=60.0, margin=0.10,
+                                         held=True, parked=True)
+        assert floor == "b"
+    assert sextant._elect_floor(small, "b", {"a", "b"}, ch, now=900.0, switch_secs=60.0, margin=0.10,
+                                held=True, parked=True)[0] == "a"
+    # One noisy cycle over the margin after a long weak lead waits out the dwell first.
+    big = {"a": 0.6, "b": 0.4}
+    _, ch2 = sextant._elect_floor(small, "b", {"a", "b"}, None, now=0.0, switch_secs=60.0, margin=0.10, parked=True)
+    assert sextant._elect_floor(big, "b", {"a", "b"}, ch2, now=600.0, switch_secs=60.0, margin=0.10, parked=True)[0] == "b"
+    # A lead over the margin (carried upstairs) still wins after the dwell.
+    big, ch = {"a": 0.6, "b": 0.4}, None
+    for t in (0.0, 60.0):
+        floor, ch = sextant._elect_floor(big, "b", {"a", "b"}, ch, now=t, switch_secs=60.0, margin=0.10, parked=True)
+    assert floor == "a"
+
+
 def test_a_small_lead_that_lasts_wins_the_floor():
     probs, ch, seen = {"a": 0.46, "b": 0.40}, None, []
     for t in (0.0, 100.0, 239.0, 240.0):
