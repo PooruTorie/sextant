@@ -165,6 +165,8 @@ test("a room in a mode carries it, and the mode picks an icon", async () => {
   assert.equal(modeIcon("Movie"), "mdi:movie-open");
   assert.equal(modeIcon("Gaming"), "mdi:controller");
   assert.equal(modeIcon("Nerding"), "mdi:microsoft-windows");
+  for (const [m, i] of [["Workout", "mdi:dumbbell"], ["Bath time", "mdi:shower"], ["Printing", "mdi:printer-3d"], ["Coffee", "mdi:coffee"],
+    ["Cleaning", "mdi:robot-vacuum"], ["Meeting", "mdi:briefcase"], ["Party", "mdi:party-popper"], ["Holidays", "mdi:pine-tree"], ["Music", "mdi:music"]]) assert.equal(modeIcon(m), i, m);
   assert.equal(modeIcon("Chill"), "mdi:tag");
   assert.equal(modeIcon("Flowerbed"), "mdi:tag");
   assert.equal(modeIcon("Work then Movie"), "mdi:briefcase");

@@ -101,6 +101,9 @@ def layout_problem(layout) -> str | None:
         for key in ("level", "elevation", "bias"):
             if floor.get(key) is not None and not _finite(floor[key]):
                 return f"{name}: {key} must be a number"
+        for key in ("mode_entity", "mode_label"):
+            if floor.get(key) is not None and not isinstance(floor[key], str):
+                return f"{name}: {key} must be text"
         for key in FLOOR_LISTS:
             items = floor.get(key)
             if items is None:

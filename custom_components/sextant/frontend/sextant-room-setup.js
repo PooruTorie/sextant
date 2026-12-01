@@ -23,7 +23,7 @@ export const ROOM_STEPS = [
     fields: [{ key: "sleep_entity", label: "Asleep while on (entity id)", placeholder: "input_boolean.bedroom_asleep" },
              SECS("room_sleep_hold_secs", "Clears after while asleep (s)", 0, 86400, "room_sleep_hold_secs")] },
   { key: "mode", title: "Mode", pick: "mode_entity",
-    help: "What the room is being used for, as the sensor's \"mode\" attribute: a dropdown's selected option (\"Movie\"), or the label below while an on/off entity is on.",
+    help: "What the room is being used for, as the sensor's \"mode\" attribute: a dropdown's selected option (\"Movie\"), or the label below while an on/off entity is on. With none here, the room takes its floor's mode (set under the floor's options).",
     fields: [{ key: "mode_entity", label: "Mode from (entity id)", placeholder: "input_select.theater_mode" },
              { key: "mode_label", label: "Label while an on/off entity is on", placeholder: "Guests" }] },
   { key: "timing", title: "Timing",
