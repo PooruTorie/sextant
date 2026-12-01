@@ -395,7 +395,7 @@ test("roomTime merges hand-overs, counts each one's time and the minutes in each
   // A pet's time is occupied time, but not people's: the cat stays on 20 minutes after David leaves.
   const cat = { name: "Fry", pet: true, stays: [{ start: h0, end: h0 + 3000, room: "Den", floor: "G" }] };
   const p = roomTime([...people, cat], "Den", "G", h0 - 300, h0 + 3600);
-  assert.deepEqual(p.hours.map((x) => [Math.round(x.min), Math.round(x.people)]), [[5, 5], [50, 30]]);
+  assert.deepEqual(p.hours.map((x) => [Math.round(x.min), Math.round(x.people), Math.round(x.pets)]), [[5, 5, 0], [50, 30, 50]]);   // pets: all the cat's time, with people there or not
   assert.equal(Math.round(t.hours[1].people * 60), 1800);   // the 30 s hand-over between Michelle and David is people's time
 });
 
