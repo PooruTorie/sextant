@@ -162,7 +162,11 @@ more over a room line with no speed at all, so it leaves that room only when
 its point has stayed `park_move_m` (3 m) from where it parked for
 `park_move_secs` (a minute). On the night of 2026-12-01 a laptop at the
 kitchen's edge flipped to the foyer for hours this way; no creep that night
-held 3 m for 40 s.
+held 3 m for 40 s. A proxy it sits on still moves it at once, and a room
+left with almost no evidence for five minutes lets it go, so a wrong first
+lock or a short move does not stay wrong for good. Replayed over that night,
+the laptop, backpack, purse and office AirPods kept their rooms while
+Michelle's AirPods still followed her upstairs.
 
 **Across a restart.** A cycle's state - each thing's filter, its room and
 spot elections with their smoothed probabilities and timers, the proxy it

@@ -5125,7 +5125,7 @@ async def _restore_runtime(hass):
     for entity, state in back["zone"].items():
         # Filled out against the live shape: a key the snapshot predates (or
         # never carried) has to read as "no value", not raise mid-election.
-        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None}   # downtime is not dwell
+        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None, "park_away": None}   # downtime is not dwell
     for entity, state in back["spot"].items():
         # The election stores its answer as a tuple; JSON made it a list.
         value = state.get("value")
@@ -7324,8 +7324,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     park_px = _tuning(layout, "park_move_m") * (scale if isinstance(scale, (int, float)) and scale > 0 else 1.0)
     if parks and st["locked"] and not st.get("park"):   # locked before parking existed (a reload)
         st["park"], st["park_away"] = [center[0], center[1]], None
-    parked = bool(parks and park_px > 0 and st["locked"])   # no anchor or clear-move shortcut for it either
-    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and not parked and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
+    parked = bool(parks and park_px > 0 and st["locked"])   # no clear-move shortcut for it either (a proxy anchor still moves it)
+    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             st["probs"] = {az: 1.0}
@@ -7380,17 +7380,21 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         st["park"], st["park_away"] = [center[0], center[1]], None
     challenge_since = None
     if parked:
-        # Parked (see park_move_m): only the point moving well away from where it
-        # was parked lets it go, never a split vote or a creep over the room line.
+        # Parked (see park_move_m): the point moving well away from where it was
+        # parked lets it go, never a split vote or a creep over the room line. Every
+        # reading must be away: one far fix does not start a clock the creep keeps.
         gap = math.hypot(center[0] - st["park"][0], center[1] - st["park"][1])
-        if gap > park_px:
-            st["park_away"] = st.get("park_away") or now
-        elif gap <= park_px * ZONE_AWAY_RESET_FRACTION:
-            st["park_away"] = None
-        if st.get("park_away") is None or now - st["park_away"] < _tuning(layout, "park_move_secs"):
+        st["park_away"] = (st.get("park_away") or now) if gap > park_px else None
+        moved = st["park_away"] is not None and now - st["park_away"] >= _tuning(layout, "park_move_secs")
+        # A wrong room, or a real move under park_move_m, still ends: the room with
+        # all but no evidence for PARK_OUTVOTED_SECS (overnight blips lasted 1-3 min).
+        st["outvoted_since"] = (st["outvoted_since"] or now) if probs.get(incumbent, 0.0) < ZONE_OUTVOTED_SHARE else None
+        outvoted = st["outvoted_since"] is not None and now - st["outvoted_since"] >= PARK_OUTVOTED_SECS
+        if not moved and not outvoted:
             st["challenge"] = None
             return incumbent, True, speed
-        challenge_since = st["park_away"]   # the time away counts toward the dwell, so the switch follows at once
+        # The time away counts toward the dwell so the switch follows at once; not under the collar's still hold.
+        challenge_since = None if still else st["park_away"] or st["outvoted_since"]
         st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, park=None, park_away=None)
     # A lead held while still (motion_hold_secs) goes on to its dwell when the collar next says moving,
     # rather than waiting on the lock's unlock clocks, which the still hold kept at zero.
@@ -7903,6 +7907,7 @@ def _geometry_array(geoms):
 # clock are different thresholds and a fix resting on the margin resolves one
 # way or the other instead of stalling forever. See _elect_zone.
 ZONE_AWAY_RESET_FRACTION = 0.5
+PARK_OUTVOTED_SECS = 300.0   # a parked thing's room with all but no evidence this long lets it go
 # A locked zone holding less than this share of the smoothed membership
 # evidence has been left, whatever the distance margin says (see _elect_zone).
 ZONE_OUTVOTED_SHARE = 0.1

@@ -3380,12 +3380,13 @@ def test_a_parked_thing_leaves_only_when_its_point_moves_well_away():
         lay = {"tuning": {"zone_lock_warmup_secs": 0.0, **tuning}}
         sextant._zone_state.clear()
 
-        def elect(px, t):
+        def elect(px, t, sigma=5.0):
             return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
-                                       _kf(px, 200.0, sigma_px=5.0), rooms, 100.0, lay, now=float(t), parks=parks)
+                                       _kf(px, 200.0, sigma_px=sigma), rooms, 100.0, lay, now=float(t), parks=parks)
         assert all(elect(380, t)[0] == "Kitchen" for t in range(0, 60, 5))
         assert elect(380, 60)[1]                                          # locked (and parked) at the kitchen's edge
-        return elect, [elect(530, t)[0] for t in range(65, 665, 5)]       # 10 min crept 1.5 m into the foyer
+        # 10 min crept 1.5 m into the foyer, its 2 m of uncertainty still reaching the kitchen (as the laptop's did)
+        return elect, [elect(530, t, sigma=200.0)[0] for t in range(65, 665, 5)]
     _elect, crept = run_night(parks=False)
     assert "Foyer" in crept                                               # the old lock lets the creep through
     elect, crept = run_night(parks=True)
@@ -3395,6 +3396,12 @@ def test_a_parked_thing_leaves_only_when_its_point_moves_well_away():
     assert first <= 730                                                   # a minute away: the switch follows at once
     _elect, crept = run_night(parks=True, park_move_m=0.0)
     assert "Foyer" in crept                                               # 0 m: off
+    elect, _crept = run_night(parks=True)
+    assert elect(750, 665)[0] == "Kitchen"                                # one far fix, then the creep again:
+    assert all(elect(600, t)[0] == "Kitchen" for t in range(670, 750, 5))  # the clock does not keep running
+    # A move under 3 m (or a wrong first lock) ends once the room has all but no evidence for 5 min.
+    first = next(t for t in range(750, 1200, 5) if elect(600, t)[0] == "Foyer")
+    assert 670 + sextant.PARK_OUTVOTED_SECS <= first <= 670 + sextant.PARK_OUTVOTED_SECS + 30   # from 670, 2 m over
 
 
 def test_a_thing_is_unattended_with_no_person_on_its_floor():
