@@ -147,7 +147,7 @@ class SextantHistory extends LitElement {
       const end = Date.now() / 1000;
       this._hist = { end, pid: subject.kind === "person" ? people[0].id : null, away: subject.kind === "person" ? awaySpans(r?.[people[0].id], end) : [],
         people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end),
-          away: awaySpans(r?.[p.id], end) })),
+          away: p.pet ? [] : awaySpans(r?.[p.id], end) })),   // a pet's person entity need not mean home
         modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
