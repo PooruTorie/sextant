@@ -2812,15 +2812,16 @@ def _ago(age):
     return f"{n} {unit}{'' if n == 1 else 's'}" if n else "under an hour"
 
 
-async def update_receiver_radii(hass, eids):
+async def update_receiver_radii(hass, eids, gap_rule=True):
     """Update receiver 'r' values (pixels) and raw 'distance' (meters) for an entity"""
+    kept, gap_dropped = collections.Counter(), 0
     thing_h = _thing_height(eids["data"], eids["entity"])
     thing_factor = _thing_distance_factor(eids["data"], eids["entity"]) * _applied_range_scale(eids["data"], eids["entity"])
     max_age = _reading_max_age(eids["data"])
     use_median = _tuning(eids["data"], "distance_estimator") == "median"
     median_window = _tuning(eids["data"], "median_window_secs")
     median_min = _tuning(eids["data"], "median_min_samples")
-    stale_factor = _tuning(eids["data"], "stale_interval_factor")
+    stale_factor = _tuning(eids["data"], "stale_interval_factor") if gap_rule else 0
     # The stale rule needs the stamps whichever estimator is in use: without
     # them every reading lived the full reading_max_age, and a proxy that had
     # stopped hearing a thing held the fix at the old spot for that long.
@@ -2914,6 +2915,7 @@ async def update_receiver_radii(hass, eids):
             # solve (see extract_candidate_floors).
             limit = _stale_limit(reading, max_age, stale_factor)
             if limit and age is not None and age > limit:
+                gap_dropped += age <= max_age and _solves(receiver)
                 receiver.pop("distance", None)
                 _LOGGER.debug(
                     "Ignoring stale distance for %s (%.0fs old, max %.0fs)",
@@ -2989,9 +2991,15 @@ async def update_receiver_radii(hass, eids):
                 receiver["distance"] = distance
                 receiver["raw_distance"] = distance_m  # before correction and trim, for truth marks
                 receiver["quality"] = quality
+                kept[floor["name"]] += _solves(receiver)  # only those the solve will take
             except ValueError:
                 #_LOGGER.info(f"Invalid numerical value: {rec_value.state}")
                 pass
+    # The usual-gap rule must not be what costs a thing its fix: one that few
+    # proxies hear, advertising in bursts, lost cycles to it. With no floor left
+    # three receivers, run again on reading_max_age alone.
+    if gap_dropped and max(kept.values(), default=0) < 3:
+        await update_receiver_radii(hass, eids, gap_rule=False)
 
 async def update_trilateration_and_zone(hass, new_global_data, entity):
     """Trilateration with floor hypothesis competition, soft radius-jump
