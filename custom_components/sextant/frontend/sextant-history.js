@@ -324,25 +324,28 @@ class SextantHistory extends LitElement {
    *  stays, and its modes) or as time here, a swipe apart. */
   _room(s, h, now) {
     const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
-    const t = roomTime(h.people, s.room, s.floor, from, end);
+    // The charts follow the filter over the sheet; the card of who is here now does not.
+    const pick = this._who, shown = !pick ? h.people : h.people.filter((p) => (pick === ":people" ? !p.pet : pick === ":pets" ? p.pet : p.name === pick));
+    const modes = !pick || pick === ":modes" ? h.modes || [] : [];
+    const all = roomTime(h.people, s.room, s.floor, from, end), t = pick ? roomTime(shown, s.room, s.floor, from, end) : all;
     const inRoom = (x) => x.room === s.room && x.floor === s.floor;
     // Who is here now from the live room sensors, so the card keeps up while the sheet stays open.
     const st = this.hass?.states || {};
     const here = h.people.filter((p) => st[p.roomEnt]?.state === s.room && st[p.floorEnt]?.state === s.floor);
-    if (!t.spells.length && !here.length) return nothing;
-    const last = t.spells[t.spells.length - 1], mode = (h.modes || []).find((m) => m.ongoing);
+    if (!all.spells.length && !here.length) return nothing;
+    const last = all.spells[all.spells.length - 1], mode = (h.modes || []).find((m) => m.ongoing);
     // Still in the spell the history ended in, or come in since; left since, it has been empty about that long.
     const ongoing = last && end - last[1] < 60;
     const since = here.length ? (ongoing ? last[0] : end) : ongoing ? end : last[1];
     const who = (p) => (p.pet ? p.name : firstName(p.name));
-    const visits = subjectHistory(h.people, s, Infinity).length;
+    const visits = subjectHistory(shown, s, Infinity).length;
     const clip = (a, b) => [Math.max(a, from), Math.min(b, end)];
     const modeSecs = {};
-    for (const m of h.modes || []) { const [a, b] = clip(m.start, m.end); if (b > a) modeSecs[m.mode] = (modeSecs[m.mode] || 0) + b - a; }
+    for (const m of modes) { const [a, b] = clip(m.start, m.end); if (b > a) modeSecs[m.mode] = (modeSecs[m.mode] || 0) + b - a; }
     const amber = "var(--amber-color, #ffc107)";
     const lanes = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name),
-        spans: (h.people.find((p) => p.name === e.name)?.stays || []).filter(inRoom).map((x) => clip(x.start, x.end)) })),
-      ...Object.keys(modeSecs).map((m) => ({ label: m, c: amber, spans: (h.modes || []).filter((x) => x.mode === m).map((x) => clip(x.start, x.end)) }))];
+        spans: (shown.find((p) => p.name === e.name)?.stays || []).filter(inRoom).map((x) => clip(x.start, x.end)) })),
+      ...Object.keys(modeSecs).map((m) => ({ label: m, c: amber, spans: modes.filter((x) => x.mode === m).map((x) => clip(x.start, x.end)) }))];
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
@@ -369,7 +372,7 @@ class SextantHistory extends LitElement {
         <div><div class="place">${here.length ? "Occupied" : "Empty"} ${fmtAge(now - since)}</div>
           <div class="floorname">${here.length ? `${here.map(who).join(", ")} · ` : ""}since ${clockAt(since, now)}</div>
           <div class="facts">${mode ? html`<span class="fact" style=${`--c: ${amber}`}><ha-icon icon="mdi:tune-variant"></ha-icon>${mode.mode}</span>` : nothing}
-            <span class="fact" style="--c: var(--primary-color)"><ha-icon icon="mdi:account-group"></ha-icon>${t.each.length} here today</span></div></div>
+            <span class="fact" style="--c: var(--primary-color)"><ha-icon icon="mdi:account-group"></ha-icon>${all.each.length} here today</span></div></div>
       </div>
       ${this._pages(pages)}`;
   }
@@ -421,7 +424,7 @@ class SextantHistory extends LitElement {
       ? html` <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : nothing}` : html`${s.kind === "person" ? nothing : html`<b>${r.pet ? r.name : firstName(r.name)}</b> `}${r.from
       ? html`<span class="from">${r.from} →</span> ` : nothing}<span class="to">${r.room || "Not placed"}</span>${s.kind === "person" && floors.size > 1 && r.floor ? html` <small>· ${r.floor}</small>` : nothing}${r.count > 1
       ? html` <small>· ${r.count} times since ${clockAt(r.first, now)}</small>` : nothing}`;
-    let body;
+    let body, filters = nothing;
     if (!h) body = html`<div class="hint">Loading…</div>`;
     else if (h.error) body = html`<div class="hint">History is not available (${h.error}). It comes from Home Assistant's recorder, so the people's and pets' room and floor sensors need to be recorded.</div>`;
     else if (h.untracked) body = html`<div class="hint">Sextant keeps no room history for ${title}: only people and pets with a person entity have one.</div>`;
@@ -448,8 +451,8 @@ class SextantHistory extends LitElement {
       const each = s.kind === "room" && (names.length > 1 || (names.length && h.modes?.length)) ? names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]) : [];
       const chips = (opts, label) => html`<div class="who" role="group" aria-label=${label}>${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
           style=${c ? `--c: ${c}` : ""} aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>`;
-      body = html`${kinds.length + each.length > 1 ? chips(kinds, "Show") : nothing}${each.length ? chips(each, "Show one") : nothing}
-        ${groups.map((g) => html`${g.k ? html`<div class="lbl">${g.k}</div>` : nothing}<ol class="tl">${g.rows.map(ev)}</ol>`)}
+      filters = html`${kinds.length + each.length > 1 ? chips(kinds, "Show") : nothing}${each.length ? chips(each, "Show one") : nothing}`;
+      body = html`${groups.map((g) => html`${g.k ? html`<div class="lbl">${g.k}</div>` : nothing}<ol class="tl">${g.rows.map(ev)}</ol>`)}
         ${rows.length ? nothing : html`<div class="hint">Nothing to show.</div>`}
         ${hidden ? html`<div class="hint">${hidden} short ${who === ":modes" ? (hidden === 1 ? "mode" : "modes") : hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;
     }
@@ -462,6 +465,7 @@ class SextantHistory extends LitElement {
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
+          ${filters}
           ${s.kind === "room" && h?.people ? this._room(s, h, now) : nothing}
           ${body}
         </div>
