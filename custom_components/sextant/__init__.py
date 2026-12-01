@@ -621,6 +621,7 @@ _slot_runs: dict = {}  # slug -> deque of (t, heard Shake, heard Fall), one per 
 SHARE_WINDOW_S = 120.0
 SHARE_MOVING = 0.25   # Willow 2026-12-01: 0 on the couch, 0.5-0.9 at dinner
 SHARE_FAST = 0.10     # her running about: 0.13-0.23 of cycles heard Fall
+SHARE_MIN_N = 5       # framed cycles (about 20 s) before the share speaks
 
 
 def _slot_share(entity, beacon, now):
@@ -640,8 +641,9 @@ def _slot_share(entity, beacon, now):
 
 
 def _share_activity(share):
-    """"fall", "shake" or "still" from a _slot_share; None without one."""
-    if not share:
+    """"fall", "shake" or "still" from a _slot_share; None without one, or with too few cycles yet
+    (just after a reload): then the cycle's own activity shows."""
+    if not share or share["n"] < SHARE_MIN_N:
         return None
     return "fall" if share["fall"] >= SHARE_FAST else "shake" if share["shake"] >= SHARE_MOVING else "still"
 

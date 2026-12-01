@@ -3570,6 +3570,7 @@ def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
 
 def test_shown_activity_comes_from_the_share():
     assert sextant._share_activity(None) is None
+    assert sextant._share_activity({"n": 1, "shake": 0.0, "fall": 1.0}) is None   # one frame after a reload
     assert sextant._share_activity({"n": 30, "shake": 0.0, "fall": 0.0}) == "still"
     assert sextant._share_activity({"n": 30, "shake": 0.2, "fall": 0.0}) == "still"
     assert sextant._share_activity({"n": 30, "shake": 0.6, "fall": 0.0}) == "shake"
