@@ -474,6 +474,7 @@ def _applied_range_scale(data, entity):
 MIN_WEIGHT_RADIUS_M = 0.5
 UNDER_LEG_MIN_M = 1.0    # a proxy this far above the thing drops a slant under UNDER_LEG_SHARE of that height
 UNDER_LEG_SHARE = 0.9
+UNDER_LEG_THING_MAX_M = 0.5  # only things this low (pets, robots): a carried phone's height is a guess
 
 # --- Floor election by hypothesis competition ---------------------------------
 # The floor used to be elected by the single nearest receiver — one noisy
@@ -3001,7 +3002,10 @@ async def update_receiver_radii(hass, eids, gap_rule=True):
                     # Well under the leg is no reading: a ceiling light 2.2 m above a
                     # cat read her at 1.7 m every cycle from rooms away (Lumary
                     # 4e7dfc, 2026-12-01), and the floor below pinned her fix under it.
-                    if dz >= UNDER_LEG_MIN_M and distance < UNDER_LEG_SHARE * dz:
+                    # Only for low things (pets, robots), whose height barely varies; a
+                    # carried phone's 1 m is a guess. A near-only proxy keeps its own cut-off.
+                    if thing_h <= UNDER_LEG_THING_MAX_M and not near_only \
+                            and dz >= UNDER_LEG_MIN_M and distance < UNDER_LEG_SHARE * dz:
                         receiver.pop("distance", None)
                         continue
                     # Floored: sqrt(d^2 - dz^2) has a singularity at

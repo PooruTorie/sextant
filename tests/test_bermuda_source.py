@@ -305,7 +305,7 @@ def test_near_only_proxy_counts_only_inside_its_cut_off(monkeypatch):
 
 
 def test_a_slant_well_under_the_mount_height_is_no_reading(monkeypatch):
-    """A ceiling proxy 2.4 m up cannot hear a cat (0.2 m) at 1.7 m; a phone (1.0 m) at 1.3 m it can."""
+    """A ceiling proxy 2.4 m up cannot hear a cat (0.2 m) at 1.7 m; a carried phone's height is a guess."""
     def go(distance, thing_h, **rx):
         _install_bermuda_api(monkeypatch, _snapshot(distance=distance))
         rec = {"entity_id": "probe", "cords": {"x": 0, "y": 0}, "distance": 9.9, "height": 2.4, **rx}
@@ -315,9 +315,9 @@ def test_a_slant_well_under_the_mount_height_is_no_reading(monkeypatch):
 
     assert "distance" not in go(1.7, 0.2)
     assert abs(go(2.1, 0.2)["distance"] - 2.1) < 1e-9
-    assert abs(go(1.3, 1.0)["distance"] - 1.3) < 1e-9
-    assert "distance" not in go(1.2, 1.0)
-    assert abs(go(0.3, 1.0, height=1.5)["distance"] - 0.3) < 1e-9   # under 1 m above: no rule
+    assert abs(go(1.2, 1.0)["distance"] - 1.2) < 1e-9               # phone held higher: kept
+    assert abs(go(0.3, 0.2, height=1.1)["distance"] - 0.3) < 1e-9   # under 1 m above: no rule
+    assert abs(go(0.8, 0.2, near_only_m=1.0)["distance"] - 0.8) < 1e-9   # near-only keeps its cut-off
 
 
 def test_direct_path_drops_receiver_when_bermuda_reports_no_distance(monkeypatch):
