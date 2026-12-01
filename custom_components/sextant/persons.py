@@ -324,7 +324,9 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
             return min(worn, key=key)
         phone = min(beside, key=key)
         # The watch proves they are here, the phone says where: name the watch it was last beside ("with").
-        return {**phone, "with": max(worn, key=lambda w: together.get((w.get("ent"), phone.get("ent")), 0))["ent"]}
+        # A time ahead of now (the clock was set back) is no sighting, as in _phones_beside.
+        seen = lambda w: s if (s := together.get((w.get("ent"), phone.get("ent")), 0)) <= now else 0
+        return {**phone, "with": max(worn, key=seen)["ent"]}
     # Then a phone in use, in their hand. After the watch: its lock shows up to a minute late.
     if using := [t for t in fresh if t.get("in_use")]:
         return min(using, key=key)
@@ -860,7 +862,8 @@ def fuse(best, why, presence, held, gps, ignored, home=None, wifi=None, dog=Fals
     # write over Home Assistant's 16 KB attribute limit is refused.
     common = {"presence": presence, "gps_ignored": list(ignored or [])[:20]}
     if presence in ("here", "quiet") and (best or held):
-        out = states(best or held, why)
+        # A held place is where they were last put: no watch is confirming it now.
+        out = states(best or {**held, "with": None}, why)
         source = "ble" if best else "held"
         for suffix, (_st, attrs) in out.items():
             attrs["source"] = source
