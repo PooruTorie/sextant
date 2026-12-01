@@ -9065,7 +9065,9 @@ async def async_setup(hass, config):
                     hass,
                     frontend_url_path="sextant",
                     webcomponent_name="sextant-panel",
-                    module_url=f"/sextant/v/{integration.version}/sextant-panel.js",
+                    # The manifest this import read: Home Assistant caches the integration's version until it
+                    # restarts, so after reload_code that URL would not change and a service worker keeps the old panel.
+                    module_url=f"/sextant/v/{_CODE_VERSION}/sextant-panel.js",
                     sidebar_title="Sextant",
                     sidebar_icon="mdi:compass-rose",
                     require_admin=False,
