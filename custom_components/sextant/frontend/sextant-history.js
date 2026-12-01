@@ -137,8 +137,8 @@ class SextantHistory extends LitElement {
     const now = Date.now() / 1000;
     try {
       // Home Assistant's recorder keeps every state of the room and floor sensors, and any user may read it.
-      // A person's sheet reads everyone's, for who they were with.
-      const ids = [...all.flatMap((p) => [p.room, p.floor]), ...modes.map((m) => m.ent), ...(subject.kind === "person" ? [people[0].id] : [])];
+      // A person's sheet reads everyone's, for who they were with; everyone's person entity, for their time away.
+      const ids = [...all.flatMap((p) => [p.room, p.floor, p.id]), ...modes.map((m) => m.ent)];
       const r = ids.length ? await this.hass.callWS({
         type: "history/history_during_period", start_time: new Date((now - HISTORY_HOURS * 3600) * 1000).toISOString(),
         entity_ids: [...new Set(ids)], minimal_response: true, no_attributes: true, significant_changes_only: false,
@@ -146,7 +146,8 @@ class SextantHistory extends LitElement {
       if (token !== this._token) return;
       const end = Date.now() / 1000;
       this._hist = { end, pid: subject.kind === "person" ? people[0].id : null, away: subject.kind === "person" ? awaySpans(r?.[people[0].id], end) : [],
-        people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end) })),
+        people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end),
+          away: p.pet ? [] : awaySpans(r?.[p.id], end) })),   // a pet's person entity need not mean home
         modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
@@ -277,17 +278,20 @@ class SextantHistory extends LitElement {
     if (i !== this._page) this._page = i;
   }
 
-  /** Lanes over the last hours, one per {label, c, spans}, with the time axis under them; ``away`` spans are
-   *  cross-hatched on every track. */
+  /** Lanes over the last hours, one per {label, c, spans, away?}, with the time axis under them; ``away`` spans are
+   *  cross-hatched on every track, a lane's own ``away`` on its track only. */
   _lanes(lanes, from, span, now, away = []) {
     const pos = ([a, b]) => `left: ${((Math.max(a, from) - from) / span) * 100}%; width: ${((b - Math.max(a, from)) / span) * 100}%`;
-    away = away.filter(([a, b]) => b > from);
+    const recent = (list) => (list || []).filter(([a, b]) => b > from);
+    away = recent(away);
+    const anyAway = away.length || lanes.some((l) => recent(l.away).length);
     const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
     return html`<div class="lanes">${lanes.map((l) => { const spans = l.spans.filter(([a, b]) => b > a);
         return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.title || l.label}>${l.label}</span>
-          <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}`}>${away.map((s) => html`<b style=${pos(s)}></b>`)}${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
+          <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}${recent(l.away).length
+            ? `; away ${recent(l.away).map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}` : ""}`}>${(l.away ? recent(l.away) : away).map((s) => html`<b style=${pos(s)}></b>`)}${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
       <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>
-      ${away.length ? html`<div class="key" role="img" aria-label=${`Away: ${away.map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}`}><span class="away"></span>away</div>` : nothing}`;
+      ${anyAway ? html`<div class="key" role="img" aria-label=${!away.length ? "Cross-hatched: away" : `Away: ${away.map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}`}><span class="away"></span>away</div>` : nothing}`;
   }
 
   /** Bars of time, one per {label, c, secs}, the longest full width. */
@@ -351,7 +355,8 @@ class SextantHistory extends LitElement {
     for (const m of modes) { const [a, b] = clip(m.start, m.end); if (b > a) modeSecs[m.mode] = (modeSecs[m.mode] || 0) + b - a; }
     const amber = "var(--amber-color, #ffc107)";
     const lanes = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name),
-        spans: (shown.find((p) => p.name === e.name)?.stays || []).filter(inRoom).map((x) => clip(x.start, x.end)) })),
+        spans: (shown.find((p) => p.name === e.name)?.stays || []).filter(inRoom).map((x) => clip(x.start, x.end)),
+        away: shown.find((p) => p.name === e.name)?.away || [] })),
       ...Object.keys(modeSecs).map((m) => ({ label: m, c: amber, spans: modes.filter((x) => x.mode === m).map((x) => clip(x.start, x.end)) }))];
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];

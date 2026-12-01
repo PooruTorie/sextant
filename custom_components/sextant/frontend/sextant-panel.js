@@ -534,6 +534,8 @@ class SextantPanel extends LitElement {
       /* Nine bare icons do not say where you are: the current one carries its name. */
       .modes button { min-width: 28px; }
       .modes button.active { flex: 0 0 auto; flex-direction: column; gap: 2px; padding: 0 6px; }
+      /* In the column the icon has no width of its own and drew as nothing. */
+      .modes button.active ha-icon { flex: none; width: 24px; height: 24px; --mdc-icon-size: 24px; }
       .modes button.active .mode-label { display: block; font-size: 10px; line-height: 1; }
       .spacer { display: none; }
       /* The floor picker scrolls inside the bar: wider than the bar, it ran
