@@ -48,11 +48,9 @@ import { LitElement, html, css, nothing } from "./lit.js";
 import { classIcon } from "./sextant-ui.js";
 import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, dropState, fmtDistance, balancedCols, floorColor } from "./sextant-where.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
-import { spotInRoom, trackedPeople, firstName } from "./sextant-occupancy-data.js";
+import { spotInRoom, trackedPeople, firstName, modeIcon } from "./sextant-occupancy-data.js";
 import "./sextant-history.js";
 
-const MODE_ICONS = { sleep: "mdi:sleep", tv: "mdi:television-play", cooking: "mdi:chef-hat", gaming: "mdi:controller", nerding: "mdi:microsoft-windows" };
-const modeIcon = (mode) => MODE_ICONS[String(mode).toLowerCase()] || "mdi:home-variant-outline";
 const SOURCE_ICONS = { ble: "mdi:bluetooth", wifi: "mdi:wifi", gps: "mdi:map-marker-radius" };
 const LAYOUTS = ["tiles", "rooms", "strip", "rings", "pets", "glance", "faces"];
 const RING_STYLES = ["arc", "comet", "scaled", "plain"];
