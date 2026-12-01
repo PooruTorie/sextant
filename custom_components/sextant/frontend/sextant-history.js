@@ -239,6 +239,8 @@ class SextantHistory extends LitElement {
     /* The hour and its minutes, centred over the graph (not the bar), so it fits a narrow phone. */
     .hours span:is(:hover, :focus)::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 2; white-space: nowrap;
       padding: 3px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; background: var(--primary-text-color); color: var(--card-background-color, #1c1c1c); }
+    /* One label at a time: the pointer's, while it is over the graph. */
+    .hours:hover span:focus:not(:hover)::after { display: none; }
     .hours i.on { background: var(--sx-pets); }
     .hours, .hkey { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
     .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
@@ -354,13 +356,13 @@ class SextantHistory extends LitElement {
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
     const pages = [
-      ["Time here", html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
+      ["Time here", html`${pick === ":modes" ? nothing : html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
           <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
         <div class="lbl">Minutes occupied, by hour</div>
         <div class="hours" @keydown=${hourKey}>${t.hours.map((x, i) => html`<span tabindex=${i === t.hours.length - 1 ? 0 : -1} role="img" aria-label=${hourTip(x)} data-tip=${hourTip(x)}><i class=${x.min ? "on" : ""}
             style=${`height: ${(x.min / 60) * 100}%${x.min ? `; background: linear-gradient(to top, var(--sx-people) ${(x.people / x.min) * 100}%, var(--sx-pets) 0)` : ""}`}></i></span>`)}</div>
         <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
-        <div class="hkey"><span><i style="background: var(--sx-people)"></i>People</span><span><i style="background: var(--sx-pets)"></i>Pets only</span></div>
+        <div class="hkey"><span><i style="background: var(--sx-people)"></i>People</span><span><i style="background: var(--sx-pets)"></i>Pets only</span></div>`}
         <div class="lbl">Time here</div>${this._bars(bars)}`],
       ["Last 24 hours", this._lanes(lanes, from, span, now)],
     ];
