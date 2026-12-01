@@ -5980,13 +5980,13 @@ def _update_person_sensors(hass):
                 "on_charger": charging,
                 "worn": worn,
                 "in_use": watch_adverts.in_use_now(hass, ent, stale) if classes.get(ent) == "phone" else None,
-                # A Mac or iPad says the same of itself; shown only (its own key, so pick and the sleep rules ignore it).
-                "screen": watch_adverts.in_use_now(hass, ent, stale) if classes.get(ent) in ("laptop", "tablet") else None,
             })
         # Their watches' lock state this cycle; not the held place's snapshot in considered.
         watches_now = {c["ent"]: c["worn"] for c in candidates if c.get("worn") is not None}
         phones_now = {c["ent"]: c["in_use"] for c in candidates if c.get("in_use") is not None}   # iPhones: in use or locked
-        screens_now = {c["ent"]: c["screen"] for c in candidates if c.get("screen") is not None}   # Macs and iPads
+        # Macs and iPads say the same of themselves. Shown only, and read for every one they own: most are not candidates.
+        screens_now = {e: v for e in things if classes.get(e) in ("laptop", "tablet")
+                       and (v := watch_adverts.in_use_now(hass, e, stale)) is not None}
         # A locked watch is on nobody's wrist (as in persons.pick): it says nothing of whether they are
         # home, unless it is all they have. The person log still shows it.
         logged_presence = presence_by_ent
