@@ -266,6 +266,11 @@ def test_a_low_reading_cycle_counts_only_fresh_distances_as_heard(monkeypatch):
     readings = {("phone", "a"): {"distance": 2.0, "age": 3}, ("gone", "a"): {"distance": 2.0, "age": 10_000},
                 ("none", "a"): {"distance": None, "age": 1}}
     assert sextant._heard_now(make_hass(), readings, None) == {"phone"}
+    # With the stamps the cycle now passes, a proxy that heard the thing every
+    # second and then fell silent for 20 s no longer counts as hearing it.
+    readings[("left", "a")] = {"distance": 2.0, "age": 20, "history": [[-60, 100.0 - i] for i in range(8)]}
+    readings[("nan", "a")] = {"distance": 2.0, "age": 20, "history": [[-60, float("nan")]] * 8}
+    assert sextant._heard_now(make_hass(), readings, None) == {"phone", "nan"}
 
 
 def test_a_new_floor_map_is_taken_under_any_extension(tmp_path):

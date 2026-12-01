@@ -97,6 +97,35 @@ def test_radii_use_the_address_when_the_slug_has_drifted(monkeypatch):
     assert "distance" not in r1
 
 
+def test_stale_rule_runs_with_the_default_estimator(monkeypatch):
+    """A proxy that hears the thing every second and then falls silent is dropped
+    after the usual-gap limit, not after the full reading_max_age."""
+    import types
+    asked = []
+    history = [[-60, 100.0 - i] for i in range(8)]   # heard every second
+
+    def by_address(h, include_history=False):
+        asked.append(include_history)
+        reading = {"distance": 3.0, "age": 20.0}
+        return {("e", "aa:bb:cc:01:02:0a"): dict(reading, history=history) if include_history else reading}
+
+    hass = make_hass()
+    hass.states = types.SimpleNamespace(get=lambda eid: None)
+    monkeypatch.setattr(bermuda_source, "async_get_readings", lambda h, include_history=False: {})
+    monkeypatch.setattr(bermuda_source, "async_get_readings_by_address", by_address)
+
+    def radii(tuning):
+        data = {"tuning": tuning, "floor": [{"name": "F", "scale": 100.0, "receivers": [
+            {"entity_id": "p", "address": "aa:bb:cc:01:02:0a", "cords": {"x": 0, "y": 0}}]}]}
+        run(sextant.update_receiver_radii(hass, {"entity": "e", "data": data}))
+        return data["floor"][0]["receivers"][0]
+
+    assert "distance" not in radii({})                               # 20 s old, limit 5 x 1 s floored to 10 s
+    assert asked[-1] is True
+    assert radii({"stale_interval_factor": 0})["distance"] == 3.0    # rule off: the 45 s cap alone
+    assert asked[-1] is False
+
+
 def test_diagnostics_do_not_flag_a_placement_identified_by_address(monkeypatch):
     import json
     hass = make_hass()

@@ -322,7 +322,9 @@ def _snapshot(hass, include_history=False):
     if cache is not None:
         cache["snapshot"] = snapshot
         cache["snapshot_at"] = now
-        cache["snapshot_history"] = bool(kwargs.get("include_history"))
+        # A build without the history feature has no better snapshot to give:
+        # counting its plain one as asked-for saves a rebuild on every request.
+        cache["snapshot_history"] = bool(include_history)
     return snapshot
 
 

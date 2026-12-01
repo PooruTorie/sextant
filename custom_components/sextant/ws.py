@@ -960,7 +960,7 @@ async def ws_thing_readings(hass, connection, msg):
     layout = get_layout(hass) or {}
     max_age = core._reading_max_age(layout)
     stale_factor = core._tuning(layout, "stale_interval_factor")
-    use_history = core._tuning(layout, "distance_estimator") == "median"
+    use_history = core._tuning(layout, "distance_estimator") == "median" or bool(stale_factor)
     by_address = bermuda_source.async_get_readings_by_address(hass, include_history=use_history) or {}
     by_slug = bermuda_source.async_get_readings(hass, include_history=use_history) or {}
     rows = []
