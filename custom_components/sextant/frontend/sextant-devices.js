@@ -14,6 +14,7 @@ import { PET_CLASSES } from "./sextant-groups.js";
 
 // Mirrors persons.LOCATES_BY_DEFAULT: classes whose place is their owner's place.
 const LOCATES_BY_DEFAULT = new Set(["watch", "phone", "person", "man", "woman", "child", "cat", "dog", "paw"]);
+import { sortRows } from "./sextant-sort.js";
 import { sharedStyles, widgetStyles, fmtAge, fmtNum, toast, callWS, confirmAsync, uiField, uiSelect, uiSwitch, uiButton, thingName, lenUnit, toDisplayLen, fromDisplayLen, THING_CLASSES, classIcon, pronounKey } from "./sextant-ui.js";
 
 const KIND_FILTERS = [["all", "Everything"], ["tile", "Tiles"], ["ibeacon", "iBeacons"], ["device", "Other devices"]];
@@ -47,6 +48,7 @@ class SextantDevices extends LitElement {
     _kind: { state: true },
     _showAll: { state: true },
     _heardOpen: { state: true },
+    _sort: { state: true },
     _findAt: { state: true },
     _busy: { state: true },
     _wizard: { state: true },
@@ -79,6 +81,7 @@ class SextantDevices extends LitElement {
     this._wizard = null;        // thing dialog state
     this._findmyWizard = null;  // FindMy add-accessory dialog state
     this._addWizard = null;     // "Add a thing" chooser: {kind, irk, error}
+    this._sort = null;          // the heard list's column sort, {key, dir}; null is most recently seen first
     this._pendingTrack = null;  // config_value just sent to Bermuda: open its dialog once it appears
   }
 
@@ -830,9 +833,18 @@ class SextantDevices extends LitElement {
     // A positive RSSI (Bermuda's +127) means no reading, not a loud one.
     const rssiAt = (c) => { const r = (Array.isArray(c.heard_by) ? c.heard_by : []).find((h) => String(h.address || "").toLowerCase() === this._findAt)?.rssi; return r < 0 ? r : undefined; };
     const finding = !!this._findAt;
-    const candidates = (finding ? all.filter((c) => rssiAt(c) != null) : this._showAll ? all : recent.filter((c) => !lonely.has(c)))
-      .filter((c) => (this._kind === "all" || c.kind === this._kind) && (!filter || haystack(c).includes(filter)))
-      .sort(finding ? (a, b) => rssiAt(b) - rssiAt(a) : (a, b) => (a.last_seen_age ?? 1e9) - (b.last_seen_age ?? 1e9));
+    const shown = (finding ? all.filter((c) => rssiAt(c) != null) : this._showAll ? all : recent.filter((c) => !lonely.has(c)))
+      .filter((c) => (this._kind === "all" || c.kind === this._kind) && (!filter || haystack(c).includes(filter)));
+    // Column sorts, each with the direction a first click gives. Find mode keeps loudest first.
+    const where = (c) => { const w = this._heardWhere(c, index); return w ? w.room || w.floor : c.area_name; };
+    const signal = (c) => { const w = this._heardWhere(c, index), r = w ? w.rssi : c.best_rssi; return r < 0 ? r : null; };
+    const sorts = { name: [(c) => c.name, 1], maker: [(c) => c.family || c.manufacturer, 1], where: [where, 1],
+      proxies: [(c) => (placed.size ? placedHearing(c) : c.scanners), -1], signal: [signal, -1], seen: [(c) => c.last_seen_age, 1] };
+    const sort = finding ? null : this._sort;
+    const candidates = finding ? sortRows(shown, rssiAt, -1) : sort ? sortRows(shown, sorts[sort.key][0], sort.dir) : sortRows(shown, (c) => c.last_seen_age, 1);
+    const th = (key, label, cls = "") => finding ? html`<th class=${cls}>${label}</th>`
+      : html`<th class=${cls} aria-sort=${sort?.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}><button class="sort"
+          title="Sort by ${label.toLowerCase()}" @click=${() => { this._sort = sort?.key === key ? { key, dir: -sort.dir } : { key, dir: sorts[key][1] }; }}>${label}${sort?.key === key ? (sort.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`;
     const findName = finding ? index.get(this._findAt)?.name || this._findAt : null;
     return html`
       <section class="card">
@@ -878,7 +890,7 @@ class SextantDevices extends LitElement {
         </div>
         ${finding ? html`<p class="small">Hold the device against <b>${findName}</b>. The loudest comes first and the list updates every 3 s. Set Find near to Off when you are done.</p>` : nothing}
         <div class="wrap"><table class="compact p-2 p-4 p-5 stack act">
-          <tr><th>Device</th><th>Maker</th><th>Where</th><th class="num">Proxies</th><th class="num">Signal</th><th>Seen</th><th></th></tr>
+          <tr>${th("name", "Device")}${th("maker", "Maker")}${th("where", "Where")}${th("proxies", "Proxies", "num")}${th("signal", "Signal", "num")}${th("seen", "Seen")}<th></th></tr>
           ${candidates.slice(0, 200).map((c, i) => { const w = this._heardWhere(c, index); return html`<tr>
             <td><b>${c.name}</b> ${finding && i === 0 ? html`<span class="pill ok">loudest</span>` : nothing} ${c.kind === "tile" ? html`<span class="pill">Tile</span>` : c.kind === "ibeacon" ? html`<span class="pill">iBeacon</span>` : nothing}<br><span class="muted small">${c.address}</span></td>
             <td>${c.family || c.manufacturer || html`<span class="muted">unknown</span>`}
@@ -1159,6 +1171,9 @@ class SextantDevices extends LitElement {
     .kind:hover { border-color: var(--primary-color); background: var(--secondary-background-color); }
     .kind ha-icon { --mdc-icon-size: 24px; color: var(--primary-color); flex: none; margin-top: 2px; }
     h3 .grow { flex: 1; }
+    th button.sort { all: unset; cursor: pointer; font: inherit; color: inherit; }
+    th button.sort:hover, th[aria-sort="ascending"] button.sort, th[aria-sort="descending"] button.sort { color: var(--primary-text-color); }
+    th button.sort:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 2px; }
     h3 { display: flex; align-items: center; gap: 8px; }
     :host { display: block; overflow: auto; position: relative; }
     .cols { grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); }

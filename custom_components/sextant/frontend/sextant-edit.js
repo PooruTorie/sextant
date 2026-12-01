@@ -35,6 +35,7 @@ const TOOLS = [
 const BASIC_TOOLS = ["select", "zone", "receiver", "subzone"];
 // Layers that can be locked against selection and dragging, so a finished
 // room layout is not nudged while proxies are being moved (and vice versa).
+// A locked room can still be selected, for its settings; its shape stays put.
 const LOCKS = [
   ["zone", "Rooms", "mdi:floor-plan"],
   ["subzone", "Spots", "mdi:vector-rectangle"],
@@ -219,7 +220,7 @@ class SextantEdit extends LitElement {
       this._redoAction();
     } else if ((key === "Delete" || key === "Backspace") && !mod && !this._listing) {
       if (drawing) this._map.undoDraftPoint();
-      else if (this._selection) this._deleteSelection();
+      else if (this._selection && !this._locks[this._selection.kind]) this._deleteSelection();
       else handled = false;
     } else handled = false;
     if (handled) e.preventDefault();
@@ -1393,7 +1394,7 @@ class SextantEdit extends LitElement {
           ${focused ? html`<button class="tool active chip" title="Back to the whole floor" @click=${() => this._setFocus(null)}><ha-icon icon="mdi:close"></ha-icon><span>${focused.entity_id}</span></button>` : nothing}
           ${uiMenu({ label: `Layers: lock one to select what is under it${locked.length ? `. Locked: ${locked.join(", ")}` : ""}`, icon: locked.length ? "mdi:lock" : "mdi:lock-open-variant-outline",
             items: LOCKS.map(([kind, label]) => ({ label: `${label}: ${this._locks[kind] ? "locked" : "can be edited"}`, icon: this._locks[kind] ? "mdi:lock" : "mdi:lock-open-variant-outline",
-              title: this._locks[kind] ? `${label} are locked: click to allow selecting and moving them` : `${label} can be moved: click to lock them`, onClick: () => this._setLock(kind, !this._locks[kind]) })) })}
+              title: this._locks[kind] ? `${label} are locked: click to allow ${kind === "zone" ? "moving and reshaping" : "selecting and moving"} them` : `${label} can be moved: click to lock them`, onClick: () => this._setLock(kind, !this._locks[kind]) })) })}
           <span class="sep"></span>
           ${(([, label, icon, tip]) => html`<button class="tool ${this._snapMode === "off" ? "" : "active"}" aria-label=${label} title=${`${label}: ${tip}. Click for the next mode`} @click=${() => this._cycleSnap()}><ha-icon icon=${icon}></ha-icon><span>${label.replace("Snap: ", "")}</span></button>`)(SNAP_MODES.find(([k]) => k === this._snapMode) || SNAP_MODES[0])}
           <span class="sep"></span>
@@ -1419,7 +1420,7 @@ class SextantEdit extends LitElement {
               .map(([addr, s]) => html`<option value=${addr} ?selected=${addr === this._placing} ?disabled=${placedAddr.has(addr)}>${s.name || s.slug}${placedAddr.has(addr) ? " (placed)" : ""}${s.area ? ` · ${s.area}` : ""}</option>`)}
           </select></div>` : nothing}
         ${this._tool === "ap" ? this._renderApPicker() : nothing}
-        ${this._tool === "select" && !sel ? html`<div class="hint passive">Click a proxy, room or spot to edit it; drag it to move it.${locked.length ? ` Locked: ${locked.join(", ")} (the padlock in the toolbar).` : ""}</div>` : nothing}
+        ${this._tool === "select" && !sel ? html`<div class="hint passive">Click a proxy, room or spot to edit it; drag it to move it.${locked.length ? ` Locked: ${locked.join(", ")} (the padlock in the toolbar).` : ""}${this._locks.zone ? " A locked room still opens its settings." : ""}</div>` : nothing}
         ${this._tool === "radar" ? html`<div class="hint">Click where the mmWave sensor is mounted, then pick the device and the way it faces in the side panel.</div>` : nothing}
         ${this._tool === "remark" ? html`<div class="hint">Click where the note goes, then type it in the side panel.</div>` : nothing}
         ${this._tool === "measure" ? html`<div class="hint">
@@ -1631,7 +1632,8 @@ class SextantEdit extends LitElement {
         </div>
         ${this._renderSpotSize(item, f)}
         <details class="more"><summary>More options</summary>${this._renderSpotEvidence(item, f)}</details>` : nothing}
-      <div class="row" ?hidden=${this._listing}><span class="muted small">${(item.cords?.length ?? 1)} point(s)</span><span class="grow"></span>${sel.kind === "zone" || sel.kind === "subzone" ? uiButton({ label: "Square up", icon: "mdi:vector-square", onClick: () => this._squareUp(), title: "Make every edge that is nearly horizontal, vertical or 45° exactly that. Other angles stay as drawn" }) : nothing}${uiButton({ label: "Delete", kind: "danger", onClick: () => this._deleteSelection() })}</div>
+      ${this._locks[sel.kind] && !this._listing ? html`<div class="muted small">Rooms are locked: settings can be changed here, the shape cannot be moved or deleted. Unlock rooms with the padlock in the toolbar.</div>` : nothing}
+      <div class="row" ?hidden=${this._listing || this._locks[sel.kind]}><span class="muted small">${(item.cords?.length ?? 1)} point(s)</span><span class="grow"></span>${sel.kind === "zone" || sel.kind === "subzone" ? uiButton({ label: "Square up", icon: "mdi:vector-square", onClick: () => this._squareUp(), title: "Make every edge that is nearly horizontal, vertical or 45° exactly that. Other angles stay as drawn" }) : nothing}${uiButton({ label: "Delete", kind: "danger", onClick: () => this._deleteSelection() })}</div>
     </div>`;
   }
 
