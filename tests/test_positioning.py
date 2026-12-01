@@ -149,7 +149,8 @@ def test_height_removes_vertical_leg_from_radius_only():
 def test_height_underneath_floors_radius_at_min_weight_radius():
     # slant < vertical leg used to collapse to EXACTLY 0 px — the singularity
     # behind the 1.7.0 regression. Now floored at MIN_WEIGHT_RADIUS_M (0.5 m).
-    r = _run_radii("1.0", height=2.2)
+    # (A leg of 1 m or more drops such a reading instead; see test_bermuda_source.)
+    r = _run_radii("0.5", height=1.9)
     assert abs(r["cords"]["r"] - sextant.MIN_WEIGHT_RADIUS_M * SCALE) < 1e-9
 
 

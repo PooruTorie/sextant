@@ -9,7 +9,9 @@ Each cycle (15 s by default) runs this pipeline per thing.
 converted with Bermuda's own path-loss parameters, which is symmetric where
 Bermuda's running minimum reads far proxies short. Calibration factors and
 the proxy and thing heights are applied here: a slant range becomes a
-horizontal one before it reaches the solver. Readings under 0.5 m are
+horizontal one before it reaches the solver. A proxy 1 m or more above the
+thing drops any reading under 90% of that height: a ceiling light cannot
+hear a cat closer than the drop to the floor. Readings under 0.5 m are
 weighted as "right here" rather than by 1/r².
 
 **Which proxies.** Every proxy within `solver_near_always` metres plus the

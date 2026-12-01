@@ -472,6 +472,8 @@ def _applied_range_scale(data, entity):
 # the residual) radii are clamped to this physical minimum, converted to each
 # floor's pixel scale.
 MIN_WEIGHT_RADIUS_M = 0.5
+UNDER_LEG_MIN_M = 1.0    # a proxy this far above the thing drops a slant under UNDER_LEG_SHARE of that height
+UNDER_LEG_SHARE = 0.9
 
 # --- Floor election by hypothesis competition ---------------------------------
 # The floor used to be elected by the single nearest receiver — one noisy
@@ -2996,6 +2998,12 @@ async def update_receiver_radii(hass, eids, gap_rule=True):
                 height = receiver.get("height")
                 if isinstance(height, (int, float)) and 0 <= height <= 10:
                     dz = float(height) - thing_h
+                    # Well under the leg is no reading: a ceiling light 2.2 m above a
+                    # cat read her at 1.7 m every cycle from rooms away (Lumary
+                    # 4e7dfc, 2026-12-01), and the floor below pinned her fix under it.
+                    if dz >= UNDER_LEG_MIN_M and distance < UNDER_LEG_SHARE * dz:
+                        receiver.pop("distance", None)
+                        continue
                     # Floored: sqrt(d^2 - dz^2) has a singularity at
                     # d -> dz where its sensitivity blows up, and any
                     # d <= dz collapsed to EXACTLY 0. Bermuda's filtered
