@@ -22,7 +22,7 @@
  *       # either key may instead name a Life360 tracker (device_tracker.*): its driving flag, its place or address
  *     - sensor.meg_sextant_pet_location
  *   # pets: the pets only; each dog gets a card of its own (inside, outside or away). People listed
- *   # are not drawn: a pet in a room with one of them shows their face and "with David".
+ *   # are not drawn: a pet in a room with one of them shows their first letter in a badge on its ring.
  *   rooms:                       # optional: room occupancy sensors, for modes (rooms layout; rings: a badge;
  *                                # glance: only with mode_style, people only)
  *     - binary_sensor.great_room_sextant_occupancy
@@ -46,7 +46,7 @@
  */
 import { LitElement, html, css, nothing } from "./lit.js";
 import { classIcon } from "./sextant-ui.js";
-import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, dropState, fmtDistance, balancedCols, floorColor } from "./sextant-where.js";
+import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor } from "./sextant-where.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
 import { spotInRoom, trackedPeople, firstName, modeIcon } from "./sextant-occupancy-data.js";
 import "./sextant-history.js";
@@ -135,7 +135,7 @@ class SextantWhereCard extends LitElement {
     };
   }
 
-  _avatar(r, size = "", badge = false, mode = null) {
+  _avatar(r, size = "", badge = false, mode = null, who = []) {
     const fallback = r.pet ? html`<ha-icon icon=${classIcon(r.via) || "mdi:paw"}></ha-icon>` : r.name[0];
     const badgeIcon = typeof badge === "string" ? badge : r.moving?.icon || (r.away ? SOURCE_ICONS[r.source] || "mdi:home-export-outline" : classIcon(r.via));
     // As on the house's Mushroom person cards: green home, blue in a named zone, orange on the move, red away.
@@ -145,7 +145,8 @@ class SextantWhereCard extends LitElement {
     return html`<span class="ring ${k.cls} ${size}" style=${k.style} title=${k.title}>
       <span class="av">${r.picture ? html`<img src=${r.picture} alt="">` : fallback}</span>
       ${badge && badgeIcon ? html`<span class="badge" style=${bc ? `background:${bc}` : ""}><ha-icon icon=${badgeIcon}></ha-icon></span>` : nothing}
-      ${mode ? html`<span class="badge mode" title=${mode}><ha-icon icon=${modeIcon(mode)}></ha-icon></span>` : nothing}</span>`;
+      ${mode ? html`<span class="badge mode" title=${mode}><ha-icon icon=${modeIcon(mode)}></ha-icon></span>` : nothing}
+      ${companyBadges(who).map((b, i) => html`<span class="pb k${i}" role="img" aria-label=${b.title} title=${b.title}>${b.text}</span>`)}</span>`;
   }
 
   // The headline: where they are, or with precise only the most precise place. On the move with a
@@ -222,28 +223,24 @@ class SextantWhereCard extends LitElement {
   }
 
   // Pets: each dog a card (inside, outside or away; where; trackers), the rest as tiles. A person in the same
-  // room puts "with David" under the pet; people themselves are not drawn.
+  // room puts their first letter in a badge on the left of the pet's ring; people themselves are not drawn.
   _pets(rows) {
     const company = petCompany(rows), pets = rows.filter((r) => r.pet);
     const dogs = pets.filter((r) => r.roams), rest = pets.filter((r) => !r.roams);
-    const withChip = (r) => {
-      const w = company.get(r.id) || [];
-      return w.length ? html`<span class="with" title=${`with ${joinNames(w.map((x) => x.name))}`}>${w.map((x) => html`<span>${x.name}</span>`)}</span>` : nothing;
-    };
     const where = (r) => r.away ? this._where(r) : this._place(r);
     const dog = (r) => {
       const state = r.where === "Unavailable" ? null : r.away ? "away" : r.outside ? "outside" : "inside";
       // The badge says how she was placed (Bluetooth, Wi-Fi, GPS); away it is the usual away badge.
-      return html`<button class="dog" @click=${(e) => this._more(r, e)}>${this._avatar(r, "xl", r.away || r.moving ? true : SOURCE_ICONS[r.source] || false)}
+      return html`<button class="dog" @click=${(e) => this._more(r, e)}>${this._avatar(r, "xl", r.away || r.moving ? true : SOURCE_ICONS[r.source] || false, null, company.get(r.id))}
         <span class="txt"><span class="head"><span class="n">${r.name}${this._act(r)}</span>
           ${state ? html`<span class="st on ${state}">${state[0].toUpperCase() + state.slice(1)}</span>` : nothing}</span>
           <span class="room ${r.away ? "two" : ""}" title=${this._where(r, false)}>${where(r)}${fmtStay(r.stay, true) ? html` <span class="stay">· ${fmtStay(r.stay, true)}</span>` : nothing}${r.distance != null ? html` <span class="stay">· ${fmtDistance(r.distance)}</span>` : nothing}</span>
-          ${withChip(r)}</span></button>`;
+          </span></button>`;
     };
     return html`${dogs.map(dog)}${rest.length ? html`<div class="ptiles ${dogs.length ? "below" : ""}" style="--cols:${this._config.columns || 2}">${rest.map((r) => html`
-      <button class="ptile" @click=${(e) => this._more(r, e)}><span class="face">${this._avatar(r, "xl")}${fmtStay(r.stay, true) ? html`<span class="t">${fmtStay(r.stay, true)}</span>` : nothing}</span>
+      <button class="ptile" @click=${(e) => this._more(r, e)}><span class="face">${this._avatar(r, "xl", false, null, company.get(r.id))}${fmtStay(r.stay, true) ? html`<span class="t">${fmtStay(r.stay, true)}</span>` : nothing}</span>
         <span class="txt"><span class="n"><span class="nm">${r.name}</span>${this._act(r)}</span>
-          <span class="rline"><span class="room two" title=${this._where(r, false)}>${where(r)}</span></span>${withChip(r)}</span></button>`)}</div>` : nothing}`;
+          <span class="rline"><span class="room two" title=${this._where(r, false)}>${where(r)}</span></span></span></button>`)}</div>` : nothing}`;
   }
 
   // Glance and faces: the photo with only what a glance needs on it, a moon while a collar rests and the
@@ -406,10 +403,11 @@ class SextantWhereCard extends LitElement {
 
     .ring.xl { --s: 76px; } /* the pets layout: every pet as big as the dog, to read a face */
     @supports (width: 1cqw) { .ptile .ring.xl { --s: min(76px, 36cqw); } } /* a narrow tile (two across a phone) keeps room for the name; without cqw it stays 76px */
-    /* A pill per person; they wrap onto more lines when the tile is narrow. */
-    .with { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; max-width: 100%; font-size: 12px; line-height: 16px; }
-    .with > span { padding: 2px 8px; border-radius: 10px; min-width: 0; overflow-wrap: anywhere;
-      color: color-mix(in srgb, var(--blue-color, #2196f3) 45%, var(--primary-text-color)); background: color-mix(in srgb, var(--blue-color, #2196f3) 15%, transparent); }
+    /* A badge per person with the pet, centred on the ring's left edge at 9, 10, 8 then 11 o'clock; sized by the face so they keep their places on a narrow tile. */
+    .pb { position: absolute; z-index: 2; left: 0; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: max(16px, calc(var(--s) * .3)); height: max(16px, calc(var(--s) * .3));
+      border-radius: 50%; display: grid; place-items: center; font-size: max(9px, calc(var(--s) * .16)); font-weight: 600; line-height: 1; border: 2px solid var(--card-background-color, var(--ha-card-background));
+      color: color-mix(in srgb, var(--blue-color, #2196f3) 45%, var(--primary-text-color)); background: color-mix(in srgb, var(--blue-color, #2196f3) 15%, var(--card-background-color, var(--ha-card-background))); }
+    .pb.k1 { left: 6.7%; top: 25%; } .pb.k2 { left: 6.7%; top: 75%; } .pb.k3 { left: 25%; top: 6.7%; }
     .dog { display: flex; gap: 14px; align-items: center; width: 100%; min-width: 0; }
     .dog + .dog { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
     .dog .txt, .ptile .txt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
@@ -420,7 +418,7 @@ class SextantWhereCard extends LitElement {
     .st { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
     .st.on { border-color: transparent; color: #fff; } .st.inside { background: var(--green-color, #4caf50); }
     .st.outside { background: var(--amber-color, #ffc107); color: #000; } .st.away { background: var(--red-color, #f44336); }
-    .ptiles { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px 8px; }
+    .ptiles { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px; } /* 12px across: a badge at 9 o'clock hangs 11px left of its ring */
     .ptiles.below { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
     .ptile { display: flex; gap: 10px; align-items: center; min-width: 0; container-type: inline-size; }
     .ptile .n { font-weight: 600; display: flex; gap: 6px; align-items: baseline; }
@@ -513,7 +511,7 @@ class SextantWhereCard extends LitElement {
     .small .fcell .room { font-size: 14px; }
 
     /* No color-mix (Safari before 16.4): plain rings and chips. */
-    @supports not (color: color-mix(in srgb, red, blue)) { .ring, :host([ring="comet"]) .ring.lit { background: var(--c); } .with > span { background: var(--secondary-background-color); color: var(--primary-text-color); } .fact { background: var(--secondary-background-color); color: var(--primary-text-color); } }
+    @supports not (color: color-mix(in srgb, red, blue)) { .ring, :host([ring="comet"]) .ring.lit { background: var(--c); } .pb { background: var(--secondary-background-color); color: var(--primary-text-color); } .fact { background: var(--secondary-background-color); color: var(--primary-text-color); } }
   `;
 }
 
@@ -577,7 +575,7 @@ class SextantWhereCardEditor extends LitElement {
     ];
     const data = { layout, entities: ids, columns: c.columns, rooms: c.rooms || [], show_floor: !!c.show_floor, precise: !!c.precise, mode_in_pill: !!c.mode_in_pill, hide_time: !!c.hide_time, height: c.height || "", ring_style: c.ring_style || "arc", pulse_minutes: c.pulse_minutes ?? 5, bar_color: c.bar_color || "full", mode_style: c.mode_style || "" };
     return html`<ha-form .hass=${this.hass} .data=${data} .schema=${schema} .computeLabel=${(s) => s.name === "columns" ? (layout === "faces" ? "Columns at most (blank: 3)" : `Columns (blank: ${layout === "rings" ? 4 : 2})`) : WHERE_LABELS[s.name] || s.name} @value-changed=${this._changed}></ha-form>
-      ${layout === "pets" ? html`<p class="hint">Pets layout: people listed here are not drawn; a pet placed confidently (green ring) in the same room as one shows "with" them.</p>` : nothing}
+      ${layout === "pets" ? html`<p class="hint">Pets layout: people listed here are not drawn; a pet placed confidently (green ring) in the same room as one shows their first letter in a badge on its ring.</p>` : nothing}
       <p class="hint">Names and photos come from each person; set <code>name</code> or <code>person</code> on an entry in YAML to change them.</p>`;
   }
 

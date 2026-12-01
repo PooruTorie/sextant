@@ -225,6 +225,12 @@ export function joinNames(names) {
   return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+/** The people with a pet as badges for its ring: a letter each, at most four; past four the last one counts the rest. */
+export function companyBadges(people) {
+  const b = people.map((p) => ({ text: p.name[0].toUpperCase(), title: p.name }));
+  return b.length <= 4 ? b : [...b.slice(0, 3), { text: `+${b.length - 3}`, title: joinNames(people.slice(3).map((p) => p.name)) }];
+}
+
 // US states, as a geocoder ("OH") or a tracker's address ("Ohio") ends a place.
 const US_STATE = new RegExp(`, (${["AL","AK","AZ","AR","CA","CO","CT","DE","DC","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY",
   "Alabama","Alaska","Arizona","Arkansas","California","Colorado","Connecticut","Delaware","Florida","Georgia","Hawaii","Idaho","Illinois","Indiana","Iowa","Kansas","Kentucky","Louisiana","Maine","Maryland","Massachusetts","Michigan","Minnesota","Mississippi","Missouri","Montana","Nebraska","Nevada","New Hampshire","New Jersey","New Mexico","New York","North Carolina","North Dakota","Ohio","Oklahoma","Oregon","Pennsylvania","Rhode Island","South Carolina","South Dakota","Tennessee","Texas","Utah","Vermont","Virginia","Washington","West Virginia","Wisconsin","Wyoming"].join("|")})$`);
