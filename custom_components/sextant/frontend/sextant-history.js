@@ -242,6 +242,8 @@ class SextantHistory extends LitElement {
     /* One label at a time: the pointer's, while it is over the graph. */
     .hours:hover span:focus:not(:hover)::after { display: none; }
     .hours i.on { background: var(--sx-pets); }
+    /* The last column is the hour still running: hatched behind the bar, so a short bar reads as unfinished. */
+    .hours span:last-child { border-radius: 2px; background: repeating-linear-gradient(45deg, var(--divider-color) 0 1.5px, transparent 1.5px 6px); }
     .hours, .hkey { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
     .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
     .hkey i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
@@ -351,7 +353,7 @@ class SextantHistory extends LitElement {
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
-    const hourTip = (x) => `${hourName(x.t)} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}`;
+    const hourTip = (x) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
