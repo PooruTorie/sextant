@@ -7159,6 +7159,7 @@ def _unattended(hass, layout, entity, floor_name, now):
     return not any(
         other != entity and st.get("floor") == floor_name and st.get("zone") is not None
         and now - (st.get("probs_at") or 0) <= fresh
+        and not (_outside_state.get(other) or {}).get("outside")   # Outside keeps its indoor room underneath
         and classes.get(other) not in rooms_mod.PET_CLASSES
         and persons_mod.locates_owner(layout, other, classes.get(other))
         and _carried(hass, layout, other)

@@ -3382,6 +3382,9 @@ def test_a_thing_is_unattended_with_no_person_on_its_floor():
     assert alone()                                       # only a cat downstairs
     assert not alone(floor="2F")                         # the phone is up there
     assert alone(floor="2F", now=100.0 + 200.0)          # a phone not placed lately
+    sextant._outside_state["phone"] = {"outside": True}
+    assert alone(floor="2F")                             # a phone out in the garden
+    sextant._outside_state.pop("phone")
     assert not alone("phone")                            # a phone is never put-down here
     assert not alone("cat")
     assert alone("case")
