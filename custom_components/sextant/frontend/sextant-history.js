@@ -232,11 +232,17 @@ class SextantHistory extends LitElement {
     .tiles b { display: block; font-size: 17px; }
     .tiles small { color: var(--secondary-text-color); font-size: 11px; }
     .hours { display: flex; align-items: flex-end; gap: 2px; height: 64px; }
+    .hours span { flex: 1; height: 100%; display: flex; align-items: flex-end; position: relative; outline: none; }
     .hours i { flex: 1; min-height: 2px; border-radius: 2px; background: var(--divider-color); }
+    .hours span:is(:hover, :focus) i { filter: brightness(1.25); }
+    /* The hour and its minutes over the bar; from the right edge in the later half, so it stays on the sheet. */
+    .hours span:is(:hover, :focus)::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 2; white-space: nowrap;
+      padding: 3px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; background: var(--primary-text-color); color: var(--card-background-color, #1c1c1c); }
+    .hours span.r:is(:hover, :focus)::after { left: auto; right: 0; }
     .hours i.on { background: var(--sx-pets); }
-    .hours, .key { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
-    .key { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
-    .key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+    .hours, .hkey { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
+    .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
+    .hkey i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
     .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
     .bar .track i { left: 0; }
     .bar .v { flex: none; width: 52px; text-align: end; font-variant-numeric: tabular-nums; }
@@ -340,16 +346,17 @@ class SextantHistory extends LitElement {
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
+    const hourTip = (x) => `${hourName(x.t)} · ${x.min ? `people ${mins(x.people)} min · pets only ${mins(x.min - x.people)} min` : "empty"}`;
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
     const pages = [
       ["Last 24 hours", this._lanes(lanes, from, span, now)],
       ["Time here", html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
           <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
         <div class="lbl">Minutes occupied, by hour</div>
-        <div class="hours">${t.hours.map((x) => html`<i class=${x.min ? "on" : ""} title=${`${hourName(x.t)}: ${mins(x.min)} min${x.min ? ` (${mins(x.people)} with people)` : ""}`}
-            style=${`height: ${(x.min / 60) * 100}%${x.min ? `; background: linear-gradient(to top, var(--sx-people) ${(x.people / x.min) * 100}%, var(--sx-pets) 0)` : ""}`}></i>`)}</div>
+        <div class="hours">${t.hours.map((x, i) => html`<span class=${i < t.hours.length / 2 ? "" : "r"} tabindex="0" role="img" aria-label=${hourTip(x)} data-tip=${hourTip(x)}><i class=${x.min ? "on" : ""}
+            style=${`height: ${(x.min / 60) * 100}%${x.min ? `; background: linear-gradient(to top, var(--sx-people) ${(x.people / x.min) * 100}%, var(--sx-pets) 0)` : ""}`}></i></span>`)}</div>
         <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
-        <div class="key"><span><i style="background: var(--sx-people)"></i>People</span><span><i style="background: var(--sx-pets)"></i>Pets only</span></div>
+        <div class="hkey"><span><i style="background: var(--sx-people)"></i>People</span><span><i style="background: var(--sx-pets)"></i>Pets only</span></div>
         <div class="lbl">Time here</div>${this._bars(bars)}`],
     ];
     // Four faces fit a narrow phone beside the text; more are a count.
