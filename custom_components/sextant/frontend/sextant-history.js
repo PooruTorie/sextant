@@ -77,7 +77,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
       ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
-      ${fact(pet ? "mdi:paw" : classIcon(d.thingClass) || "mdi:cellphone", device && d.locked ? `${device} (locked)` : device, "var(--secondary-text-color)", `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
+      ${fact(pet ? "mdi:paw" : d.paired ? "mdi:vector-combine" : classIcon(d.thingClass) || "mdi:cellphone", device && d.paired ? `${device} + Watch` : device && d.locked ? `${device} (locked)` : device, "var(--secondary-text-color)", d.paired ? `Placed by the ${String(device).toLowerCase()}, with the worn watch beside it` : `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
     </div>`;
   const hIcon = icon || classIcon(d.thingClass);
   // The sheet: the facts beside the face, the confidence line under both; the hover popup is narrow, so facts under it.

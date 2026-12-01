@@ -60,6 +60,10 @@ test("chipDetail marks a person tracked by a locked phone", async () => {
   assert.equal(chipDetail(at("eilee_phone", { eilee_phone: true }), "Eilee", {}, cls).locked, false);
   assert.equal(chipDetail(at("eilee_phone", {}), "Eilee", {}, cls).locked, false);   // not an iPhone: no lock state
   assert.equal(chipDetail(at("eilee_watch", { eilee_phone: false }), "Eilee", {}, cls).locked, false);   // the watch speaks, not the phone
+  // A phone beside the worn watch (the sensor's `with`) is a pair; alone it is not.
+  const both = at("eilee_phone", {}); both["sensor.eilee_sextant_person_location"].attributes.with = "eilee_watch";
+  assert.equal(chipDetail(both, "Eilee", {}, cls).paired, true);
+  assert.equal(chipDetail(at("eilee_phone", {}), "Eilee", {}, cls).paired, false);
 });
 
 test("firstName keeps the first word, capitalised", async () => {
