@@ -340,10 +340,10 @@ test("glance: a person's own room in their words, and a spot without what its ro
   assert.equal(spotIn(spotIn("David Bedside Table", "Master Bedroom"), "David"), "Bedside Table");
 });
 
-test("pets: company badges are a letter each, the fourth counting the rest past four", () => {
+test("pets: company badges are a letter each for two, then a count of the rest", () => {
   const p = (...names) => names.map((name) => ({ name }));
   assert.deepEqual(companyBadges([]), []);
   assert.deepEqual(companyBadges(p("David", "michelle")), [{ text: "D", title: "David" }, { text: "M", title: "michelle" }]);
-  assert.deepEqual(companyBadges(p("Al", "Bo", "Cy", "Di")).map((b) => b.text), ["A", "B", "C", "D"]);
-  assert.deepEqual(companyBadges(p("Al", "Bo", "Cy", "Di", "Ed")).at(-1), { text: "+2", title: "Di and Ed" });
+  assert.deepEqual(companyBadges(p("Al", "Bo", "Cy")).map((b) => b.text), ["A", "B", "+1"]);
+  assert.deepEqual(companyBadges(p("Al", "Bo", "Cy", "Di", "Ed")).at(-1), { text: "+3", title: "Cy, Di and Ed" });
 });

@@ -225,10 +225,10 @@ export function joinNames(names) {
   return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-/** The people with a pet as badges for its ring: a letter each, at most four; past four the last one counts the rest. */
+/** The people with a pet as badges for its ring: a letter each for the first two, then one that counts the rest. */
 export function companyBadges(people) {
   const b = people.map((p) => ({ text: p.name[0].toUpperCase(), title: p.name }));
-  return b.length <= 4 ? b : [...b.slice(0, 3), { text: `+${b.length - 3}`, title: joinNames(people.slice(3).map((p) => p.name)) }];
+  return b.length <= 2 ? b : [...b.slice(0, 2), { text: `+${b.length - 2}`, title: joinNames(people.slice(2).map((p) => p.name)) }];
 }
 
 // US states, as a geocoder ("OH") or a tracker's address ("Ohio") ends a place.

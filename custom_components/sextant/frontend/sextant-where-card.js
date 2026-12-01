@@ -403,11 +403,11 @@ class SextantWhereCard extends LitElement {
 
     .ring.xl { --s: 76px; } /* the pets layout: every pet as big as the dog, to read a face */
     @supports (width: 1cqw) { .ptile .ring.xl { --s: min(76px, 36cqw); } } /* a narrow tile (two across a phone) keeps room for the name; without cqw it stays 76px */
-    /* A badge per person with the pet, centred on the ring's left edge at 9, 10, 8 then 11 o'clock; sized by the face so they keep their places on a narrow tile. */
+    /* A badge per person with the pet, centred on the ring's left edge at 9, 10 then 11 o'clock (the third counts everyone past two); sized by the face so they keep their places on a narrow tile. */
     .pb { position: absolute; z-index: 2; left: 0; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: max(16px, calc(var(--s) * .3)); height: max(16px, calc(var(--s) * .3));
       border-radius: 50%; display: grid; place-items: center; font-size: max(9px, calc(var(--s) * .16)); font-weight: 600; line-height: 1; border: 2px solid var(--card-background-color, var(--ha-card-background));
       color: color-mix(in srgb, var(--blue-color, #2196f3) 45%, var(--primary-text-color)); background: color-mix(in srgb, var(--blue-color, #2196f3) 15%, var(--card-background-color, var(--ha-card-background))); }
-    .pb.k1 { left: 6.7%; top: 25%; } .pb.k2 { left: 6.7%; top: 75%; } .pb.k3 { left: 25%; top: 6.7%; }
+    .pb.k1 { left: 6.7%; top: 25%; } .pb.k2 { left: 25%; top: 6.7%; }
     .dog { display: flex; gap: 14px; align-items: center; width: 100%; min-width: 0; }
     .dog + .dog { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
     .dog .txt, .ptile .txt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
