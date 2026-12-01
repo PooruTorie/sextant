@@ -59,18 +59,18 @@ test("a motion collar's activity: resting or moving at home, none away or from a
   assert.equal(rows[0].activity.label, "Resting");
 });
 
-test("an entry's moving_picture replaces the photo only while the collar says moving", () => {
+test("an entry's moving_picture replaces the photo only while the collar says fast", () => {
   const st = (activity) => ({ state: "Foyer", attributes: { kind: "room", room: "Foyer", activity, source: "ble" } });
   const pics = (activity) => whereRows({ "sensor.l_sextant_pet_location": st(activity), "person.l": { state: "home", attributes: { entity_picture: "/api/image/l" } } },
     [{ entity: "sensor.l_sextant_pet_location", person: "person.l", moving_picture: "/local/fast.jpg" }, { entity: "sensor.l_sextant_pet_location", person: "person.l" }], NOW).map((r) => r.picture);
-  assert.deepEqual(pics("shake"), ["/local/fast.jpg", "/api/image/l"]);
+  assert.deepEqual(pics("shake"), ["/api/image/l", "/api/image/l"]);   // walking about: her own face
   assert.deepEqual(pics("fall"), ["/local/fast.jpg", "/api/image/l"]);
   assert.deepEqual(pics("moving"), ["/local/fast.jpg", "/api/image/l"]);
   assert.deepEqual(pics("still"), ["/api/image/l", "/api/image/l"]);
   assert.deepEqual(pics(undefined), ["/api/image/l", "/api/image/l"]);
   const rest = (activity) => whereRows({ "sensor.l_sextant_pet_location": st(activity), "person.l": { state: "home", attributes: { entity_picture: "/api/image/l" } } },
     [{ entity: "sensor.l_sextant_pet_location", person: "person.l", moving_picture: "/local/fast.jpg", resting_picture: "/local/sleepy.jpg" }], NOW)[0].picture;
-  assert.deepEqual(["still", "shake", undefined].map(rest), ["/local/sleepy.jpg", "/local/fast.jpg", "/api/image/l"]);
+  assert.deepEqual(["still", "shake", undefined].map(rest), ["/local/sleepy.jpg", "/api/image/l", "/api/image/l"]);
   const [held] = whereRows({ "sensor.l_sextant_pet_location": { state: "Foyer", attributes: { kind: "room", room: "Foyer", activity: "still", source: "held" } } },
     [{ entity: "sensor.l_sextant_pet_location", resting_picture: "/local/sleepy.jpg" }], NOW);
   assert.equal(held.picture, null);   // a held fix's activity is stale: no resting photo
