@@ -3566,3 +3566,11 @@ def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
     sextant._slot_share("w", holy(1, 3), 60.0)
     assert sextant._slot_share("w", holy(1), 100.0) == {"n": 3, "shake": 0.33, "fall": 0.33}
     assert sextant._slot_share("w", holy(1), 150.0) == {"n": 3, "shake": 0.0, "fall": 0.33}   # 0 s run aged out
+
+
+def test_shown_activity_comes_from_the_share():
+    assert sextant._share_activity(None) is None
+    assert sextant._share_activity({"n": 30, "shake": 0.0, "fall": 0.0}) == "still"
+    assert sextant._share_activity({"n": 30, "shake": 0.2, "fall": 0.0}) == "still"
+    assert sextant._share_activity({"n": 30, "shake": 0.6, "fall": 0.0}) == "shake"
+    assert sextant._share_activity({"n": 30, "shake": 0.9, "fall": 0.13}) == "fall"

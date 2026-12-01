@@ -17,7 +17,7 @@
  *       place: sensor.davids_iphone_geocoded_location     # optional: the town when away
  *       battery: sensor.meg_sextant_battery               # optional (glance, faces): a badge when 20% or less
  *       pronouns: she                                     # optional (glance, faces): he | she | they; "Eilee's Room" is "Her Room" on her own tile
- *       moving_picture: /local/leela-fast.jpg             # optional: the photo while a motion collar says moving
+ *       moving_picture: /local/leela-fast.jpg             # optional: the photo while a motion collar says fast
  *       resting_picture: /local/leela-sleepy.jpg          # optional: the photo while a motion collar says resting
  *       # either key may instead name a Life360 tracker (device_tracker.*): its driving flag, its place or address
  *     - sensor.meg_sextant_pet_location

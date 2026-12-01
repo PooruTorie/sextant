@@ -619,6 +619,8 @@ _still_since: dict = {}     # slug -> when its collar's current run of still beg
 STILL_SHOW_S = 300.0        # still is shown once it has lasted this long; nothing before (David, 2026-11-29)
 _slot_runs: dict = {}  # slug -> deque of (t, heard Shake, heard Fall), one per cycle that heard a Holy-IoT frame
 SHARE_WINDOW_S = 120.0
+SHARE_MOVING = 0.25   # Willow 2026-12-01: 0 on the couch, 0.5-0.9 at dinner
+SHARE_FAST = 0.10     # her running about: 0.13-0.23 of cycles heard Fall
 
 
 def _slot_share(entity, beacon, now):
@@ -635,6 +637,13 @@ def _slot_share(entity, beacon, now):
         runs.popleft()
     n = len(runs)
     return {"n": n, "shake": round(sum(r[1] for r in runs) / n, 2), "fall": round(sum(r[2] for r in runs) / n, 2)}
+
+
+def _share_activity(share):
+    """"fall", "shake" or "still" from a _slot_share; None without one."""
+    if not share:
+        return None
+    return "fall" if share["fall"] >= SHARE_FAST else "shake" if share["shake"] >= SHARE_MOVING else "still"
 
 
 def _shown(entity, activity, now):
@@ -3548,6 +3557,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             closed -= _companion_rooms(hass, layout, entity, lowest_floor_name, now)
         doors_shut = _doors_shut(hass, zone_polys, now)
         activity = _activity(entity, _tag_beacons.get(entity))
+        share = _slot_share(entity, _tag_beacons.get(entity), now)
         zone, zone_locked, zone_speed = _elect_zone(
             entity, lowest_floor_name, instant_zone, test_point,
             kf_for_election, zone_polys, scale, layout, now=now,
@@ -3654,7 +3664,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         if _tuning(layout, "election_log_hours") > 0:
             # With what the thing's latest iBeacon frame said: a collar's Shake or Fall slot sends its own minor.
             beacon = _tag_beacons.get(entity)
-            if (share := _slot_share(entity, beacon, now)) is not None:
+            if share is not None:
                 beacon = {**beacon, "share": share}
             election_log.get(hass).add({**row, "beacon": beacon} if beacon else row, row["updated"])
         # Feed the position history. Stored in METRES in this floor's frame, so
@@ -3677,7 +3687,9 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             zone = "Outside"
         loc_attrs = {**loc_attrs, **{k: row.get(k) for k in persons_mod.FIT_KEYS if row.get(k) is not None}}
         u_floor, u_room, u_spot = _usual_attrs(layout, entity, now)
-        shown = _shown(entity, activity, now)
+        # Shown from the 2-minute share: a running cat's collar still says still between shakes
+        # (Willow at dinner, 2026-12-01). The room election keeps this cycle's own activity.
+        shown = _shown(entity, _share_activity(share) or activity, now)
         moving = {"activity": shown} if shown else {}
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_room", zone,
                                     {"area_id": room_area(layout, lowest_floor_name, zone)[0], **here, **u_room, **moving})
