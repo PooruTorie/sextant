@@ -92,6 +92,7 @@ distances in metres.
 | `zone_unlock_secs` | 30 | for this long to unlock |
 | `zone_clear_secs` | 10 | a fix wholly inside another room (90% of its uncertainty) and `zone_clear_inset_m` in from that room's walls for this long moves the room at once: no smoothing, dwell or lock to wait out. Lower is quicker and bounces more. 0 turns it off |
 | `zone_clear_inset_m` | 0.75 | how far inside the other room that fix has to be; a thing resting by a wall never gets there |
+| `unattended_move_secs` | 120 | a carried thing (bag, wallet, keys, tag, headphones, laptop, tablet) with no person's phone or watch placed on its floor changes room only after another room leads for this long without a break; the anchor and clear-move shortcuts are off for it. Stops a put-down thing drifting between rooms overnight. 0 turns it off |
 | `zone_lock_warmup_secs` | 120 | no stationary lock until a thing has been tracked this long since a start or floor change |
 | `subzone_switch_secs` | 20 | dwell before a spot change |
 | `subzone_enter_prob` | 0.5 | smoothed share needed to enter a spot |

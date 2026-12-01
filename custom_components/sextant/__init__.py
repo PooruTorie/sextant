@@ -969,6 +969,10 @@ TUNING_SPEC = {
     # from its walls, for zone_clear_secs, moves the room at once. 0 s = off.
     "zone_clear_secs": (10.0, float, 0.0, 600.0),
     "zone_clear_inset_m": (0.75, float, 0.0, 5.0),
+    # A carried thing (a bag, a laptop, a case) with no person placed on its floor
+    # was put down: it changes room only after another room leads for this long
+    # without a break. No anchor or clear-move shortcut. 0 s = off.
+    "unattended_move_secs": (120.0, float, 0.0, 86400.0),
     # How long a thing may go unheard before the Live page draws it as a
     # ghost - translucent, with how long ago it was last heard - because the
     # position shown is then a memory rather than a reading. Display only:
@@ -3459,6 +3463,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             closed=closed, doors_shut=doors_shut,
             new_floor=came_from is not None and came_from != lowest_floor_name,
             still=_still_hold(entity, activity, now, layout),
+            unattended=_unattended(hass, layout, entity, lowest_floor_name, now),
         )
         # Sub-zone: only the elected zone's own sub-zones are eligible, with
         # membership smoothing, exit hysteresis, dwell and the zone lock (see
@@ -7140,6 +7145,26 @@ def _companion_rooms(hass, layout, entity, floor_name, now):
     return out
 
 
+# Things that sit where they were put, which nobody carries while unattended.
+UNATTENDED_CLASSES = frozenset({"tag", "bag", "backpack", "purse", "luggage", "wallet", "keys", "headphones", "laptop", "tablet"})
+
+
+def _unattended(hass, layout, entity, floor_name, now):
+    """Whether this carried thing has no person placed on its floor: no fresh, carried
+    phone or watch (anything that locates its owner) of anyone's is there."""
+    classes = layout.get("thing_classes") or {}
+    if classes.get(entity) not in UNATTENDED_CLASSES or _tuning(layout, "unattended_move_secs") <= 0:
+        return False
+    fresh = _tuning(layout, "stale_after_secs")
+    return not any(
+        other != entity and st.get("floor") == floor_name and st.get("zone") is not None
+        and now - (st.get("probs_at") or 0) <= fresh
+        and classes.get(other) not in rooms_mod.PET_CLASSES
+        and persons_mod.locates_owner(layout, other, classes.get(other))
+        and _carried(hass, layout, other)
+        for other, st in _zone_state.items())
+
+
 def _doors_shut(hass, zone_polys, now=None):
     """{zone: when seen shut} for the zones whose door reads closed now, grace or not: who is
     inside is decided when it shuts. The door's last_changed when its shutting was seen; False
@@ -7150,7 +7175,7 @@ def _doors_shut(hass, zone_polys, now=None):
             if (read := _door_read(hass, door, now)) is not None and rooms_mod.door_closed(read[0])}
 
 
-def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False):
+def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False, unattended=False):
     """The zone to PUBLISH for a thing this cycle. Returns
     (zone, locked, speed_m_s).
 
@@ -7286,7 +7311,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # The proxy's own position, not the filtered point: the filter lags it and
     # a snap can move it. Before habit learning, so the room left gains nothing.
     inset = _tuning(layout, "zone_anchor_inset_m")
-    if anchor_point is not None and inset > 0 and not hold and not still and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
+    lone_secs = _tuning(layout, "unattended_move_secs") if unattended else 0.0
+    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             st["probs"] = {az: 1.0}
@@ -7300,7 +7326,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # A thing resting by a wall splits its evidence and never gets here.
     clear_secs = _tuning(layout, "zone_clear_secs")
     cz = None
-    if clear_secs > 0 and shares and not hold and not still and incumbent != home:
+    if clear_secs > 0 and shares and not hold and not still and not lone_secs and incumbent != home:
         top = max(shares, key=shares.get)
         depth = _inset_m(zone_polys, top, center, scale)   # 0 outside the room: samples out of every room vote for the nearest
         if (top != incumbent and top not in closed and shares[top] >= ZONE_CLEAR_SHARE
@@ -7394,6 +7420,9 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         dwell = max(dwell, _tuning(layout, "far_move_secs"))
     if best != incumbent and (incumbent == home or best in closed):
         dwell = max(dwell, _tuning(layout, "door_leave_secs"))
+        challenge_since = None   # time away from the room is not a lead held
+    if best != incumbent and lone_secs:
+        dwell = max(dwell, lone_secs)
         challenge_since = None   # time away from the room is not a lead held
     if best != incumbent:
         # Where this thing usually is at this hour tips a close call, never a clear one.

@@ -3346,3 +3346,43 @@ def test_a_restart_is_not_a_new_shutting():
     states["binary_sensor.a"] = door("off", 1000.0)                   # a code reload: the state never changed
     assert read(5001.0) == ({"Hall"}, {"Hall": 1000.0})
     sextant._door_seen.clear(), sextant._door_kept.clear()
+
+
+def test_a_put_down_thing_moves_only_on_an_unbroken_lead(monkeypatch):
+    """2026-11-30 night: with nobody downstairs, AirPods and a backpack drifted a room over for 1-8 min.
+    Unattended, a carried thing changes room only after unattended_move_secs of lead, no shortcuts."""
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+    lay = {"tuning": {"zone_lock_warmup_secs": 0.0}}
+    sextant._zone_state.clear()
+
+    def elect(px, t, unattended=True):
+        return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
+                                   rooms, 100.0, lay, now=float(t), unattended=unattended)[0]
+    for t in range(0, 65, 5):
+        assert elect(200, t) == "Kitchen"
+    assert all(elect(600, t) == "Kitchen" for t in range(70, 180, 5))   # no clear-move shortcut; a lead under 2 min
+    assert all(elect(200, t) == "Kitchen" for t in range(180, 200, 5))  # back home for 20 s: the lead is broken
+    first = next(t for t in range(200, 600, 5) if elect(600, t) == "Den")
+    assert 320 <= first <= 360                                          # 2 min after the Den leads again: it really moved
+    assert elect(200, first + 5, unattended=False) == "Den"             # attended: the usual rules again
+    assert elect(200, first + 25, unattended=False) == "Kitchen"
+
+
+def test_a_thing_is_unattended_with_no_person_on_its_floor():
+    from types import SimpleNamespace as NS
+    hass = NS(states=NS(get={}.get))
+    layout = {"thing_classes": {"bag": "backpack", "phone": "phone", "cat": "cat", "case": "headphones"}}
+    sextant._zone_state.clear()
+    sextant._zone_state["phone"] = {**sextant._new_zone_state("2F", 0.0), "zone": "Bedroom", "probs_at": 100.0}
+    sextant._zone_state["cat"] = {**sextant._new_zone_state("1F", 0.0), "zone": "Kitchen", "probs_at": 100.0}
+
+    def alone(ent="bag", floor="1F", now=110.0, **tuning):
+        return sextant._unattended(hass, {**layout, "tuning": tuning}, ent, floor, now)
+    assert alone()                                       # only a cat downstairs
+    assert not alone(floor="2F")                         # the phone is up there
+    assert alone(floor="2F", now=100.0 + 200.0)          # a phone not placed lately
+    assert not alone("phone")                            # a phone is never put-down here
+    assert not alone("cat")
+    assert alone("case")
+    assert not alone(unattended_move_secs=0)             # off

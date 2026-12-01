@@ -150,6 +150,12 @@ and `zone_clear_inset_m` in from that room's walls, for `zone_clear_secs`,
 changes the room at once: no smoothing, dwell or lock to wait out. A thing
 resting by a wall splits its evidence and stays under the rules above.
 
+**Put down.** A carried thing - a bag, a wallet, a laptop, AirPods in their
+case - with no person's phone or watch placed on its floor is sitting where
+someone left it. It changes room only after another room has led for
+`unattended_move_secs` (two minutes) without a break, so a quiet night does
+not walk it into the next room.
+
 **Across a restart.** A cycle's state - each thing's filter, its room and
 spot elections with their smoothed probabilities and timers, the proxy it
 is anchored to, and when it arrived where it is - is written to `.storage/sextant_runtime` every two
