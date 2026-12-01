@@ -617,6 +617,24 @@ _activity_at: dict = {}     # slug -> when its collar last gave an activity
 ACTIVITY_KEEP_S = 120.0     # how long the last activity stays shown with no frame; then the collar is not being heard
 _still_since: dict = {}     # slug -> when its collar's current run of still began
 STILL_SHOW_S = 300.0        # still is shown once it has lasted this long; nothing before (David, 2026-11-29)
+_slot_runs: dict = {}  # slug -> deque of (t, heard Shake, heard Fall), one per cycle that heard a Holy-IoT frame
+SHARE_WINDOW_S = 120.0
+
+
+def _slot_share(entity, beacon, now):
+    """{"n", "shake", "fall"}: the share of the last SHARE_WINDOW_S's framed cycles that heard a
+    Holy-IoT collar's Shake or Fall slot, for the election log; None for a cycle with no such frame."""
+    if not (beacon or {}).get("holy"):
+        return None
+    kinds = {tag_battery.SLOTS.get(tuple(f)) for f in beacon.get("slots") or ()} - {None}
+    if not kinds:
+        return None
+    runs = _slot_runs.setdefault(entity, collections.deque())
+    runs.append((now, "shake" in kinds, "fall" in kinds))
+    while now - runs[0][0] > SHARE_WINDOW_S:
+        runs.popleft()
+    n = len(runs)
+    return {"n": n, "shake": round(sum(r[1] for r in runs) / n, 2), "fall": round(sum(r[2] for r in runs) / n, 2)}
 
 
 def _shown(entity, activity, now):
@@ -662,11 +680,15 @@ def _activity(entity, beacon):
         halved = {minor: c // 2 for minor, c in counts.items() if c > 1}
         counts.clear()
         counts.update(halved)
+    kinds = {tag_battery.SLOTS.get(tuple(f)) for f in (beacon or {}).get("slots") or ()} - {None}
     if (beacon or {}).get("holy"):
-        kinds = {tag_battery.SLOTS.get(tuple(f)) for f in beacon.get("slots") or ()}
         for kind in ("fall", "shake", "still"):
             if kind in kinds:
                 return kind
+    elif kinds:
+        # Holy-IoT numbering before its scan response is heard again (a code reload forgets it):
+        # say nothing; counts learned under the collar's old slots read Willow's still as moving.
+        return None
     if len(counts) < 2:
         return None
     still = counts.most_common(1)[0][0]
@@ -3632,6 +3654,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         if _tuning(layout, "election_log_hours") > 0:
             # With what the thing's latest iBeacon frame said: a collar's Shake or Fall slot sends its own minor.
             beacon = _tag_beacons.get(entity)
+            if (share := _slot_share(entity, beacon, now)) is not None:
+                beacon = {**beacon, "share": share}
             election_log.get(hass).add({**row, "beacon": beacon} if beacon else row, row["updated"])
         # Feed the position history. Stored in METRES in this floor's frame, so
         # a later map re-export (which changes every pixel) cannot move the
@@ -4072,7 +4096,7 @@ async def forget_thing_settings(hass, ents):
     """
     had = [t.pop(ent, None) for ent in ents for t in (_fingerprint_db.thing_gain, _range_scale)]
     for ent in ents:   # a new tag under the same name must not inherit a collar's motion slots
-        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since):
+        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since, _slot_runs):
             t.pop(ent, None)
     if any(v is not None for v in had):
         # Saved now, not at the next periodic save: a reload before then would
