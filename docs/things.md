@@ -115,7 +115,13 @@ and stays clear on a table or its charger. Sextant reads it for a watch added
 through Private BLE Device (its tracker shows the address the watch uses now).
 A watch that says it is worn speaks for its owner, ahead of any phone, even
 one that just moved or is placed better; a watch that says it is locked takes no
-part, like one on its charger. The rules above, and the charger sensor below,
+part, like one on its charger. One exception: while your phone is within 5 m of
+the worn watch on the same floor (`together_m`), the phone places you. More
+proxies hear a phone, so its room holds steadier than the watch's. Once the two
+have been further apart for 15 seconds (`together_wait_secs`) the phone was left
+behind and the watch places you. A phone left within 5 m of where you sit in
+the next room still places you in its own room; set `together_m` to 0 if that
+happens to you often. The rules above, and the charger sensor below,
 decide only while the lock state is unknown: no Private BLE tracker for the
 watch, or nothing heard from it within `stale_after_secs`. A watch put on but
 not yet unlocked counts as locked, so the phone places you until you unlock it.

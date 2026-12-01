@@ -1004,6 +1004,13 @@ TUNING_SPEC = {
     # another room was left behind: the phone speaks for them (persons.pick).
     # 0 = off.
     "watch_still_secs": (14400.0, float, 0.0, 86400.0),
+    # A phone within this many metres of its owner's worn watch speaks for them
+    # in the watch's place: more proxies hear it, so its room holds steadier
+    # (persons.pick). 0 = off, the worn watch always speaks.
+    "together_m": (5.0, float, 0.0, 30.0),
+    # ...until the two have been further apart for this long: the phone was
+    # left behind, and the watch speaks.
+    "together_wait_secs": (15.0, float, 0.0, 600.0),
     # A Wi-Fi tracker reading home must stand this long before it starts a
     # visit for someone BLE has lost (persons.wifi_gate): a router holds a
     # client minutes after it left, which made false arrivals. 0 = off.
@@ -4810,6 +4817,9 @@ def _graced(updated, now):
 _presence_published = {}
 # person -> (thing, considered) that last placed them, held through a quiet spell.
 _person_last = {}
+# When each worn watch and its owner's phone were last together, for persons.pick:
+# {(watch, phone): epoch s}.
+_together = {}
 # person -> the last_heard a location request was sent for (persons.should_ask_gps).
 _gps_asked = {}
 # tracker -> (its place, when that fix was made, the fix) (persons.usable_gps). Not kept over a
@@ -5329,6 +5339,15 @@ def _ask_last_charge(hass, ent, sensor, now):
     hass.async_create_task(ask())
 
 
+def _metres_at(layout, row):
+    """Where a thing's row puts it, (floor, x, y) in metres on that floor, or None."""
+    floor, cords = row.get("floor"), row.get("cords")
+    scale = next((f.get("scale") for f in layout.get("floor") or [] if f.get("name") == floor), None)
+    if not floor or not cords or not scale:
+        return None
+    return floor, float(cords[0]) / float(scale), float(cords[1]) / float(scale)
+
+
 def _arrived_at(hass, layout, ent, row, now):
     """When this thing arrived within a couple of metres of where it is now.
 
@@ -5339,11 +5358,10 @@ def _arrived_at(hass, layout, ent, row, now):
     answer is kept. A history with nothing to say yet (it loads a little
     after the first cycle) is asked again rather than taken as "just now".
     """
-    floor, cords = row.get("floor"), row.get("cords")
-    scale = next((f.get("scale") for f in layout.get("floor") or [] if f.get("name") == floor), None)
-    if not floor or not cords or not scale:
+    at = _metres_at(layout, row)
+    if at is None:
         return now
-    x, y = float(cords[0]) / float(scale), float(cords[1]) / float(scale)
+    floor, x, y = at
     st = _arrivals.get(ent)
     if st is not None and st["floor"] == floor and math.hypot(x - st["x"], y - st["y"]) <= persons_mod.STAY_RADIUS_M:
         st["away_since"] = None
@@ -5939,6 +5957,7 @@ def _update_person_sensors(hass):
             if not row:
                 continue
             arrived = _arrived_at(hass, layout, ent, row, now)
+            at = _metres_at(layout, row)
             charging = False
             if chargers.get(ent):
                 cst = hass.states.get(chargers[ent])
@@ -5953,7 +5972,7 @@ def _update_person_sensors(hass):
                 _last_charging.pop(ent, None)   # no sensor named any more: nothing holds it
             candidates.append({
                 "ent": ent, "cls": classes.get(ent), "updated": _graced(row.get("updated"), now),
-                "arrived": arrived,
+                "arrived": arrived, "at": at and at[1:],
                 "zone": row.get("zone"), "zone_raw": row.get("zone_raw"), "sub_zone": row.get("sub_zone"), "floor": row.get("floor"),
                 "outside": bool(row.get("outside")), **{k: row.get(k) for k in persons_mod.FIT_KEYS},
                 "activity": _shown(ent, None, now),   # past ACTIVITY_KEEP_S with no frame: none
@@ -5999,7 +6018,8 @@ def _update_person_sensors(hass):
                 last_heard = max((t for e, t in heard.items() if e not in gone), default=None)
         why = persons_mod.considered(candidates, now)
         presence = persons_mod.presence_of_things(presences)
-        best = persons_mod.pick(candidates, now, stale, _tuning(layout, "watch_still_secs"))
+        best = persons_mod.pick(candidates, now, stale, _tuning(layout, "watch_still_secs"),
+                                _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together)
         if best is not None:
             _person_last[person] = (best, why)
         elif left_behind:

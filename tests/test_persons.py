@@ -447,3 +447,34 @@ def test_a_phone_in_use_speaks_for_its_owner_after_a_worn_watch():
     assert persons.pick([dict(phone, on_charger=True)], NOW, 60.0) is None
     assert persons.pick([dict(phone, in_use=True), dict(watch, worn=True)], NOW, 60.0)["ent"] == "watch"
     assert persons.considered([dict(phone, in_use=True)], NOW)[0]["in_use"] is True
+
+
+def test_a_phone_beside_a_worn_watch_speaks_until_they_part():
+    watch = dict(thing("watch", "watch", zone="Office"), worn=True, at=(3.0, 0.0))
+    phone = dict(thing("phone", "phone", still_for=3600), at=(0.0, 0.0))
+    far = dict(watch, at=(9.0, 0.0))
+    seen = {}
+    pick = lambda things, now=NOW: persons.pick(things, now, 120, together_m=5.0, together_wait=15.0, together=seen)["ent"]
+    assert persons.pick([phone, watch], NOW, 120)["ent"] == "watch"   # the rule off
+    assert pick([phone, far]) == "watch"                 # never seen together
+    assert pick([phone, watch]) == "phone"               # 3 m apart
+    assert pick([phone, far], NOW + 10) == "phone"       # 9 m apart for 10 s: not yet
+    assert pick([phone, far], NOW + 16) == "watch"       # for longer than the wait: left behind
+    assert pick([phone, watch], NOW + 20) == "phone"     # together again
+    # Another floor, a phone with no place, a locked watch and no phone at all are not "together".
+    assert pick([dict(phone, floor="Basement"), watch], NOW + 60) == "watch"
+    assert pick([dict(phone, at=None), watch], NOW + 60) == "watch"
+    assert pick([phone, dict(watch, worn=False)], NOW + 60) == "phone"
+    assert pick([watch], NOW + 60) == "watch"
+    # The clock set back after they parted: the old sighting is not "just now".
+    assert pick([phone, far], NOW - 30) == "watch"
+    # Of two phones, the one beside the watch now, not the one that just left with a newer move.
+    left = dict(thing("left", "phone", still_for=5), at=(30.0, 0.0))
+    assert pick([dict(left, at=(1.0, 0.0)), phone, watch], NOW + 70) == "left"
+    assert pick([left, phone, watch], NOW + 75) == "phone"
+    # Two worn watches: the phone beside either of them.
+    other = dict(thing("other", "watch", still_for=5, zone="Kitchen"), worn=True, at=(25.0, 0.0))
+    assert pick([phone, other, watch], NOW + 80) == "phone"
+    # With no wait the watch speaks the cycle they part.
+    assert persons.pick([phone, watch], NOW, 120, together_m=5.0, together=seen)["ent"] == "phone"
+    assert persons.pick([phone, far], NOW + 1, 120, together_m=5.0, together=seen)["ent"] == "watch"
