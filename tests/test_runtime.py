@@ -327,3 +327,13 @@ def test_a_collars_minor_counts_come_back_whatever_the_gap():
     damaged = {**snap, "collars": {"leela": {"1": "lots"}, "fry": [1, 2], "lilibet": {"2": 5, "3": 0}}}
     assert runtime.restore(damaged, 1000.0)["collars"] == {"lilibet": {2: 5}}
     assert "collars" not in runtime.snapshot(1000.0)
+
+
+def test_doors_come_back_after_a_short_gap_only():
+    doors = {"seen": {"binary_sensor.a": ("off", 900.0, True)}, "in": {"willow": ("Second", "Master", 900.0), "meg": ("Second", "Hall", None)},
+             "out": {"socks": ("Second", "Master", 900.0)}}
+    snap = json.loads(json.dumps(runtime.snapshot(1000.0, doors=doors)))
+    assert runtime.restore(snap, 1030.0)["doors"] == doors
+    assert runtime.restore(snap, 1000.0 + runtime.DEFAULT_MAX_AGE_SECS + 1)["doors"] == {"seen": {}, "in": {}, "out": {}}
+    snap["doors"] = {"seen": {"d": ["off", "soon", True], "e": 5}, "in": ["x"], "out": {"p": ["F", 3, 1.0]}}
+    assert runtime.restore(snap, 1030.0)["doors"] == {"seen": {}, "in": {}, "out": {}}

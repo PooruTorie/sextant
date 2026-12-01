@@ -3308,3 +3308,38 @@ def test_a_still_locked_room_stays_locked_and_its_still_lead_survives_the_next_m
     for t in (2.0, 100.0, 170.0):          # in the Hall, inside the unlock margin, held by the still hold
         assert elect(150, t, True) == ("Kitchen", True)
     assert elect(150, 171.0, False) == ("Hall", False)
+
+
+def test_a_restart_is_not_a_new_shutting():
+    """A door restored closed reads as it was saved through the restart: seen shut, at its old time."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+    def door(state, t):
+        return NS(state=state, last_changed=datetime.fromtimestamp(t, timezone.utc))
+    states = {}
+    hass = NS(states=NS(get=states.get))
+    polys = sextant._FloorZones(_three_rooms())
+    polys.doors = {"Hall": "binary_sensor.a"}
+    def restored():
+        sextant._door_seen.clear(), sextant._door_kept.clear()
+        sextant._door_seen["binary_sensor.a"] = ("off", 1000.0, True)
+        sextant._door_kept["binary_sensor.a"] = ["off", 1000.0, 5000.0 + sextant.DOOR_KEPT_WAIT_S, None]
+    def read(now):
+        return sextant._closed_rooms(hass, polys, {}, now), sextant._doors_shut(hass, polys, now)
+    restored()
+    assert read(5001.0) == ({"Hall"}, {"Hall": 1000.0})               # no state yet
+    states["binary_sensor.a"] = door("unavailable", 5002.0)
+    assert read(5003.0) == ({"Hall"}, {"Hall": 1000.0})               # not heard from yet
+    states["binary_sensor.a"] = door("off", 5010.0)
+    assert read(5011.0) == ({"Hall"}, {"Hall": 1000.0})               # back closed: the same shutting, no entry grace
+    states["binary_sensor.a"] = door("on", 5100.0)
+    assert read(5101.0) == (set(), {})                                # opened: read as it is from here on
+    states["binary_sensor.a"] = door("off", 5200.0)
+    assert read(5201.0) == (set(), {"Hall": 5200.0})                  # a real shutting, with its grace
+    restored()
+    states["binary_sensor.a"] = door("unavailable", 5002.0)
+    assert read(5000.0 + sextant.DOOR_KEPT_WAIT_S + 1) == (set(), {})  # never came back: not held closed for ever
+    restored()
+    states["binary_sensor.a"] = door("off", 1000.0)                   # a code reload: the state never changed
+    assert read(5001.0) == ({"Hall"}, {"Hall": 1000.0})
+    sextant._door_seen.clear(), sextant._door_kept.clear()
