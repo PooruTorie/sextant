@@ -5286,7 +5286,9 @@ async def _save_runtime(hass, final=False):
         rows = _rows_with_last_seen(rows, _last_seen)
         data = runtime_mod.snapshot(time.time(), kf=_kf_position_state, zones=_zone_state,
                                     spots=_subzone_state, arrivals=_arrivals, rows=rows, visits=_person_visits, sleep=_person_sleep, asked=_gps_asked, wifi=_wifi_store, charging=_last_charging, anchors=_anchor_state, collars=_minor_counts,
-                                    doors={"seen": {d: v for d, v in _door_seen.items() if rooms_mod.door_closed(v[0])}, "in": _shut_in, "out": _let_out},
+                                    doors={"seen": {d: v for d, v in _door_seen.items() if rooms_mod.door_closed(v[0])
+                                                    and (_door_kept.get(d) or (0, 0, 0, 1))[3] is not None},   # not one still waiting to be heard: a reload must not renew the wait
+                                           "in": _shut_in, "out": _let_out},
                                     floors=_floor_elections(), sensors={"bad": _sensor_bad_since, "on": {e: v[0] for e, v in _sensor_on_since.items()}})
         await save_runtime(hass, data)
     except Exception as e:  # noqa: BLE001
@@ -7069,13 +7071,14 @@ def _door_read(hass, door, now=None):
     that looked just shut would let in whatever reads through the wall (Willow, 2026-12-01 01:29).
     Anything else it does afterwards (opens, goes unavailable) is read as it is."""
     st, kept = hass.states.get(door), _door_kept.get(door)
+    now = time.time() if now is None else now
     real = None if st is None else (st.state, st.last_changed.timestamp())
     if kept is None:
         return real
     if real is None or str(real[0]).lower() in ("unavailable", "unknown"):
-        if kept[3] is None and (time.time() if now is None else now) < kept[2]:
+        if kept[3] is None and now < kept[2]:
             return kept[0], kept[1]
-    elif rooms_mod.door_closed(real[0]) and kept[3] in (None, real[1]):
+    elif rooms_mod.door_closed(real[0]) and (kept[3] == real[1] or (kept[3] is None and now < kept[2])):
         kept[3] = real[1]
         return real[0], kept[1]
     _door_kept.pop(door, None)

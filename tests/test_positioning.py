@@ -3340,6 +3340,9 @@ def test_a_restart_is_not_a_new_shutting():
     states["binary_sensor.a"] = door("unavailable", 5002.0)
     assert read(5000.0 + sextant.DOOR_KEPT_WAIT_S + 1) == (set(), {})  # never came back: not held closed for ever
     restored()
+    states["binary_sensor.a"] = door("off", 9000.0)                   # first heard long after the wait: not the saved shutting
+    assert read(9001.0) == ({"Hall"}, {"Hall": False})
+    restored()
     states["binary_sensor.a"] = door("off", 1000.0)                   # a code reload: the state never changed
     assert read(5001.0) == ({"Hall"}, {"Hall": 1000.0})
     sextant._door_seen.clear(), sextant._door_kept.clear()
