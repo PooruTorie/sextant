@@ -81,13 +81,17 @@ def room_keys(layout) -> list[dict]:
         if not isinstance(floor, dict) or not floor.get("name"):
             continue
         floor_id = floor.get("floor_id") if isinstance(floor.get("floor_id"), str) else None
+        mode, label = _entity_ids(floor.get("mode_entity")), floor.get("mode_label")
+        # The floor's mode, for rooms on it that have no mode of their own (room_mode).
+        floor_mode = {"floor_mode_entity": mode[0] if mode else None,
+                      "floor_mode_label": label.strip()[:40] if isinstance(label, str) and label.strip() else None}
         for zone in floor.get("zones") or []:
             if not isinstance(zone, dict) or zone.get("no_go") or not zone.get("entity_id"):
                 continue
             area = zone.get("area_id")
             out.append({"floor": floor["name"], "room": zone["entity_id"],
                         "area_id": area if isinstance(area, str) and area else None, "floor_id": floor_id,
-                        **room_options(zone)})
+                        **room_options(zone), **floor_mode})
     return out
 
 
@@ -201,7 +205,7 @@ def room_options(zone) -> dict:
 
 
 # States that mean "nothing" for a mode entity; anything else that is not an "on" state is the mode's own name.
-_NO_MODE = {"", "off", "idle", "standby", "paused", "none", "unknown", "unavailable", "not_home", "false"}
+_NO_MODE = {"", "off", "normal", "idle", "standby", "paused", "none", "unknown", "unavailable", "not_home", "false"}
 
 
 def mode_of(state, label=None, option=False):
@@ -214,6 +218,16 @@ def mode_of(state, label=None, option=False):
     if text.lower() in _NO_MODE:
         return None
     return (label or "on") if text.lower() in ACTIVE_STATES else text[:40]
+
+
+def room_mode(link, get_state):
+    """The room's mode (mode_of) from its own mode entity, else its floor's. A floor's
+    dropdown reads like an on/off entity's state, so "None", "Off" or "Normal" mean no mode."""
+    if ent := link.get("mode_entity"):
+        return mode_of(get_state(ent), link.get("mode_label"), ent.split(".")[0] in ("input_select", "select"))
+    if ent := link.get("floor_mode_entity"):
+        return mode_of(get_state(ent), link.get("floor_mode_label"))
+    return None
 
 
 def is_dark(spec, get_state):

@@ -20,6 +20,19 @@ LAYOUT = {"floor": [
 ]}
 
 
+def test_a_room_without_a_mode_takes_its_floors():
+    layout = {"floor": [{"name": "First", "mode_entity": "input_select.first_floor", "zones": [
+        {"entity_id": "Den", "cords": []}, {"entity_id": "Theater", "mode_entity": "sensor.theater", "cords": []}]},
+        {"name": "Second", "mode_entity": "input_boolean.quiet", "mode_label": " Quiet ", "zones": [{"entity_id": "Bed", "cords": []}]}]}
+    den, theater, bed = rooms.room_keys(layout)
+    states = {"input_select.first_floor": "Party", "sensor.theater": "Movie", "input_boolean.quiet": "on"}.get
+    assert rooms.room_mode(den, states) == "Party" and rooms.room_mode(theater, states) == "Movie" and rooms.room_mode(bed, states) == "Quiet"
+    assert rooms.room_mode(theater, {"input_select.first_floor": "Party", "sensor.theater": "none"}.get) is None   # the room's own mode wins, even when it is none
+    for no_mode in ("None", "Normal", "off", "unavailable"):
+        assert rooms.room_mode(den, {"input_select.first_floor": no_mode}.get) is None
+    assert rooms.room_mode(rooms.room_keys({"floor": [{"name": "F", "zones": [{"entity_id": "R", "cords": []}]}]})[0], states) is None
+
+
 def test_room_keys_skip_no_go_zones_and_keep_the_links():
     keys = rooms.room_keys(LAYOUT)
     assert [(k["floor"], k["room"]) for k in keys] == [

@@ -6,8 +6,10 @@ export const SOURCE_ICON = { bluetooth: "mdi:bluetooth", radar: "mdi:radar", med
 
 // A room's mode (Movie, Gaming, ...) picks its icon by its first word that starts like one; anything else gets a tag.
 const MODE_ICONS = [[/^(movie|film|cinema|theat)/, "mdi:movie-open"], [/^(tv|watch)/, "mdi:television-play"], [/^gam/, "mdi:controller"], [/^nerd/, "mdi:microsoft-windows"],
-  [/^(music|party|listen)/, "mdi:music"], [/^(sleep|night|bed)/, "mdi:sleep"], [/^read/, "mdi:book-open-variant"], [/^(work|meeting|call|office)/, "mdi:briefcase"],
-  [/^(cook|dinner|meal|bak)/, "mdi:silverware-fork-knife"], [/^(away|vacation)/, "mdi:airplane"], [/^guest/, "mdi:account-multiple"]];
+  [/^(music|listen)/, "mdi:music"], [/^part/, "mdi:party-popper"], [/^(holiday|christmas|xmas)/, "mdi:pine-tree"], [/^(sleep|night|bed)/, "mdi:sleep"], [/^read/, "mdi:book-open-variant"], [/^(workout|exercis|gym|train)/, "mdi:dumbbell"], [/^(work|meeting|call|office)/, "mdi:briefcase"],
+  [/^(cook|dinner|meal|bak)/, "mdi:silverware-fork-knife"], [/^(away|vacation)/, "mdi:airplane"], [/^guest/, "mdi:account-multiple"],
+  [/^(bath|shower)/, "mdi:shower"], [/^(print|mak|craft)/, "mdi:printer-3d"],
+  [/^(coffee|espresso)/, "mdi:coffee"], [/^(clean|vacuum|mop)/, "mdi:robot-vacuum"]];
 export function modeIcon(mode) {
   for (const w of String(mode).toLowerCase().split(/[^a-z0-9]+/)) { const hit = MODE_ICONS.find(([re]) => re.test(w)); if (hit) return hit[1]; }
   return "mdi:tag";

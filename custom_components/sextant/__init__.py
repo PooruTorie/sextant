@@ -6418,7 +6418,7 @@ def _publish_rooms(hass):
                  "door_at": m["door_at"], "door_people": list(getattr(sensor, "door_people", None) or []),
                  "hold_over": m["on"] and not sensed and not forced and not kept and not m["door_hold"],
                  "keep": keep, "asleep": asleep, "dark": rooms_mod.is_dark(link.get("dark"), state_of),
-                 "mode": rooms_mod.mode_of(state_of(link["mode_entity"]), link.get("mode_label"), link["mode_entity"].split(".")[0] in ("input_select", "select")) if link.get("mode_entity") else None}
+                 "mode": rooms_mod.room_mode(link, state_of)}
         attrs["sources"] = rooms_mod.sources(bool(is_on), seen["count"] > 0, inputs, forced, m["door_hold"],
                                              grace and not m["on"], attrs["hold_over"], kept)
         on = m["on"] or grace          # a restart's carried-over state shows, but never feeds the hold or the door latch
