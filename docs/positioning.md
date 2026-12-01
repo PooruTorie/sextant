@@ -167,11 +167,11 @@ left with almost no evidence for five minutes lets it go, so a wrong first
 lock or a short move does not stay wrong for good. Replayed over that night,
 the laptop, backpack, purse and office AirPods kept their rooms while
 Michelle's AirPods still followed her upstairs. A parked thing keeps its
-floor too: a lead under the floor margin has to last 30 minutes, not 5. The
+floor too: a lead under the floor margin has to last 15 minutes, not 5. The
 same laptop on the kitchen peninsula, about as close to the bedroom above as
 to the kitchen, lost its floor three times in an hour to leads of 0.02 that
-lasted 5 to 7 minutes. A lead over the margin (it was carried) still wins as
-before.
+lasted 5 to 7 minutes. A lead over the margin (it was carried) still wins
+after the usual dwell.
 
 **Across a restart.** A cycle's state - each thing's filter, its room and
 spot elections with their smoothed probabilities and timers, the proxy it

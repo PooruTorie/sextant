@@ -507,7 +507,7 @@ FLOOR_LASTING_LEAD_MIN_S = 120.0
 FLOOR_HELD_LEAD_S = 300.0
 # A parked thing (see _elect_zone) needs this long: the MacBook on the Kitchen peninsula
 # had Second Floor leads of up to 7 minutes under the margin, three of them won in an hour.
-PARK_FLOOR_LEAD_S = 1800.0
+PARK_FLOOR_LEAD_S = 900.0
 # A thing shut in a room is let out when another floor starts out-scoring its own within
 # DOOR_OUT_START_S of the door shutting and keeps it up, every cycle, for DOOR_OUT_LEAD_S:
 # it was on its way out when the door closed behind it (David's phone, 2026-11-29 05:23:
@@ -3345,7 +3345,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         probs, incumbent, solved, _floor_challenge.get(entity),
         now=now, switch_secs=switch_secs, margin=margin, scores=scores,
         held=bool(zs.get("locked")) and zs.get("still_since") is not None, shut_in=shut_in,
-        parked=bool(zs.get("locked") and zs.get("park")),
+        parked=bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
+                    and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES),
     )
     if challenge is None:
         _floor_challenge.pop(entity, None)
@@ -6969,7 +6970,8 @@ def _elect_floor(probs, incumbent, solved, challenge, now=None,
     over the Sewing Room proxy, lost his floor to a +0.1 lead held 10 minutes).
 
     ``parked``: a put-down thing whose room is parked. A lead under the margin
-    has to last PARK_FLOOR_LEAD_S; one over it still wins (a real carry).
+    has to last PARK_FLOOR_LEAD_S, and one over it still waits out the
+    dwell (one noisy cycle over the margin is not a carry).
     """
     now = time.time() if now is None else now
     contenders = {f: p for f, p in probs.items() if f in solved}
@@ -6995,7 +6997,7 @@ def _elect_floor(probs, incumbent, solved, challenge, now=None,
             return best, None
         return incumbent, {"floor": best, "led": led}  # no "since": not a margin challenge
     since = mine.get("since", now)
-    if (lasting or now - since >= switch_secs) and agree:
+    if ((lasting and not parked) or now - since >= switch_secs) and agree:
         return best, None
     return incumbent, {"floor": best, "since": since, "led": led}
 
