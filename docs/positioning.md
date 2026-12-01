@@ -160,7 +160,9 @@ not walk it into the next room.
 election log) so it can be compared with the published room first. With
 `zone_cross_secs` set (4 s was tested), a phone or watch takes its room
 from the proxies before the position. Each room scores the sum of
-1/(metres + 0.3)² over the four nearest proxies heard, on any floor. A room
+1/(metres + 0.3)² over the four nearest proxies heard, on any floor
+(a proxy with "Use for floor choice" off is left out: a row of ceiling
+lights next door otherwise outvotes the room's own proxies). A room
 whose score is 1.3 times the current room's challenges, but only while the
 distances show a walk: its nearest proxy reads under 0.6 of its own
 30-second average, or the current room's reads over 1/0.6 of its own. Held

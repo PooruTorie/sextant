@@ -3383,8 +3383,10 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         heard_rooms = [
             (metres, (f, room)) for f, s in solved.items()
             for pt, (name, metres) in zip(s["weighted"], s.get("heard") or ())
-            # a proxy with no floor vote names no room from another floor; none does with the floor pull off
-            if f == incumbent or (name not in s["no_vote"] and pulls)
+            # A proxy with no floor vote names no room: the open basement's ceiling lights, four of
+            # them nearer than the Home Theater's own proxies, held a phone out of the theater for
+            # 8 minutes. No proxy names one on another floor with the floor pull off.
+            if name not in s["no_vote"] and (f == incumbent or pulls)
             for room in [next((zid for zid, poly, _b, no_go in s["zone_polys"] if not no_go and poly.covers(Point(pt[0], pt[1]))), None)]
             if room is not None and ((f, room) == (incumbent, zs.get("zone")) or room not in shut.get(f, ()))
         ]
@@ -7296,8 +7298,8 @@ def _cross_over(entity, heard, cur, secs, now):
     top = max(score, key=score.get) if score else None
     avg, inf = st["avg"], float("inf")
     lead = top is not None and top != cur and score[top] >= CROSS_RATIO * score.get(cur, 0.0)
-    moved = lead and (near[top] <= CROSS_OVER * avg.get(top, inf) or near.get(cur, inf) >= avg.get(cur, 0.0) / CROSS_OVER)
-    strong = lead and score[top] >= CROSS_SLOW_RATIO * score.get(cur, 0.0)
+    moved = lead and (near[top] <= CROSS_OVER * avg.get(top, inf) or (cur in avg and near.get(cur, inf) >= avg[cur] / CROSS_OVER))
+    strong = lead and cur in near and score[top] >= CROSS_SLOW_RATIO * score.get(cur, 0.0)   # a room no proxy speaks for is not outvoted
     for name, on in (("fast", moved), ("slow", strong)):
         st[name] = None if not on else st[name] if st[name] and st[name][0] == top else (top, now)
     if (st["fast"] and now - st["fast"][1] >= secs) or (st["slow"] and now - st["slow"][1] >= CROSS_SLOW_S):
