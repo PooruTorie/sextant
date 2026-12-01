@@ -1523,6 +1523,7 @@ class SextantLive extends LitElement {
                 // A locked watch places nobody, even while a held place still names it as via.
                 const locked = this._watchLocked(p.ent), use = this._phoneInUse(p.ent);
                 const who = locked ? null : this._speaksFor(p.ent);
+                const pair = locked ? null : this._pair(p.ent);
                 // Four states, one badge: away (long gone), waiting (heard,
                 // but not lately), a watch that says it is locked (off a wrist,
                 // so it places nobody), or the thing its owner is read from. A
@@ -1530,6 +1531,8 @@ class SextantLive extends LitElement {
                 const badge = st.away ? html`<ha-icon class="viabadge ghostbadge" icon="mdi:ghost-outline"></ha-icon>`
                   : st.ghost ? html`<ha-icon class="viabadge waitbadge" icon="mdi:timer-sand"></ha-icon>`
                   : locked ? html`<ha-icon class="viabadge lockbadge" icon="mdi:lock"></ha-icon>`
+                  // A phone beside its owner's worn watch: the two place them together, and both rows say so.
+                  : pair ? html`<ha-icon class="viabadge ${use ? "usebadge" : ""}" icon="mdi:vector-combine"></ha-icon>`
                   : who ? html`<ha-icon class="viabadge ${use ? "usebadge" : ""}" icon="mdi:map-marker"></ha-icon>`
                   // A phone that says it is locked still places its owner; it shows the lock only when it is not the one speaking.
                   : use === false && !this._isVia(p.ent) ? html`<ha-icon class="viabadge lockbadge" icon="mdi:lock"></ha-icon>` : nothing;
@@ -1540,6 +1543,8 @@ class SextantLive extends LitElement {
                 if (badge === nothing && battery === nothing) return this._avatar(p.ent);
                 const why = badge === nothing ? "" : st.away ? lastSeen : st.ghost ? `Last heard ${fmtAge(st.age)} ago`
                   : locked ? "Locked: not on a wrist, so it places nobody"
+                  : pair === "proves" ? "Worn, and beside the phone its owner is read from"
+                  : pair ? `Where ${who || "its owner"} is read from right now, with the worn watch beside it${use ? ": in use" : use === false ? ": locked" : ""}`
                   : who ? `Where ${who} is read from right now${use ? ": in use" : use === false ? ": locked" : ""}` : "Locked: not in use, and not the phone its owner is read from";
                 return html`<span class="avslot" title=${why}>${this._avatar(p.ent)}${badge}${battery}</span>`;
               })()}
@@ -1568,6 +1573,15 @@ class SextantLive extends LitElement {
     const st = this.hass?.states?.[`sensor.${person.split(".")[1]}_sextant_person_location`] || this.hass?.states?.[`sensor.${person.split(".")[1]}_sextant_pet_location`];
     if (st?.attributes?.via !== ent) return null;
     return this.hass?.states?.[person]?.attributes?.friendly_name || person.split(".")[1];
+  }
+
+  /** "places" for the phone its owner is read from while beside their worn watch,
+   * "proves" for that watch (the owner's `with`), else null. Not for a held place. */
+  _pair(ent) {
+    const slug = (this.data?.layout?.thing_owners || {})[ent]?.split(".")[1];
+    const a = slug && this.hass?.states?.[`sensor.${slug}_sextant_person_location`]?.attributes;
+    if (!a?.with || a.source !== "ble") return null;
+    return a.via === ent ? "places" : a.with === ent ? "proves" : null;
   }
 
   /** True when this watch's own advert says, this cycle, that it is locked (its owner's `watches`). */

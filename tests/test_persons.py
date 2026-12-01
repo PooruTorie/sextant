@@ -475,6 +475,11 @@ def test_a_phone_beside_a_worn_watch_speaks_until_they_part():
     # Two worn watches: the phone beside either of them.
     other = dict(thing("other", "watch", still_for=5, zone="Kitchen"), worn=True, at=(25.0, 0.0))
     assert pick([phone, other, watch], NOW + 80) == "phone"
+    # The watch the phone is beside is named, and published beside via; a watch speaking alone names nobody.
+    both = persons.pick([phone, other, watch], NOW + 80, 120, together_m=5.0, together=seen)
+    assert both["with"] == "watch"
+    assert persons.states(both)["sextant_person_room"][1]["with"] == "watch"
+    assert "with" not in persons.states(persons.pick([watch], NOW + 80, 120, together_m=5.0, together=seen))["sextant_person_location"][1]
     # With no wait the watch speaks the cycle they part.
     assert persons.pick([phone, watch], NOW, 120, together_m=5.0, together=seen)["ent"] == "phone"
     assert persons.pick([phone, far], NOW + 1, 120, together_m=5.0, together=seen)["ent"] == "watch"

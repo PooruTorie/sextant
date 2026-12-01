@@ -319,8 +319,12 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
 
     # A watch worn and unlocked is on its owner (watch_adverts.worn_now): it speaks for them.
     if worn := [t for t in fresh if t.get("worn")]:
-        return min(_phones_beside(worn, fresh, now, together_m, together_wait, together), key=key,
-                   default=min(worn, key=key))
+        beside = _phones_beside(worn, fresh, now, together_m, together_wait, together)
+        if not beside:
+            return min(worn, key=key)
+        phone = min(beside, key=key)
+        # The watch proves they are here, the phone says where: name the watch it was last beside ("with").
+        return {**phone, "with": max(worn, key=lambda w: together.get((w.get("ent"), phone.get("ent")), 0))["ent"]}
     # Then a phone in use, in their hand. After the watch: its lock shows up to a minute late.
     if using := [t for t in fresh if t.get("in_use")]:
         return min(using, key=key)
@@ -396,7 +400,7 @@ def states(best, why=None):
     spot = spot if spot not in (None, "", "unknown") else None
     room, floor = best.get("zone"), best.get("floor") or "unknown"
     area_id, floor_id = best.get("area") or (None, None)
-    via = {"via": best["ent"]}
+    via = {"via": best["ent"], **({"with": best["with"]} if best.get("with") else {})}
     dist = {k: best[k] for k in FIT_KEYS if best.get(k) is not None}
     if best.get("activity"):   # a motion collar's still / moving
         via = {**via, "activity": best["activity"]}
