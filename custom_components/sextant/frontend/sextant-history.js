@@ -335,7 +335,7 @@ class SextantHistory extends LitElement {
     const modes = !pick || pick === ":modes" ? h.modes || [] : [];
     const room = s.kind === "room" ? s.room : null;   // a floor: any room on it
     const all = roomTime(h.people, room, s.floor, from, end), t = pick ? roomTime(shown, room, s.floor, from, end) : all;
-    const inRoom = (x) => x.floor === s.floor && (room ? x.room === room : x.room && x.room !== "Outside");
+    const inRoom = (x) => x.floor === s.floor && (room ? x.room === room : x.room && !["Outside", "unknown", "unavailable"].includes(x.room));
     // Who is here now from the live room sensors, so the card keeps up while the sheet stays open.
     const st = this.hass?.states || {};
     const here = h.people.filter((p) => st[p.floorEnt]?.state === s.floor && inRoom({ room: st[p.roomEnt]?.state, floor: s.floor }));
