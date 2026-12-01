@@ -99,10 +99,14 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
             sig = max(0.05, (r.get("rms_m") or 1.0) * SIGMA_K) * scale
             kf = {"floor": r["floor"], "P": np.diag([sig * sig, sig * sig, 1.0, 1.0]),
                   "x": np.array([x, y, (r.get("speed") or 0.0) * scale, 0.0])}
+        heard = ((r.get("floor_cands") or {}).get(r["floor"]) or {}).get("heard") or []
+        near = (proxies.get(str(min(heard, key=lambda h: h[1])[0]))
+                if heard and (lay.get("thing_classes") or {}).get(r["ent"]) in ("phone", "watch") else None)
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
                                      closed=set(r.get("closed") or ()),
                                      still=still_hold(r["ent"], r.get("activity"), r["t"], lay),
-                                     parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES)
+                                     parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
+                                     near_point=near)
         out.setdefault(r["ent"], []).append((r["t"], r["floor"], zone))
     return out
 

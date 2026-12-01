@@ -2759,6 +2759,59 @@ def test_an_anchor_moves_the_room_at_once_even_through_a_lock():
     assert elect(450, 64.0)[0] == "Office"                              # anchor gone: the shares carry it
 
 
+def test_a_fix_and_the_nearest_proxy_agreeing_move_the_room_without_waiting_out_the_lock():
+    """David's phone, Office to Kitchen: the fix was there in 3 s and the room 56 s later."""
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+
+    def run(x, near_x, hold=False, **tuning):
+        sextant._zone_state.clear()
+        lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_clear_secs": 0.0, **tuning}}
+
+        def elect(px, t, near=None, hold=False):
+            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=250.0),
+                                       rooms, 100.0, lay, now=float(t), hold=hold,
+                                       near_point=None if near is None else Point(near, 200.0))
+        for t in range(0, 65, 5):
+            assert elect(200, t, 100)[0] == "Kitchen"
+        assert elect(200, 65, 100)[1] is True                  # settled: locked
+        return [elect(x, t, near_x, hold)[:2] for t in (70, 72, 75)]
+
+    assert run(450, 600) == [("Kitchen", True), ("Kitchen", True), ("Den", False)]   # by the wall, wide uncertainty: still 4 s
+    assert run(450, 100)[-1] == ("Kitchen", True)                # the nearest proxy is still the Kitchen's
+    assert run(450, None)[-1] == ("Kitchen", True)               # not a phone or watch: no nearest proxy passed
+    assert run(450, 600, zone_agree_secs=0)[-1] == ("Kitchen", True)   # off
+    assert run(450, 600, hold=True)[-1][0] == "Kitchen"          # a floor challenge holds the room
+
+
+def test_a_thing_that_just_arrived_is_not_held_on_its_floor():
+    nap = {"locked": True, "still_since": 500.0, "since": 100.0}
+    assert sextant._floor_held(nap, led=1000.0)
+    assert not sextant._floor_held({**nap, "since": 980.0}, led=1000.0)      # locked 20 s before the lead: an arrival
+    assert not sextant._floor_held({**nap, "locked": False}, led=1000.0)
+    assert not sextant._floor_held({**nap, "still_since": None}, led=1000.0)
+
+
+def test_time_away_before_an_unlock_counts_toward_a_lead_that_comes_later():
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+    sextant._zone_state.clear()
+    lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_clear_secs": 0.0, "zone_switch_secs": 20.0, "zone_prob_smoothing": 0.7}}
+
+    def elect(px, t):
+        return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
+                                   rooms, 100.0, lay, now=float(t))
+    for t in range(0, 65, 5):
+        elect(200, t)
+    assert elect(200, 65)[1] is True
+    seen = {t: elect(600, t)[:2] for t in range(70, 140, 3)}     # 2 m into the Den from 70 s
+    unlocked = min(t for t, (z, lk) in seen.items() if not lk)
+    switched = min(t for t, (z, lk) in seen.items() if z == "Den")
+    assert 100 <= unlocked <= 103                                # the lock's 30 s outside
+    # Heavy smoothing: the Den had no margin yet at the unlock, and took it some cycles later.
+    assert switched > unlocked and switched - unlocked < 20      # ...then it switched at once, not 20 s after the lead
+
+
 def test_a_fix_clearly_in_another_room_moves_the_room_without_waiting_out_the_lock():
     """Whole uncertainty in the next room and well in from its walls, for zone_clear_secs: switch, lock or not."""
     rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
