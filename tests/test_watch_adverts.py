@@ -125,6 +125,12 @@ def test_a_thing_whose_sensors_were_renamed_reads_the_tracker_on_their_device(mo
     assert wa.in_use_now(hass, "m_phone", 60) is True
     assert wa.in_use_now(hass, "other_phone", 60) is None   # a distance sensor not Private BLE Device's
     assert wa.in_use_now(hass, "nobody", 60) is None
+    # David's MacBook: Sextant knows it by its Bermuda name; its id is the Private BLE Device entry's irk.
+    hass.config_entries = NS(async_entries=lambda domain: [NS(entry_id="c1", data={"irk": "abc"})] if domain == "private_ble_device" else [])
+    monkeypatch.setattr(er, "async_entries_for_config_entry", lambda r, c: [NS(entity_id="sensor.x"), NS(entity_id="device_tracker.m_new_iphone")] if c == "c1" else [], raising=False)
+    assert wa.in_use_now(hass, "david_macbook", 60, "abc") is True
+    assert wa.in_use_now(hass, "david_macbook", 60, "other") is None
+    assert wa.in_use_now(hass, "david_macbook", 60) is None
 
 
 def test_since_tracks_changes_and_restarts():

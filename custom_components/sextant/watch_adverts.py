@@ -73,10 +73,12 @@ def in_use(data: bytes):
     return None if ni is None else bool(ni[0] & IN_USE)
 
 
-def _tracker(hass, ent: str):
+def _tracker(hass, ent: str, irk=None):
     """Private BLE Device's tracker for ``ent``: ``device_tracker.<ent>``, or when only the sensors
     were renamed (Michelle's sensor.private_ble_michelle_phone_* beside
-    device_tracker.private_ble_device_michelle_new_iphone) the tracker on the same device."""
+    device_tracker.private_ble_device_michelle_new_iphone) the tracker on the same device, or
+    for a thing known by its Bermuda name (david_macbook) the tracker of the Private BLE Device
+    entry with the thing's id as its ``irk``."""
     st = hass.states.get(f"device_tracker.{ent}")
     if st is not None and st.attributes.get("current_address"):
         return st   # one with no address (a Bermuda tracker by that name) says nothing: try the device
@@ -85,6 +87,11 @@ def _tracker(hass, ent: str):
         reg = er.async_get(hass)
         dist = reg.async_get(f"sensor.{ent}_estimated_distance")
         if dist is None or dist.platform != "private_ble_device" or not dist.device_id:
+            for entry in hass.config_entries.async_entries("private_ble_device") if irk else ():
+                if entry.data.get("irk") == irk:
+                    for e in er.async_entries_for_config_entry(reg, entry.entry_id):
+                        if e.entity_id.startswith("device_tracker."):
+                            return hass.states.get(e.entity_id)
             return None
         for e in er.async_entries_for_device(reg, dist.device_id):
             if e.entity_id.startswith("device_tracker.") and e.platform == "private_ble_device":
@@ -94,10 +101,10 @@ def _tracker(hass, ent: str):
     return None
 
 
-def _latest(hass, ent: str, max_age: float):
+def _latest(hass, ent: str, max_age: float, irk=None):
     """Apple manufacturer data from the latest advert at the address Private BLE Device says
     ``ent``'s tracker (_tracker) uses now, or None (no such tracker, nothing in max_age seconds)."""
-    st = _tracker(hass, ent)
+    st = _tracker(hass, ent, irk)
     addr = st.attributes.get("current_address") if st else None
     if not addr:
         return None
@@ -119,9 +126,10 @@ def worn_now(hass, ent: str, max_age: float):
     return None if data is None else worn(data)
 
 
-def in_use_now(hass, ent: str, max_age: float):
-    """Whether the iPhone, iPad or Mac ``device_tracker.<ent>`` is in use; None when unknown."""
-    data = _latest(hass, ent, max_age)
+def in_use_now(hass, ent: str, max_age: float, irk=None):
+    """Whether the iPhone, iPad or Mac ``device_tracker.<ent>`` is in use; None when unknown.
+    ``irk`` (the thing's id) finds the tracker of a thing not named after it."""
+    data = _latest(hass, ent, max_age, irk)
     return None if data is None else in_use(data)
 
 

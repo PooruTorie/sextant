@@ -5986,7 +5986,7 @@ def _update_person_sensors(hass):
         phones_now = {c["ent"]: c["in_use"] for c in candidates if c.get("in_use") is not None}   # iPhones: in use or locked
         # Macs and iPads say the same of themselves. Shown only, and read for every one they own: most are not candidates.
         screens_now = {e: v for e in things if classes.get(e) in ("laptop", "tablet")
-                       and (v := watch_adverts.in_use_now(hass, e, stale)) is not None}
+                       and (v := watch_adverts.in_use_now(hass, e, stale, (layout.get("thing_ids") or {}).get(e))) is not None}
         # A locked watch is on nobody's wrist (as in persons.pick): it says nothing of whether they are
         # home, unless it is all they have. The person log still shows it.
         logged_presence = presence_by_ent
