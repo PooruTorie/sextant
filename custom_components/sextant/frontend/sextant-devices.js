@@ -889,7 +889,7 @@ class SextantDevices extends LitElement {
           ${uiButton({ label: "Refresh", kind: "text", icon: "mdi:refresh", onClick: () => this._refreshLight() })}
         </div>
         ${finding ? html`<p class="small">Hold the device against <b>${findName}</b>. The loudest comes first and the list updates every 3 s. Set Find near to Off when you are done.</p>` : nothing}
-        <div class="wrap"><table class="compact p-2 p-4 p-5 stack act">
+        <div class="wrap"><table class="compact p-2 p-4 p-5 stack act sortable">
           <tr>${th("name", "Device")}${th("maker", "Maker")}${th("where", "Where")}${th("proxies", "Proxies", "num")}${th("signal", "Signal", "num")}${th("seen", "Seen")}<th></th></tr>
           ${candidates.slice(0, 200).map((c, i) => { const w = this._heardWhere(c, index); return html`<tr>
             <td><b>${c.name}</b> ${finding && i === 0 ? html`<span class="pill ok">loudest</span>` : nothing} ${c.kind === "tile" ? html`<span class="pill">Tile</span>` : c.kind === "ibeacon" ? html`<span class="pill">iBeacon</span>` : nothing}<br><span class="muted small">${c.address}</span></td>
@@ -1205,6 +1205,9 @@ class SextantDevices extends LitElement {
       .wrap .stack td:first-child { min-width: 0; max-width: none; position: static; background: none; box-shadow: none; border-right: 0; }
       .stack td.who { display: flex; }
       .stack.act td:last-child:not(:first-child) { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+      /* sortable: the header row stays, as a row of sort buttons */
+      .stack.sortable tr:first-child { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 6px; }
+      .stack.sortable tr:first-child th { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
     }
     @media (pointer: coarse) { a.name { display: inline-block; padding: 6px 0; } }
     td.actions { white-space: nowrap; }

@@ -814,7 +814,7 @@ export class SextantMap {
   setMode(mode) { this.mode = mode; if (mode !== "edit") { this.draft = null; this.tool = "select"; } this.invalidate(); }
   setTool(tool) { this.tool = tool; this.draft = tool === "select" ? null : this.draft; this.invalidate(); }
   setSelection(sel) { this.selection = sel; this.invalidate(); }
-  setLocks(locks) { Object.assign(this.locks, locks || {}); if (this.selection && this.locks[this.selection.kind]) this.selection = null; this.invalidate(); }
+  setLocks(locks) { Object.assign(this.locks, locks || {}); if (this.selection && this.selection.kind !== "zone" && this.locks[this.selection.kind]) this.selection = null; this.invalidate(); }   // a locked room stays selected, for its settings
   finishDraft() {
     const pts = this.draft;
     this.draft = null; this._drawHover = null;
@@ -1127,10 +1127,10 @@ export class SextantMap {
     }
     if (!this._drag) {
       const hit = this.hitTest(p);
-      const key = hit ? `${hit.kind}:${hit.index}:${hit.vertex ?? ""}` : "";
+      const key = hit ? `${hit.kind}:${hit.index}:${hit.vertex ?? ""}:${hit.locked ? 1 : 0}` : "";
       if (key !== this._hoverKey) {
         this._hoverKey = key; this.hover = hit;
-        this.canvas.style.cursor = hit ? (this.mode === "edit" ? "move" : "pointer") : (this.mode === "edit" && this.tool !== "select" ? "crosshair" : "grab");
+        this.canvas.style.cursor = hit ? (this.mode === "edit" && !hit.locked ? "move" : "pointer") : (this.mode === "edit" && this.tool !== "select" ? "crosshair" : "grab");
         if (this.host.onHover) this.host.onHover(hit);
         this.invalidate();
       }

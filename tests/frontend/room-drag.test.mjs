@@ -160,3 +160,15 @@ test("a locked room is selected for its settings but neither moves nor offers it
   assert.deepEqual(changes, []);
   assert.equal(map.hitTest({ x: 400, y: 400 })?.vertex, undefined);          // its corner is not a handle
 });
+
+test("a selected locked room stays selected when another layer is locked or rooms are relocked", () => {
+  const { map } = editMap();
+  map.setLocks({ zone: true });
+  start(map, 350, 350);
+  map._up(ev("pointerup", 350, 350));
+  map.setLocks({ subzone: true });
+  assert.equal(map.selection?.kind, "zone");
+  map.setLocks({ zone: false });
+  map.setLocks({ zone: true });
+  assert.equal(map.selection?.kind, "zone");
+});

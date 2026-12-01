@@ -229,7 +229,7 @@ class SextantEdit extends LitElement {
   _setLock(kind, locked) {
     this._locks = { ...this._locks, [kind]: locked };
     this._map?.setLocks(this._locks);
-    if (this._selection?.kind === kind && locked) this._selection = null;
+    if (this._selection?.kind === kind && locked && kind !== "zone") this._selection = null;   // a locked room stays selected, for its settings
   }
 
   firstUpdated() { this._setup(true); }
