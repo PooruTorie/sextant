@@ -166,7 +166,12 @@ held 3 m for 40 s. A proxy it sits on still moves it at once, and a room
 left with almost no evidence for five minutes lets it go, so a wrong first
 lock or a short move does not stay wrong for good. Replayed over that night,
 the laptop, backpack, purse and office AirPods kept their rooms while
-Michelle's AirPods still followed her upstairs.
+Michelle's AirPods still followed her upstairs. A parked thing keeps its
+floor too: a lead under the floor margin has to last 30 minutes, not 5. The
+same laptop on the kitchen peninsula, about as close to the bedroom above as
+to the kitchen, lost its floor three times in an hour to leads of 0.02 that
+lasted 5 to 7 minutes. A lead over the margin (it was carried) still wins as
+before.
 
 **Across a restart.** A cycle's state - each thing's filter, its room and
 spot elections with their smoothed probabilities and timers, the proxy it
