@@ -3294,6 +3294,10 @@ def test_a_holy_iot_collar_says_which_slot_fired():
     # Not shown to be Holy-IoT, or a major not in the table: learned still / moving.
     assert sextant._activity("d", {"seen": [2], "slots": [[10770, 2]]}) is None
     assert sextant._activity("e", holy((44133, 1), (44133, 2))) == "moving"
+    # After a code reload, before the scan response is heard again: counts learned under the
+    # collar's old slots must not read its still frame as moving (Willow, 2026-12-01 17:35).
+    sextant._minor_counts["w"] = __import__("collections").Counter({5: 900, 1: 300})
+    assert sextant._activity("w", {"seen": [1], "slots": [[10770, 1]]}) is None
     sextant._last_moving.clear()
     layout = {"tuning": {}}
     assert not sextant._still_hold("c", "fall", 0.0, layout)
@@ -3551,3 +3555,14 @@ def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
         assert got == ("F", "A") and not fired
     # walking up to B's proxy still claims it
     assert any(sextant._cross_over("p", [(0.5, ("F", "B"))], ("F", "A"), 4.0, 1120.0 + 3 * i)[1] for i in range(3))
+
+
+def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
+    sextant._slot_runs.clear()
+    holy = lambda *minors: {"slots": [[10770, m] for m in minors], "holy": True}
+    assert sextant._slot_share("w", {"slots": [[10770, 2]]}, 0.0) is None   # not shown Holy-IoT
+    assert sextant._slot_share("w", holy(), 0.0) is None                    # no frame this cycle
+    sextant._slot_share("w", holy(1, 2), 0.0)
+    sextant._slot_share("w", holy(1, 3), 60.0)
+    assert sextant._slot_share("w", holy(1), 100.0) == {"n": 3, "shake": 0.33, "fall": 0.33}
+    assert sextant._slot_share("w", holy(1), 150.0) == {"n": 3, "shake": 0.0, "fall": 0.33}   # 0 s run aged out
