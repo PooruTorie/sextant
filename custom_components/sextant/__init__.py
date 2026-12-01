@@ -9055,17 +9055,16 @@ async def async_setup(hass, config):
                 # URLs too: a still-open tab that re-imports the new panel after
                 # a restart must not mix it with the old modules already in its
                 # module map (that raised "does not provide an export named ...").
-                from homeassistant.loader import async_get_integration  # noqa: PLC0415  (the test stubs have no loader)
-
-                integration = await async_get_integration(hass, DOMAIN)
                 from . import ws as ws_mod  # noqa: PLC0415
 
-                ws_mod.RUNNING_VERSION = str(integration.version) if integration.version else None
+                ws_mod.RUNNING_VERSION = _CODE_VERSION
                 await panel_custom.async_register_panel(
                     hass,
                     frontend_url_path="sextant",
                     webcomponent_name="sextant-panel",
-                    module_url=f"/sextant/v/{integration.version}/sextant-panel.js",
+                    # The manifest this import read: Home Assistant caches the integration's version until it
+                    # restarts, so after reload_code that URL would not change and a service worker keeps the old panel.
+                    module_url=f"/sextant/v/{_CODE_VERSION}/sextant-panel.js",
                     sidebar_title="Sextant",
                     sidebar_icon="mdi:compass-rose",
                     require_admin=False,

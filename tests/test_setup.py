@@ -94,7 +94,9 @@ def test_setup_and_unload_round_trip(tmp_path, monkeypatch):
     handlers = [n for n in dir(ws) if n.startswith("ws_")]
     assert len(hass.data["_ws_commands"]) == len(handlers) + 1  # + the subscription
     assert captured["frontend_url_path"] == "sextant" and captured["webcomponent_name"] == "sextant-panel"
-    assert captured["module_url"] == "/sextant/v/9.9.9-test/sextant-panel.js"
+    # The version on disk, not the one Home Assistant cached at start (the stub says 9.9.9-test).
+    assert captured["module_url"] == f"/sextant/v/{sextant._CODE_VERSION}/sextant-panel.js"
+    assert ws.RUNNING_VERSION == sextant._CODE_VERSION
     assert st.get_layout(hass)["floor"][0]["name"] == "F"
     assert hass.data["sextant_update_task"] is hass.tasks[-2] and not hass.tasks[-2].cancelled
     assert hass.data["sextant_radar_task"] is hass.tasks[-1] and not hass.tasks[-1].cancelled
