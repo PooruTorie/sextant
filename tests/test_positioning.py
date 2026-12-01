@@ -3520,6 +3520,8 @@ def test_the_proxies_name_the_room_once_the_distances_show_a_walk():
     assert [fired for _room, fired in got].index(True) == 10                 # 30 s
     assert run([[(4.0, K), (0.6, U)]] * 3)[-1] == (U, True)                  # a room on another floor
     assert run([walk] * 3, cur=None)[-1] == (D, True)                        # logged only: it follows its own answer
+    run([walk] * 2)
+    assert sextant._cross_over("e", walk, K, 4.0, 90.0) == (K, False)        # unheard for 27 s: the challenge starts again
 
 
 def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():

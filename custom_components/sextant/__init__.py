@@ -3376,20 +3376,23 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     proxied = ()
     if (layout.get("thing_classes") or {}).get(entity) in ("phone", "watch"):
         cross_secs = _tuning(layout, "zone_cross_secs")
-        acts = cross_secs > 0 and incumbent is not None
+        acts = cross_secs > 0 and incumbent is not None and bool(_tuning(layout, "zone_hysteresis"))
+        pulls = bool(_tuning(layout, "zone_cross_floor"))
+        # A shut room is no contender (nor does it block the next room from challenging); the thing's own room always is.
+        shut = {f: _closed_rooms(hass, s["zone_polys"], layout, now) for f, s in solved.items()} if acts else {}
         heard_rooms = [
             (metres, (f, room)) for f, s in solved.items()
             for pt, (name, metres) in zip(s["weighted"], s.get("heard") or ())
             # a proxy with no floor vote names no room from another floor; none does with the floor pull off
-            if f == incumbent or (name not in s["no_vote"] and _tuning(layout, "zone_cross_floor"))
+            if f == incumbent or (name not in s["no_vote"] and pulls)
             for room in [next((zid for zid, poly, _b, no_go in s["zone_polys"] if not no_go and poly.covers(Point(pt[0], pt[1]))), None)]
-            if room is not None
+            if room is not None and ((f, room) == (incumbent, zs.get("zone")) or room not in shut.get(f, ()))
         ]
         cross, fired = _cross_over(entity, heard_rooms, (incumbent, zs.get("zone")) if acts else None, cross_secs or CROSS_SHADOW_S, now)
         if acts:
             proxied = {room for _m, (f, room) in heard_rooms if f == lowest_floor_name}
-        if fired and acts and cross[0] in solved and not shut_in \
-                and cross[1] not in _closed_rooms(hass, solved[cross[0]]["zone_polys"], layout, now):
+        # With the pull off it never names the floor: not even the one the floor election just left.
+        if fired and acts and cross[0] in solved and not shut_in and (pulls or cross[0] == lowest_floor_name):
             claim = cross[1]
             if cross[0] != lowest_floor_name:
                 lowest_floor_name = cross[0]
@@ -7256,6 +7259,7 @@ CROSS_OVER = 0.6         # ... and its nearest proxy reads under this share of i
 CROSS_AVG_S = 30.0       # the time constant of that average
 CROSS_SLOW_RATIO = 2.0   # without the cross-over: a lead this large,
 CROSS_SLOW_S = 30.0      # held this long
+CROSS_GAP_S = 15.0       # a gap in the readings this long ends a running challenge
 CROSS_SHADOW_S = 4.0     # the hold used for the logged answer while zone_cross_secs is 0
 
 
@@ -7285,6 +7289,8 @@ def _cross_over(entity, heard, cur, secs, now):
     for metres, key in heard[:CROSS_K]:
         score[key] = score.get(key, 0.0) + 1.0 / (max(metres, 0.0) + CROSS_D0_M) ** 2
     fired = False
+    if st["at"] is not None and now - st["at"] > CROSS_GAP_S:   # unheard meanwhile: a lead from before is not a lead held
+        st["fast"] = st["slow"] = None
     if cur is None:
         cur = st["room"] or (max(score, key=score.get) if score else None)
     top = max(score, key=score.get) if score else None
