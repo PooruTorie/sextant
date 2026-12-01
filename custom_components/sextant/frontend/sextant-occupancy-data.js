@@ -278,27 +278,27 @@ export function mergeSpans(spans, gap = HANDOVER_SECS) {
 
 /** A room's time over [from, to] from the people's stays (``people`` is [{name, pet, stays}]): when it was occupied
  *  (``spells``, [[start, end]]), seconds in all (``total``), each one's seconds there (``each``, most first) and the
- *  minutes occupied in each clock hour (``hours``, [{t, min, people}] oldest first; ``people`` is the minutes
+ *  minutes occupied in each clock hour (``hours``, [{t, min, people, pets}] oldest first; ``pets`` is the minutes a pet was there, with people or not, and ``people`` is the minutes
  *  a person, not only a pet, was there). */
 export function roomTime(people, room, floor, from, to) {
-  const spans = [], human = [], each = [];
+  const spans = [], human = [], animal = [], each = [];
   for (const p of people || []) {
     let secs = 0;
     for (const s of p.stays || []) {
       const a = Math.max(s.start, from), b = Math.min(s.end, to);
       if (s.room !== room || s.floor !== floor || b <= a) continue;
       secs += b - a; spans.push([a, b]);
-      if (!p.pet) human.push([a, b]);
+      (p.pet ? animal : human).push([a, b]);
     }
     if (secs) each.push({ name: p.name, pet: p.pet, secs });
   }
-  const spells = mergeSpans(spans), peopled = mergeSpans(human);   // a hand-over between people is people's time, not pets'
+  const spells = mergeSpans(spans), peopled = mergeSpans(human), petted = mergeSpans(animal);   // a hand-over between people is people's time, not pets'
   const mins = (list, t) => list.reduce((m, [a, b]) => m + Math.max(0, Math.min(b, t + 3600) - Math.max(a, t)), 0) / 60;
   // The hour ``from`` falls in, back from ``from`` itself: rebuilding it from the local clock picks the wrong
   // one of the two 1 AMs on the night the clocks go back.
   const d = new Date(from * 1000), hours = [];
   for (let t = from - d.getMinutes() * 60 - d.getSeconds() - d.getMilliseconds() / 1000; t < to; t += 3600)
-    hours.push({ t, min: mins(spells, t), people: mins(peopled, t) });
+    hours.push({ t, min: mins(spells, t), people: mins(peopled, t), pets: mins(petted, t) });
   return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours };
 }
 

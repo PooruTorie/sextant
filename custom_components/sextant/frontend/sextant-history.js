@@ -351,7 +351,7 @@ class SextantHistory extends LitElement {
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
-    const hourTip = (x) => `${hourName(x.t)} · ${x.min ? `people ${mins(x.people)} min · pets only ${mins(x.min - x.people)} min` : "empty"}`;
+    const hourTip = (x) => `${hourName(x.t)} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
