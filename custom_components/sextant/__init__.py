@@ -761,7 +761,7 @@ def _new_zone_state(floor_name, now):
         "floor": floor_name, "zone": None, "since": now, "probs": {},
         "challenge": None, "still_since": None, "moving_since": None,
         "away_since": None, "outvoted_since": None, "locked": False, "born": now,
-        "probs_at": None, "clear": None,
+        "probs_at": None, "clear": None, "park": None, "park_away": None,
     }
 
 
@@ -973,6 +973,13 @@ TUNING_SPEC = {
     # was put down: it changes room only after another room leads for this long
     # without a break. No anchor or clear-move shortcut. 0 s = off.
     "unattended_move_secs": (120.0, float, 0.0, 86400.0),
+    # A thing that cannot move by itself (those classes), once its room locks, is parked
+    # where its point was: it leaves that room only when the point stays more than
+    # park_move_m from there for park_move_secs. Its fit creeps across a room line
+    # with no speed at all (2026-12-01 night: a laptop 1.3 m into the foyer, a bag
+    # 5 m out of the kitchen), but no creep held 3 m for 40 s. 0 m = off.
+    "park_move_m": (3.0, float, 0.0, 20.0),
+    "park_move_secs": (60.0, float, 0.0, 3600.0),
     # How long a thing may go unheard before the Live page draws it as a
     # ghost - translucent, with how long ago it was last heard - because the
     # position shown is then a memory rather than a reading. Display only:
@@ -3464,6 +3471,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             new_floor=came_from is not None and came_from != lowest_floor_name,
             still=_still_hold(entity, activity, now, layout),
             unattended=_unattended(hass, layout, entity, lowest_floor_name, now),
+            parks=(layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES,
         )
         # Sub-zone: only the elected zone's own sub-zones are eligible, with
         # membership smoothing, exit hysteresis, dwell and the zone lock (see
@@ -7176,7 +7184,7 @@ def _doors_shut(hass, zone_polys, now=None):
             if (read := _door_read(hass, door, now)) is not None and rooms_mod.door_closed(read[0])}
 
 
-def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False, unattended=False):
+def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, scale, layout, now=None, hold=False, anchor_point=None, closed=(), new_floor=False, doors_shut=None, still=False, unattended=False, parks=False):
     """The zone to PUBLISH for a thing this cycle. Returns
     (zone, locked, speed_m_s).
 
@@ -7313,7 +7321,11 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # a snap can move it. Before habit learning, so the room left gains nothing.
     inset = _tuning(layout, "zone_anchor_inset_m")
     lone_secs = _tuning(layout, "unattended_move_secs") if unattended else 0.0
-    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
+    park_px = _tuning(layout, "park_move_m") * (scale if isinstance(scale, (int, float)) and scale > 0 else 1.0)
+    if parks and st["locked"] and not st.get("park"):   # locked before parking existed (a reload)
+        st["park"], st["park_away"] = [center[0], center[1]], None
+    parked = bool(parks and park_px > 0 and st["locked"])   # no anchor or clear-move shortcut for it either
+    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and not parked and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             st["probs"] = {az: 1.0}
@@ -7327,7 +7339,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # A thing resting by a wall splits its evidence and never gets here.
     clear_secs = _tuning(layout, "zone_clear_secs")
     cz = None
-    if clear_secs > 0 and shares and not hold and not still and not lone_secs and incumbent != home:
+    if clear_secs > 0 and shares and not hold and not still and not lone_secs and not parked and incumbent != home:
         top = max(shares, key=shares.get)
         depth = _inset_m(zone_polys, top, center, scale)   # 0 outside the room: samples out of every room vote for the nearest
         if (top != incumbent and top not in closed and shares[top] >= ZONE_CLEAR_SHARE
@@ -7365,7 +7377,21 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         st["locked"] = True
         st["away_since"] = None
         st["outvoted_since"] = None
+        st["park"], st["park_away"] = [center[0], center[1]], None
     challenge_since = None
+    if parked:
+        # Parked (see park_move_m): only the point moving well away from where it
+        # was parked lets it go, never a split vote or a creep over the room line.
+        gap = math.hypot(center[0] - st["park"][0], center[1] - st["park"][1])
+        if gap > park_px:
+            st["park_away"] = st.get("park_away") or now
+        elif gap <= park_px * ZONE_AWAY_RESET_FRACTION:
+            st["park_away"] = None
+        if st.get("park_away") is None or now - st["park_away"] < _tuning(layout, "park_move_secs"):
+            st["challenge"] = None
+            return incumbent, True, speed
+        challenge_since = st["park_away"]   # the time away counts toward the dwell, so the switch follows at once
+        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, park=None, park_away=None)
     # A lead held while still (motion_hold_secs) goes on to its dwell when the collar next says moving,
     # rather than waiting on the lock's unlock clocks, which the still hold kept at zero.
     if st["locked"] and not still and not (st.get("challenge") or {}).get("still"):

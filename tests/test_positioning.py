@@ -3369,6 +3369,34 @@ def test_a_put_down_thing_moves_only_on_an_unbroken_lead(monkeypatch):
     assert elect(200, first + 25, unattended=False) == "Kitchen"
 
 
+def test_a_parked_thing_leaves_only_when_its_point_moves_well_away():
+    """2026-12-01 night: a laptop locked in the kitchen crept 1.3 m into the foyer with no speed and flipped
+    rooms for hours. A thing that cannot move by itself keeps its locked room until its point has stayed
+    park_move_m from where it parked for park_move_secs."""
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Foyer", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+
+    def run_night(parks, **tuning):
+        lay = {"tuning": {"zone_lock_warmup_secs": 0.0, **tuning}}
+        sextant._zone_state.clear()
+
+        def elect(px, t):
+            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
+                                       _kf(px, 200.0, sigma_px=5.0), rooms, 100.0, lay, now=float(t), parks=parks)
+        assert all(elect(380, t)[0] == "Kitchen" for t in range(0, 60, 5))
+        assert elect(380, 60)[1]                                          # locked (and parked) at the kitchen's edge
+        return elect, [elect(530, t)[0] for t in range(65, 665, 5)]       # 10 min crept 1.5 m into the foyer
+    _elect, crept = run_night(parks=False)
+    assert "Foyer" in crept                                               # the old lock lets the creep through
+    elect, crept = run_night(parks=True)
+    assert set(crept) == {"Kitchen"}
+    assert all(elect(750, t)[0] == "Kitchen" for t in range(665, 720, 5))  # carried off: under a minute away yet
+    first = next(t for t in range(720, 800, 5) if elect(750, t)[0] == "Foyer")
+    assert first <= 730                                                   # a minute away: the switch follows at once
+    _elect, crept = run_night(parks=True, park_move_m=0.0)
+    assert "Foyer" in crept                                               # 0 m: off
+
+
 def test_a_thing_is_unattended_with_no_person_on_its_floor():
     from types import SimpleNamespace as NS
     hass = NS(states=NS(get={}.get))
