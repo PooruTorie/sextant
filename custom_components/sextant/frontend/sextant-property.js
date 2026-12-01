@@ -424,4 +424,4 @@ class SextantProperty extends LitElement {
   `];
 }
 
-customElements.define("sextant-property", SextantProperty);
+if (!customElements.get("sextant-property")) customElements.define("sextant-property", SextantProperty);

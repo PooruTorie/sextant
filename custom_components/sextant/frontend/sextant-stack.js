@@ -771,4 +771,4 @@ class SextantStack extends LitElement {
   `];
 }
 
-customElements.define("sextant-stack", SextantStack);
+if (!customElements.get("sextant-stack")) customElements.define("sextant-stack", SextantStack);
