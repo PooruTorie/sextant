@@ -31,7 +31,7 @@ ROOM_KEYS = (
     "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "stationary_speed", "stationary_secs",
     "zone_lock_warmup_secs", "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs",
     "zone_anchor_inset_m", "habit_margin_gain", "motion_settle_secs", "motion_hold_secs",
-    "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs",
+    "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs", "zone_cross_secs",
 )
 
 
@@ -79,6 +79,8 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
     elect = _elector(core, core._habits if habits is None else habits)
     out = {}
     moved = {}   # the replay's own _last_moving
+    cross = types.FunctionType(core._cross_over.__code__, {**vars(core), "_cross_state": {}}, "_cross_over")
+    last = {}
 
     def still_hold(ent, activity, t, lay):
         if activity not in (None, "still"):   # moving, shake or fall
@@ -102,11 +104,21 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
         heard = ((r.get("floor_cands") or {}).get(r["floor"]) or {}).get("heard") or []
         near = (proxies.get(str(min(heard, key=lambda h: h[1])[0]))
                 if heard and (lay.get("thing_classes") or {}).get(r["ent"]) in ("phone", "watch") else None)
+        # shortcut: the cross-over elector on the row's own floor only (the log's rows are one floor's), so no floor pull here.
+        claim, proxied = None, ()
+        secs = core._tuning(lay, "zone_cross_secs")
+        if secs > 0 and near is not None:
+            rooms = [(m, (r["floor"], room)) for name, m in heard
+                     for room in [next((zid for zid, poly, _b, no_go in polys if not no_go and str(name) in proxies and poly.covers(proxies[str(name)])), None)]
+                     if room is not None]
+            got, fired = cross(r["ent"], rooms, (r["floor"], last.get(r["ent"])), secs, r["t"])
+            claim, proxied = (got[1] if fired else None), {key[1] for _m, key in rooms}
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
                                      closed=set(r.get("closed") or ()),
                                      still=still_hold(r["ent"], r.get("activity"), r["t"], lay),
                                      parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
-                                     near_point=near)
+                                     near_point=near, claim=claim, proxied=proxied)
+        last[r["ent"]] = zone
         out.setdefault(r["ent"], []).append((r["t"], r["floor"], zone))
     return out
 

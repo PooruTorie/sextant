@@ -3498,3 +3498,43 @@ def test_a_thing_is_unattended_with_no_person_on_its_floor():
     assert not alone("cat")
     assert alone("case")
     assert not alone(unattended_move_secs=0)             # off
+
+
+def test_the_proxies_name_the_room_once_the_distances_show_a_walk():
+    """David's phone, Kitchen peninsula to Butler Pantry: a proxy at 0.6 m in 8 s, the room 57 s later."""
+    K, D, U = ("F", "Kitchen"), ("F", "Den"), ("Up", "Bedroom")
+
+    def run(steps, cur=K, secs=4.0):
+        sextant._cross_state.clear()
+        for t in range(0, 60, 3):   # settled in the Kitchen: its proxy at 1 m, the Den's at 4 m
+            assert sextant._cross_over("e", [(1.0, K), (4.0, D)], cur, secs, float(t)) == (K, False)
+        return [sextant._cross_over("e", heard, cur, secs, 60.0 + 3 * i) for i, heard in enumerate(steps)]
+
+    walk = [(4.0, K), (0.6, D)]
+    assert run([walk] * 3) == [(K, False), (K, False), (D, True)]            # crossed over, held 4 s (two 3 s cycles)
+    assert run([walk, [(1.0, K), (4.0, D)], walk, walk])[-1] == (K, False)         # a lapse starts the clock again
+    # A lead with no walk behind it (both proxies read what they always do) waits out the slow path, and needs twice the score.
+    sextant._cross_state.clear()
+    near = [(1.0, K), (0.5, D)]
+    got = [sextant._cross_over("e", near, K, 4.0, float(t)) for t in range(0, 40, 3)]
+    assert [fired for _room, fired in got].index(True) == 10                 # 30 s
+    assert run([[(4.0, K), (0.6, U)]] * 3)[-1] == (U, True)                  # a room on another floor
+    assert run([walk] * 3, cur=None)[-1] == (D, True)                        # logged only: it follows its own answer
+
+
+def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+    lay = {"tuning": {"zone_lock_warmup_secs": 0.0}}
+
+    def elect(px, t, **kw):
+        return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=20.0),
+                                   rooms, 100.0, lay, now=float(t), **kw)[0]
+    sextant._zone_state.clear()
+    for t in range(0, 65, 5):
+        assert elect(200, t) == "Kitchen"                                    # locked by now
+    assert elect(200, 70, claim="Den", closed={"Den"}) == "Kitchen"          # not through a shut door
+    assert elect(200, 75, claim="Den") == "Den"                              # the fix is still mid-Kitchen
+    for t in range(80, 400, 5):
+        assert elect(200, t, proxied={"Den"}) == "Den"                       # a Den proxy hears it: the fix alone moves nothing
+    assert "Kitchen" in [elect(200, t) for t in range(400, 520, 5)]          # no proxy of its room heard: the fix decides again
