@@ -7081,6 +7081,8 @@ def _door_read(hass, door, now=None):
     elif rooms_mod.door_closed(real[0]) and (kept[3] == real[1] or (kept[3] is None and now < kept[2])):
         kept[3] = real[1]
         return real[0], kept[1]
+    if kept[3] is None and now >= kept[2]:
+        _door_seen.pop(door, None)   # never heard in time: what it reads now is a shutting nobody saw
     _door_kept.pop(door, None)
     return real
 
