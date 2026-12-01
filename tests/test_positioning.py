@@ -2790,6 +2790,7 @@ def test_a_thing_that_just_arrived_is_not_held_on_its_floor():
     assert not sextant._floor_held({**nap, "since": 980.0}, led=1000.0)      # locked 20 s before the lead: an arrival
     assert not sextant._floor_held({**nap, "locked": False}, led=1000.0)
     assert not sextant._floor_held({**nap, "still_since": None}, led=1000.0)
+    assert not sextant._floor_held({**nap, "since": None}, led=1000.0)       # a saved state without it
 
 
 def test_time_away_before_an_unlock_counts_toward_a_lead_that_comes_later():

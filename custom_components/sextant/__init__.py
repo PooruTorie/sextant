@@ -505,6 +505,7 @@ FLOOR_LASTING_LEAD_MIN_S = 120.0
 # Was 900: David's watch, up from the basement to the kitchen, read Basement for nine
 # minutes. A 24 h replay at 300 s cost Meg and Willow two more floor changes each.
 FLOOR_HELD_LEAD_S = 300.0
+LEFT_CREDIT_S = 120.0   # how long the time away that unlocked a room counts toward another room's dwell
 # A parked thing (see _elect_zone) needs this long: the MacBook on the Kitchen peninsula
 # had Second Floor leads of up to 7 minutes under the margin, three of them won in an hour.
 PARK_FLOOR_LEAD_S = 900.0
@@ -5133,7 +5134,7 @@ async def _restore_runtime(hass):
     for entity, state in back["zone"].items():
         # Filled out against the live shape: a key the snapshot predates (or
         # never carried) has to read as "no value", not raise mid-election.
-        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None, "park_away": None}   # downtime is not dwell
+        _zone_state[entity] = {**_new_zone_state(state.get("floor"), now), **state, "clear": None, "park_away": None, "agree": None, "left_at": None}   # downtime is not dwell
     for entity, state in back["spot"].items():
         # The election stores its answer as a tuple; JSON made it a list.
         value = state.get("value")
@@ -6940,7 +6941,7 @@ def _floor_held(zs, led):
     other floor took its lead. David's phone locked in the Master Bedroom 27 s
     after he carried it down to the Kitchen: that is an arrival, not a nap, and
     it cost five minutes on the wrong floor."""
-    return bool(zs.get("locked")) and zs.get("still_since") is not None and zs.get("since", led) <= led - FLOOR_HELD_LEAD_S
+    return bool(zs.get("locked")) and zs.get("still_since") is not None and (zs.get("since") or led) <= led - FLOOR_HELD_LEAD_S
 
 
 def _elect_floor(probs, incumbent, solved, challenge, now=None,
@@ -7329,7 +7330,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                 if lead is None or now - st["unseen"][1] < _tuning(layout, "door_leave_secs"):
                     return "unknown", False, speed
                 best = lead
-        st.update(zone=best, since=now, challenge=None, locked=False, away_since=None, entering=False)
+        st.update(zone=best, since=now, challenge=None, locked=False, away_since=None, entering=False, agree=None, left_at=None)
         return best, False, speed
     # Anchored: the thing sits on a proxy (one reads it within anchor_max_m,
     # every other at least anchor_ratio farther, for anchor_secs), so its room
@@ -7350,7 +7351,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             st["probs"] = {az: 1.0}
-            st.update(zone=az, since=now, challenge=None, locked=False, clear=None,
+            st.update(zone=az, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       still_since=None, away_since=None, outvoted_since=None)
             _habits_last[entity] = now
             return az, False, speed
@@ -7370,7 +7371,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     st["clear"] = clear = None if cz is None else clear if clear and clear[0] == cz else (cz, now)
     if clear and now - clear[1] >= clear_secs:
         st["probs"] = {cz: 1.0}
-        st.update(zone=cz, since=now, challenge=None, locked=False, clear=None,
+        st.update(zone=cz, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                   still_since=None, away_since=None, outvoted_since=None)
         _habits_last[entity] = now
         return cz, False, speed
@@ -7382,7 +7383,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # for 28 bounces instead of 18, while pets' bounces more than doubled.
     agree_secs = _tuning(layout, "zone_agree_secs")
     gz = None
-    if agree_secs > 0 and near_point is not None and not hold and not still and not lone_secs and not parked and incumbent != home:
+    if agree_secs > 0 and near_point is not None and not hold and not still and not lone_secs and not parked and incumbent != home \
+            and not _point_in_no_go(center, zone_polys) and not _point_in_no_go(near_point, zone_polys):
         here = Point(center[0], center[1])
         rooms = [(zid, p) for zid, p, _b, no_go in zone_polys if not no_go]
         fz = next((zid for zid, p in rooms if p.covers(here)), None)
@@ -7485,7 +7487,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # the margin yet at the unlock (David's phone, Office to Kitchen: published 21 s
     # sooner). Until it switches, locks again, or the old room leads again.
     if challenge_since is None and not st["locked"] and not still:
-        challenge_since = st.get("left_at")
+        left = st.get("left_at")
+        challenge_since = left if left is not None and now - left <= LEFT_CREDIT_S else None
     # 2. Margin and dwell. A far move (see far_move_margin) is held to more.
     # A shut room is no challenger, so the strongest open one challenges instead (after the lock
     # check above, so a thing kept out of a room does not earn a lock where it is kept).
@@ -7523,7 +7526,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     else:
         since = challenge_since if challenge_since is not None else now
     if now - since >= dwell and not hold:
-        st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None)
+        st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
         return best, False, speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
