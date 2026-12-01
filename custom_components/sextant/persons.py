@@ -260,26 +260,30 @@ def settled_since(points, here, radius=STAY_RADIUS_M, confirm_secs=MOVE_CONFIRM_
     return since
 
 
-def _phones_beside(watch, things, now, radius_m, wait, together):
-    """The owner's phones that speak in place of their worn watch.
+def _phones_beside(watches, things, now, radius_m, wait, together):
+    """The owner's phones that speak in place of their worn watches.
 
     More proxies hear a phone than a watch, so its room is the steadier of the two: a
     watch on a wrist on the couch changed room 17 times in an evening, the phone beside
     it twice. Within radius_m of each other on one floor the two are together and the
     phone speaks; further apart for longer than wait seconds, the phone was left behind
     and the watch speaks. ``together`` keeps when each pair was last that close, between
-    cycles: {(watch, phone): epoch s}."""
-    beside = []
+    cycles: {(watch, phone): epoch s}. A phone beside a watch now comes before one that
+    has just left."""
+    near, lately = [], []
     for t in things if radius_m > 0 and together is not None else ():
         if t.get("cls") != "phone":
             continue
-        pair = (watch.get("ent"), t.get("ent"))
-        a, b = watch.get("at"), t.get("at")
-        if a and b and watch.get("floor") == t.get("floor") and math.dist(a, b) <= radius_m:
-            together[pair] = now
-        if pair in together and now - together[pair] <= wait:
-            beside.append(t)
-    return beside
+        for watch in watches:
+            pair = (watch.get("ent"), t.get("ent"))
+            a, b = watch.get("at"), t.get("at")
+            if a and b and watch.get("floor") == t.get("floor") and math.dist(a, b) <= radius_m:
+                together[pair] = now
+                near.append(t)
+            # Not a time ahead of now (the clock was set back): that would never run out.
+            elif pair in together and 0 <= now - together[pair] <= wait:
+                lately.append(t)
+    return near or lately
 
 
 def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
@@ -315,8 +319,8 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
 
     # A watch worn and unlocked is on its owner (watch_adverts.worn_now): it speaks for them.
     if worn := [t for t in fresh if t.get("worn")]:
-        best = min(worn, key=key)
-        return min(_phones_beside(best, fresh, now, together_m, together_wait, together), key=key, default=best)
+        return min(_phones_beside(worn, fresh, now, together_m, together_wait, together), key=key,
+                   default=min(worn, key=key))
     # Then a phone in use, in their hand. After the watch: its lock shows up to a minute late.
     if using := [t for t in fresh if t.get("in_use")]:
         return min(using, key=key)
