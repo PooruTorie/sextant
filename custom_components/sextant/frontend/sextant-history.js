@@ -59,6 +59,8 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor : null;
   // A pet is its own tag: "Tracked by Cat" says nothing.
   const device = pet ? null : d.thing ? (THING_CLASSES.find(([k]) => k && k === d.thingClass) || [])[1] || d.thing : d.tracker;
+  // A locked phone says so with its icon; a locked laptop or tablet keeps "(locked)", there is no icon for each.
+  const phoneLocked = !pet && d.locked && !d.paired && (classIcon(d.thingClass) || "mdi:cellphone") === "mdi:cellphone";
   let src = WHERE_SOURCE[d.source] || d.source;
   if (d.source === "wifi" && d.accessPoint) src += ` (${d.accessPoint})`;
   if (d.source === "gps" && d.gpsAccuracy != null) src += ` (±${fmtLen(d.gpsAccuracy, hass, 0)})`;
@@ -77,7 +79,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
       ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
-      ${fact(pet ? "mdi:paw" : d.paired ? "mdi:vector-combine" : classIcon(d.thingClass) || "mdi:cellphone", device && d.paired ? `${device} + Watch` : device && d.locked ? `${device} (locked)` : device, "var(--secondary-text-color)", d.paired ? `Placed by ${device}, with the worn watch` : `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
+      ${fact(pet ? "mdi:paw" : d.paired ? "mdi:vector-combine" : phoneLocked ? "mdi:cellphone-lock" : classIcon(d.thingClass) || "mdi:cellphone", device && d.paired ? `${device} + Watch` : device && d.locked && !phoneLocked ? `${device} (locked)` : device, "var(--secondary-text-color)", d.paired ? `Placed by ${device}, with the worn watch` : `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
     </div>`;
   const hIcon = icon || classIcon(d.thingClass);
   // The sheet: the facts beside the face, the confidence line under both; the hover popup is narrow, so facts under it.
@@ -126,10 +128,10 @@ class SextantHistory extends LitElement {
     }
     this._data = data;
     const layout = this.layout || data?.layout;
-    // A room's or floor's sheet also shows its rooms' modes ("Eilee's Room → Sleep"), from each mode entity.
-    const modes = subject.kind === "person" ? [] : (layout?.floor || []).flatMap((f) => (f.zones || []).map((z) => {
+    // A room's sheet also shows its modes ("Eilee's Room → Sleep"), from its mode entity; a floor's does not.
+    const modes = subject.kind !== "room" ? [] : (layout?.floor || []).flatMap((f) => (f.zones || []).map((z) => {
       const ent = modeEntityOf(z.mode_entity), label = typeof z.mode_label === "string" ? z.mode_label.trim().slice(0, 40) || null : null;
-      return ent && z.entity_id && (subject.kind === "floor" ? f.name === subject.floor : f.name === subject.floor && z.entity_id === subject.room)
+      return ent && z.entity_id && f.name === subject.floor && z.entity_id === subject.room
         ? { room: z.entity_id, floor: f.name, ent, label, option: /^(input_)?select\./.test(ent) } : null;
     })).filter(Boolean);
     const now = Date.now() / 1000;
@@ -242,6 +244,8 @@ class SextantHistory extends LitElement {
     /* One label at a time: the pointer's, while it is over the graph. */
     .hours:hover span:focus:not(:hover)::after { display: none; }
     .hours i.on { background: var(--sx-pets); }
+    /* The last column is the hour still running: hatched behind the bar, so a short bar reads as unfinished. */
+    .hours span:last-child { border-radius: 2px; background: repeating-linear-gradient(45deg, var(--divider-color) 0 1.5px, transparent 1.5px 6px); }
     .hours, .hkey { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
     .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
     .hkey i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
@@ -322,25 +326,26 @@ class SextantHistory extends LitElement {
     return this._pages(pages);
   }
 
-  /** A room's sheet over its timeline: who is here now and since when, then its last 24 hours as lanes (each one's
+  /** A room's or floor's sheet over its timeline: who is here now and since when, then its last 24 hours as lanes (each one's
    *  stays, and its modes) or as time here, a swipe apart. */
   _room(s, h, now) {
     const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
     // The charts follow the filter over the sheet; the card of who is here now does not.
     const pick = this._who, shown = !pick ? h.people : h.people.filter((p) => (pick === ":people" ? !p.pet : pick === ":pets" ? p.pet : p.name === pick));
     const modes = !pick || pick === ":modes" ? h.modes || [] : [];
-    const all = roomTime(h.people, s.room, s.floor, from, end), t = pick ? roomTime(shown, s.room, s.floor, from, end) : all;
-    const inRoom = (x) => x.room === s.room && x.floor === s.floor;
+    const room = s.kind === "room" ? s.room : null;   // a floor: any room on it
+    const all = roomTime(h.people, room, s.floor, from, end), t = pick ? roomTime(shown, room, s.floor, from, end) : all;
+    const inRoom = (x) => x.floor === s.floor && (room ? x.room === room : x.room && !["Outside", "unknown", "unavailable"].includes(x.room));
     // Who is here now from the live room sensors, so the card keeps up while the sheet stays open.
     const st = this.hass?.states || {};
-    const here = h.people.filter((p) => st[p.roomEnt]?.state === s.room && st[p.floorEnt]?.state === s.floor);
+    const here = h.people.filter((p) => st[p.floorEnt]?.state === s.floor && inRoom({ room: st[p.roomEnt]?.state, floor: s.floor }));
     if (!all.spells.length && !here.length) return nothing;
     const last = all.spells[all.spells.length - 1], mode = (h.modes || []).find((m) => m.ongoing);
     // Still in the spell the history ended in, or come in since; left since, it has been empty about that long.
     const ongoing = last && end - last[1] < 60;
     const since = here.length ? (ongoing ? last[0] : end) : ongoing ? end : last[1];
     const who = (p) => (p.pet ? p.name : firstName(p.name));
-    const visits = subjectHistory(shown, s, Infinity).length;
+    const visits = room ? subjectHistory(shown, s, Infinity).length : t.visits;
     const clip = (a, b) => [Math.max(a, from), Math.min(b, end)];
     const modeSecs = {};
     for (const m of modes) { const [a, b] = clip(m.start, m.end); if (b > a) modeSecs[m.mode] = (modeSecs[m.mode] || 0) + b - a; }
@@ -351,7 +356,7 @@ class SextantHistory extends LitElement {
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
-    const hourTip = (x) => `${hourName(x.t)} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}`;
+    const hourTip = (x) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
@@ -413,7 +418,7 @@ class SextantHistory extends LitElement {
     let kept = place ? picked.filter((r) => r.ongoing || r.end - r.start >= SHORT_VISIT_SECS) : picked;
     const hidden = picked.length - kept.length;
     // Empty of everyone, or of the people or the pets shown; short visits still break an empty spell.
-    if (s.kind === "room" && h?.people && (!who || who === ":people" || who === ":pets")) kept = [...kept, ...emptySpells(picked.filter((r) => !r.mode), h.end)];
+    if (place && h?.people && (!who || who === ":people" || who === ":pets")) kept = [...kept, ...emptySpells(picked.filter((r) => !r.mode), h.end)];
     const names = [...new Set(all.filter((r) => !r.mode).map((r) => r.name))];
     // Joined before the limit, so a long run of one move counts every visit.
     const rows = joinRepeats(kept.sort((a, b) => b.start - a.start)).slice(0, 100);
@@ -448,7 +453,7 @@ class SextantHistory extends LitElement {
         groups[groups.length - 1].rows.push(r);
       }
       const pets = all.some((r) => !r.mode && r.pet), people = all.some((r) => !r.mode && !r.pet);
-      const kinds = s.kind === "room" ? [[null, "Everyone", null], ...(pets && people ? [[":people", "People", null], [":pets", "Pets", null]] : []),
+      const kinds = place ? [[null, "Everyone", null], ...(pets && people ? [[":people", "People", null], [":pets", "Pets", null]] : []),
         ...(h.modes?.length ? [[":modes", "Modes", "var(--amber-color, #ffc107)"]] : [])] : [];
       const each = s.kind === "room" && (names.length > 1 || (names.length && h.modes?.length)) ? names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]) : [];
       const chips = (opts, label) => html`<div class="who" role="group" aria-label=${label}>${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
@@ -468,7 +473,7 @@ class SextantHistory extends LitElement {
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
           ${filters}
-          ${s.kind === "room" && h?.people ? this._room(s, h, now) : nothing}
+          ${place && h?.people ? this._room(s, h, now) : nothing}
           ${body}
         </div>
       </dialog>`;
