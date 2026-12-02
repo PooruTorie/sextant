@@ -662,6 +662,7 @@ where card. A tap opens the sensor.
 
 ```yaml
 type: custom:sextant-cat-board
+entity: sensor.sextant_cat_activity
 style: podium   # or meter
 span: day       # or week
 ```

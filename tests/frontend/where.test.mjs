@@ -361,8 +361,8 @@ test("the cat board reads the activity sensor with each cat's picture", async ()
     "person.leela": { attributes: { entity_picture: "/l.jpg" } },
   };
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity"), [
-    { slug: "leela", name: "Leela", points: 18, picture: "/l.jpg" },
-    { slug: "fry", name: "Fry", points: 0, picture: null },
+    { slug: "leela", name: "Leela", points: 17.6, person: "person.leela", picture: "/l.jpg" },
+    { slug: "fry", name: "Fry", points: 0, person: "person.fry", picture: null },
   ]);
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity", "week"), []);
   assert.deepEqual(catBoard({}, "sensor.sextant_cat_activity"), []);

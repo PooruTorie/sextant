@@ -23,23 +23,37 @@ class SextantCatBoard extends LitElement {
   static getStubConfig() { return { style: "podium", span: "day" }; }
 
   setConfig(config) {
-    if (config?.style != null && !STYLES.includes(config.style)) throw new Error(`style: one of ${STYLES.join(", ")}`);
-    if (config?.span != null && !SPANS.includes(config.span)) throw new Error(`span: one of ${SPANS.join(", ")}`);
-    this._config = { style: "podium", span: "day", entity: "sensor.sextant_cat_activity", ...config };
+    const c = { ...config, style: config?.style ?? "podium", span: config?.span ?? "day", entity: config?.entity || "sensor.sextant_cat_activity" };
+    if (!STYLES.includes(c.style)) throw new Error(`style: one of ${STYLES.join(", ")}`);
+    if (!SPANS.includes(c.span)) throw new Error(`span: one of ${SPANS.join(", ")}`);
+    this._config = c;
   }
 
   getCardSize() { return 4; }
 
-  // Only the board's sensor changes what is drawn (pictures barely change).
+  // Only the board's sensor and its cats' person entities (their pictures) change what is drawn.
   shouldUpdate(changed) {
     if (!changed.has("hass") || changed.size > 1) return true;
-    const e = this._config?.entity;
-    return changed.get("hass")?.states?.[e] !== this.hass?.states?.[e];
+    const was = changed.get("hass")?.states, now = this.hass?.states, e = this._config?.entity;
+    return was?.[e] !== now?.[e] || catBoard(now, e, this._config.span).some((r) => was?.[r.person] !== now?.[r.person]);
   }
 
-  updated(changed) { if (changed.has("hass")) askStrimmer(this.hass?.connection); }
+  // Strimmer forwards only what dashboards name: ask for the sensor too, since the card's config may leave it out.
+  updated(changed) {
+    const conn = this.hass?.connection;
+    if (!changed.has("hass") || !conn) return;
+    askStrimmer(conn);
+    if (this._askedOn !== conn && conn.sendMessagePromise) {
+      this._askedOn = conn;
+      const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: [this._config.entity] }).catch(() => {});
+      ask();
+      conn.addEventListener?.("ready", ask);
+    }
+  }
 
   _more() { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true })); }
+
+  _key(e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._more(); } }
 
   _face(r, cls = "") {
     return html`<span class="face ${cls}">${r.picture ? html`<img src=${r.picture} alt="">` : html`<ha-icon icon="mdi:cat"></ha-icon>`}
@@ -52,17 +66,17 @@ class SextantCatBoard extends LitElement {
     return html`<div class="podium">${order.map((i) => html`<div class="place p${i + 1}">
         ${i === 0 && top[0].points ? html`<ha-icon class="crown" icon="mdi:crown"></ha-icon>` : nothing}
         ${this._face(top[i], i === 0 ? "big" : "")}
-        <div class="nm">${top[i].name}</div><div class="pts">${top[i].points}</div>
+        <div class="nm">${top[i].name}</div><div class="pts">${Math.round(top[i].points)}</div>
         <div class="step">${i + 1}</div></div>`)}</div>
       ${rest.length ? html`<div class="rest">${rest.map((r) => html`<span class="chip">${this._face(r, "sm")}${r.name}
-        <b>${r.points || nothing}</b></span>`)}</div>` : nothing}`;
+        <b>${r.points ? Math.round(r.points) : nothing}</b></span>`)}</div>` : nothing}`;
   }
 
   _meter(rows) {
     const max = Math.max(0, ...rows.map((r) => r.points));
     return html`<div class="meter">${rows.map((r) => {
-      const lit = max ? Math.round(r.points / max * SEGMENTS) : 0;
-      return html`<div class="col"><div class="pts">${r.points}</div>
+      const lit = max ? Math.max(r.points > 0 ? 1 : 0, Math.round(r.points / max * SEGMENTS)) : 0;
+      return html`<div class="col"><div class="pts">${Math.round(r.points)}</div>
         <div class="bars">${Array.from({ length: SEGMENTS }, (_, j) => html`<span class=${j < lit ? (j >= 7 ? "hot" : j >= 4 ? "warm" : "on") : ""}></span>`)}</div>
         ${this._face(r, "sm")}<div class="nm">${r.name}</div></div>`;
     })}</div>`;
@@ -72,7 +86,7 @@ class SextantCatBoard extends LitElement {
     if (!this._config || !this.hass) return nothing;
     const rows = catBoard(this.hass.states, this._config.entity, this._config.span);
     const title = this._config.title ?? (this._config.span === "week" ? "Last 7 days" : "Last 24 hours");
-    return html`<ha-card @click=${this._more}>
+    return html`<ha-card tabindex="0" role="button" aria-label="Cat activity" @click=${this._more} @keydown=${this._key}>
       ${title ? html`<div class="title">${title}</div>` : nothing}
       ${!rows.length ? html`<div class="empty">No cats have moved yet</div>` : this._config.style === "meter" ? this._meter(rows) : this._podium(rows)}
     </ha-card>`;
@@ -80,6 +94,7 @@ class SextantCatBoard extends LitElement {
 
   static styles = css`
     ha-card { padding: 12px 16px 16px; cursor: pointer; }
+    ha-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .title { font-size: 14px; color: var(--secondary-text-color); margin-bottom: 8px; }
     .empty { color: var(--secondary-text-color); text-align: center; padding: 16px 0; }
     .face { position: relative; display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
