@@ -7518,7 +7518,16 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # (Office proxies 0.3 and 0.65 m in from the Great Room couch held David's phone in the
     # Office 13 minutes). Once the fix has led elsewhere by the margin this long, it decides again.
     stay_secs = _tuning(layout, "zone_cross_stay_secs")
-    lead = max((z for z in probs if z == incumbent or z not in closed), key=probs.get, default=incumbent)
+    # A room whose shutting nobody saw (closed at start, back from unavailable) may be wrong either
+    # way, so a long clear lead lets a thing in, as one lets a thing out. So may any shut room for a
+    # thing shut in another: it is behind one of the two doors, and the evidence says which. Michelle,
+    # 2026-12-01: placed in Eilee's Room as that door shut, she walked into the Master Bedroom and
+    # shut that door too, and was held in Eilee's Room all night. Not a pet: one is read through
+    # walls, and a steady split would carry a cat shut in one room into the next.
+    unseen = {z for z, seen in (doors_shut.items() if isinstance(doors_shut, dict) else ()) if not seen}
+    either = incumbent == home and (layout.get("thing_classes") or {}).get(entity) not in rooms_mod.PET_CLASSES
+    contends = lambda z: z == incumbent or z not in closed or z in unseen or either
+    lead = max(filter(contends, probs), key=probs.get, default=incumbent)
     out = stay and lead != incumbent and probs[lead] - probs.get(incumbent, 0.0) >= _tuning(layout, "zone_switch_margin")
     was = st.get("stay_out")
     if not out:
@@ -7706,10 +7715,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # 2. Margin and dwell. A far move (see far_move_margin) is held to more.
     # A shut room is no challenger, so the strongest open one challenges instead (after the lock
     # check above, so a thing kept out of a room does not earn a lock where it is kept).
-    # A room whose shutting nobody saw (closed at start, back from unavailable) may be wrong either
-    # way, so a long clear lead lets a thing in, as one lets a thing out.
-    unseen = {z for z, seen in (doors_shut.items() if isinstance(doors_shut, dict) else ()) if not seen}
-    best = max((z for z in probs if z == incumbent or z not in closed or z in unseen), key=probs.get, default=incumbent)
+    # A shut room challenges only as contends (above) allows, on a long clear lead (below).
+    best = max(filter(contends, probs), key=probs.get, default=incumbent)
     margin, dwell = _tuning(layout, "zone_switch_margin"), _tuning(layout, "zone_switch_secs")
     if still:
         dwell = max(dwell, _tuning(layout, "motion_hold_secs"))
