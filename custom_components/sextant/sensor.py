@@ -9,7 +9,7 @@ import logging
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import ACCURACY_ENTITY_ID, FIT_ATTRIBUTES, GLOBAL_ENTITY_IDS, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID  # single source of truth (shared with __init__)
+from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, FIT_ATTRIBUTES, GLOBAL_ENTITY_IDS, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID  # single source of truth (shared with __init__)
 from . import bermuda_source
 
 _LOGGER = logging.getLogger(__name__)
@@ -511,6 +511,21 @@ class SextantHabitPausesSensor(SextantPeopleHomeSensor):
         self._attrs = {"pauses": [], "until": None}
 
 
+class SextantCatActivitySensor(SextantPeopleHomeSensor):
+    """The cat that moved most over the last day (sextant/activity.py); ``day`` and ``week`` rank
+    every cat by points: minutes of moving, fast minutes counting ``fast_weight``."""
+
+    _attr_state_class = None
+    _attr_icon = "mdi:trophy"
+
+    def __init__(self):
+        super().__init__()
+        self._attr_name = "Cat Activity"
+        self._attr_unique_id = "sextant_cat_activity"
+        self.entity_id = CAT_ACTIVITY_ENTITY_ID
+        self._attrs = {"day": [], "week": []}
+
+
 class SextantAccuracySensor(SensorEntity):
     # Pushed by the positioning cycle; there is nothing for Home Assistant to poll.
     _attr_should_poll = False
@@ -786,6 +801,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         pauses = SextantHabitPausesSensor()
         hass.data["sextant_sensors"][HABIT_PAUSES_ENTITY_ID] = pauses
         new_sensors.append(pauses)
+    if CAT_ACTIVITY_ENTITY_ID not in hass.data["sextant_sensors"]:
+        cats = SextantCatActivitySensor()
+        hass.data["sextant_sensors"][CAT_ACTIVITY_ENTITY_ID] = cats
+        new_sensors.append(cats)
     for entity in entities:
         ensure_sensors_for_entity(hass, entity, hass.data["sextant_sensors"], new_sensors)
     # A battery sensor already made comes back now, with its last level, not at the tag's next advert:
