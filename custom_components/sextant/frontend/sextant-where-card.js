@@ -139,10 +139,11 @@ class SextantWhereCard extends LitElement {
     const fallback = r.pet ? html`<ha-icon icon=${classIcon(r.via) || "mdi:paw"}></ha-icon>` : r.name[0];
     const badgeIcon = typeof badge === "string" ? badge : r.moving?.icon || (r.away ? SOURCE_ICONS[r.source] || "mdi:home-export-outline" : r.paired ? "mdi:vector-combine" : classIcon(r.via));
     // As on the house's Mushroom person cards: green home, blue in a named zone, orange on the move, red away.
-    // Home: green only for a device in use (a phone that says so, or a watch, which places them only when worn);
-    // a phone grey when it has not said; blue for a locked phone and for things that cannot be unlocked (tags,
-    // collars), which also keeps a pet's badge apart from its green ring.
-    const home = r.moving || r.via === "watch" || (r.via === "phone" && r.in_use === true) ? "" : r.via === "phone" && r.in_use == null ? "var(--grey-color, #9e9e9e)" : "var(--blue-color, #2196f3)";
+    // Home: green only while the phone or watch that places them says it is in use (a watch: worn and unlocked),
+    // blue when it says locked and for things that cannot be unlocked (tags, collars: apart from a pet's green
+    // ring), grey while a phone or watch has not said.
+    const device = r.via === "phone" || r.via === "watch";
+    const home = r.moving || (device && r.in_use === true) ? "" : device && r.in_use == null ? "var(--grey-color, #9e9e9e)" : "var(--blue-color, #2196f3)";
     const bc = !r.away ? home :r.zone ? "var(--blue-color, #2196f3)" : r.moving ? "var(--orange-color, #ff9800)" : "var(--red-color, #f44336)";
     const k = this._conf(r);
     return html`<span class="ring ${k.cls} ${size}" style=${k.style} title=${k.title}>

@@ -204,6 +204,9 @@ test("the phone speaking for someone: in use or locked from its owner's phones; 
   assert.equal(at({ via_class: "phone", phones: { davids_iphone: false } }), false);
   assert.equal(at({ via_class: "phone", phones: {} }), null);
   assert.equal(at({ via_class: "watch", phones: { davids_iphone: true } }), null);
+  assert.equal(at({ via_class: "watch", watches: { davids_iphone: true } }), true);
+  assert.equal(at({ via_class: "watch", watches: { davids_iphone: false } }), false);
+  assert.equal(at({ via_class: "cat", phones: { davids_iphone: true } }), null);
 });
 
 test("away: the town on its own for the tile headline, and time away from the sensor's last change", () => {

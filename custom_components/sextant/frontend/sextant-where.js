@@ -133,7 +133,8 @@ export function whereRows(states, entries, now) {
       via: a.via_class || null, source: a.source || null,
       paired: !!a.with,   // a phone beside the worn watch: the two place them together
       // The phone speaking for them says it is in use (true) or locked (false); null for anything else.
-      in_use: a.via_class === "phone" && typeof a.phones?.[a.via] === "boolean" ? a.phones[a.via] : null,
+      // An iPhone's in use, or a watch's worn and unlocked: true, false, or null when it has not said (or is something else).
+      in_use: (({ phone: a.phones, watch: a.watches })[a.via_class] || {})[a.via] ?? null,
       // A GPS collar: the dog's card even when no tag is heard (via_class comes from the tag, so it is null then).
       roams: pet && (a.via_class === "dog" || !!a.tracker),
       distance: away && typeof a.distance_m === "number" ? a.distance_m : null,
