@@ -74,7 +74,12 @@ export function outsideNow(states) {
 function boardPlace(states, slug) {
   const day = states?.["sensor.sextant_cat_activity"]?.attributes?.day;
   const i = slug && Array.isArray(day) ? day.findIndex((r) => r.entity === slug) : -1;
-  return i < 0 ? {} : { points: Number(day[i].points) || 0, rank: i + 1, of: day.length };
+  if (i < 0) return {};
+  const points = Number(day[i].points) || 0;
+  // Ties share a rank: one more than the cats strictly ahead; alone at the top only with no equal.
+  const ahead = day.filter((r) => (Number(r.points) || 0) > points).length;
+  const level = day.filter((r) => (Number(r.points) || 0) === points).length;
+  return { points, rank: ahead + 1, of: day.length, tied: level > 1 };
 }
 
 export function chipDetail(states, name, ids, classes) {

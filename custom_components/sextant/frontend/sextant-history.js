@@ -80,7 +80,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
       ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
       ${d.activity ? fact(d.activity.icon, d.activity.label, d.activity.key === "still" ? "var(--blue-color, #2196f3)" : "var(--orange-color, #ff9800)", `Collar says ${d.activity.label.toLowerCase()}`) : nothing}
-      ${d.points != null ? fact("mdi:trophy-outline", `${Math.round(d.points)} pts`, "var(--amber-color, #ffc107)", `Activity points over the last 24 hours: ${d.rank === 1 && d.points > 0 ? "the most" : `#${d.rank}`} of ${d.of}`) : nothing}
+      ${d.points != null ? fact("mdi:trophy-outline", `${Math.round(d.points)} pts`, "var(--amber-color, #ffc107)", `Activity points over the last 24 hours: ${d.rank === 1 && d.points > 0 && !d.tied ? "the most" : `${d.tied ? "joint " : ""}#${d.rank}`} of ${d.of}`) : nothing}
       ${fact(pet ? "mdi:paw" : d.paired ? "mdi:vector-combine" : phoneLocked ? "mdi:cellphone-lock" : classIcon(d.thingClass) || "mdi:cellphone", device && d.paired ? `${device} + Watch` : device && d.locked && !phoneLocked ? `${device} (locked)` : device, "var(--secondary-text-color)", d.paired ? `Placed by ${device}, with the worn watch` : `Tracked by ${device}${d.locked ? " (locked)" : ""}`)}
     </div>`;
   const hIcon = icon || classIcon(d.thingClass);
