@@ -16,6 +16,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set the release version in the files
+        run: |
+          version="${{ github.event.release.tag_name }}"
+          version="${version#v}"
+          cd custom_components/sextant
+          jq --arg v "$version" '.version = $v' manifest.json > manifest.json.tmp && mv manifest.json.tmp manifest.json
+          sed -i "s/^export const VERSION = \".*\";/export const VERSION = \"${version}\";/" frontend/sextant-version.js
+          grep -q "\"version\": \"${version}\"" manifest.json
+          grep -q "^export const VERSION = \"${version}\";" frontend/sextant-version.js
+
       - name: Create sextant.zip
         run: |
           cd custom_components/sextant
