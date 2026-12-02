@@ -1022,6 +1022,9 @@ TUNING_SPEC = {
     # where no Kitchen proxy is among the nearest.
     "zone_cross_secs": (0.0, float, 0.0, 600.0),
     "zone_cross_floor": (True, bool),
+    # While the cross-over elector acts, a proxy in the room holds it against the fix; this
+    # long (s) of the fix leading another room ends that hold. 0 = the proxies hold for good.
+    "zone_cross_stay_secs": (120.0, float, 0.0, 3600.0),
     # A carried thing (a bag, a laptop, a case) with no person placed on its floor
     # was put down: it changes room only after another room leads for this long
     # without a break. No anchor or clear-move shortcut. 0 s = off.
@@ -7508,6 +7511,17 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     if not probs:
         return (incumbent if incumbent is not None else instant_zone), False, speed
     best = max(probs, key=probs.get)
+    # ... but not for good: a proxy just through a wall hears a phone on the couch behind it
+    # (Office proxies 0.3 and 0.65 m in from the Great Room couch held David's phone in the
+    # Office 13 minutes). Once the fix has led elsewhere by the margin this long, it decides again.
+    stay_secs = _tuning(layout, "zone_cross_stay_secs")
+    out = stay and best != incumbent and probs[best] - probs.get(incumbent, 0.0) >= _tuning(layout, "zone_switch_margin")
+    if not out:
+        st.pop("stay_out", None)
+    elif (st.get("stay_out") or (None,))[0] != incumbent:
+        st["stay_out"] = (incumbent, now)
+    elif stay_secs > 0 and now - st["stay_out"][1] >= stay_secs:
+        stay = False
     if incumbent is None:
         if st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
             best = max((z for z in probs if z not in closed), key=probs.get, default=None)

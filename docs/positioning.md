@@ -170,7 +170,9 @@ distances show a walk: its nearest proxy reads under 0.6 of its own
 30-second average, or the current room's reads over 1/0.6 of its own. Held
 4 s, it wins, and takes the floor with it (`zone_cross_floor`). A lead of
 2 times held 30 s wins without the walk. While a proxy in the current room
-hears the thing, the fix does not move it out. Replayed over 14 hours
+hears the thing, the fix does not move it out for two minutes
+(`zone_cross_stay_secs`): a proxy just through a wall hears a phone on
+the couch behind it. Replayed over 14 hours
 against Bermuda's area for two phones and two watches: median lag 8.5 s
 (17 s with the agree rule alone), 22 short bounces (28). The floor pull
 made stairs quicker and put the things on a different floor from Bermuda
