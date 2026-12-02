@@ -3110,6 +3110,24 @@ def test_a_shut_in_lead_does_not_carry_into_a_room_shut_unseen(monkeypatch):
     assert got == ["Hall"] * 4
 
 
+def test_a_thing_shut_in_moves_into_another_shut_room_on_a_long_clear_lead(monkeypatch):
+    """Michelle, 2026-12-01 22:36: placed in Eilee's Room as that door shut, she walked into the
+    Master Bedroom and shut that door too; held in Eilee's Room all night."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    both = {"Hall", "Office"}
+    got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, both), (200.0, office, both),
+                                        (309.0, office, both), (310.0, office, both)])
+    assert got == ["Hall"] * 4 + ["Office"]   # door_leave_secs of clear lead, not a blip
+    proxied = lambda t, s, c: (monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(s)),
+                               sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
+                                                   {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0,
+                                                               "stationary_secs": 99999.0}},
+                                                   now=t, closed=c, proxied={"Hall"})[0])[1]
+    sextant._zone_state.clear(), sextant._shut_in.clear()
+    got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both) for i in range(1, 60)]
+    assert got[-1] == "Office"   # a proxy in the room it was shut in hearing it through the wall does not hold it for good
+
+
 def test_a_thing_outside_stays_out_and_the_door_opening_forgets_who_was_in(monkeypatch):
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
     assert _shut_room_walk(monkeypatch, [(0.0, office, set()), (10.0, hall, {"Hall"}), (900.0, hall, {"Hall"})]) == ["Office"] * 3
