@@ -507,4 +507,5 @@ test("occupancySensorOf finds the room's own sensor, not its people-only twin or
   };
   assert.equal(occupancySensorOf(st, "zone.office", "Ground"), "binary_sensor.office_sextant_occupancy");
   assert.equal(occupancySensorOf(st, "zone.office", "Basement"), null);
+  assert.equal(occupancySensorOf(st, "zone.office", "Ground", { "binary_sensor.office_sextant_occupancy": { platform: "template" } }), null);
 });
