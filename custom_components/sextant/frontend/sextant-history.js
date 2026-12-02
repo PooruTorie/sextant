@@ -153,7 +153,10 @@ class SextantHistory extends LitElement {
       this._hist = { end, pid: subject.kind === "person" ? people[0].id : null, away: subject.kind === "person" ? awaySpans(r?.[people[0].id], end) : [],
         people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end),
           away: p.pet ? [] : awaySpans(r?.[p.id], end) })),   // a pet's person entity need not mean home
-        modes: modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
+        // A mode entity the recorder leaves out (media players often are) has no history: its live state is its one row.
+        modes: modes.flatMap((m) => { const live = this.hass.states?.[m.ent];
+          const rows = r?.[m.ent]?.length ? r[m.ent] : live ? [{ s: live.state, lc: Date.parse(live.last_changed) / 1000 }] : [];
+          return modeStays(rows, m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor })); }) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
     }
@@ -380,6 +383,8 @@ class SextantHistory extends LitElement {
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
     // The room's mode each hour, whatever the filter: it is the room's, against people's time in it (all of them, whatever the filter).
     const hourMode = hourModes(all.hours, h.modes, all.peopled);
+    // The hour still running shows the mode the room is in now, however little of the hour it has had.
+    if (mode && hourMode.length) hourMode[hourMode.length - 1] = mode.mode;
     const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
