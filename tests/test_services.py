@@ -202,9 +202,13 @@ def test_update_layout_sets_removes_and_refuses(tmp_path):
         ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"correction": 1}}, "cannot change correction"),
         ({"floor": "F", "kind": "floor", "changes": {"receivers": []}}, "cannot change receivers"),
         ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"cords": {"x": float("nan"), "y": 0}}}, "Not saved"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"address": ["x"]}}, "address must be text"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"cords": "here"}}, "cords must be dict"),
     ]:
         with pytest.raises(Exception, match=msg):
             run(h["update_layout"](_Call(**kw)))
     assert _receivers(hass)["r0"]["cords"] == {"x": 0, "y": 0}
+    with pytest.raises(ValueError, match="0 zones"):
+        patch_layout({"floor": [{"name": "F", "zones": [{"name": "A"}]}]}, "F", "zones", "None", {"x": 1})
     with pytest.raises(ValueError, match="2 zones"):
         patch_layout({"floor": [{"name": "F", "zones": [{"name": "A"}, {"name": "A"}]}]}, "F", "zones", "A", {"x": 1})

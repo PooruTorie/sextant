@@ -157,7 +157,7 @@ def patch_layout(layout, floor, kind, item, changes) -> dict:
             raise ValueError(f"kind must be floor or one of {', '.join(ITEM_KEYS)}")
         if not item:
             raise ValueError(f"item is required for {kind}")
-        hits = [x for x in target.get(kind) or [] if isinstance(x, dict) and any(str(x.get(k)) == str(item) for k in keys)]
+        hits = [x for x in target.get(kind) or [] if isinstance(x, dict) and any(x.get(k) is not None and str(x.get(k)) == str(item) for k in keys)]
         if len(hits) != 1:
             raise ValueError(f"{len(hits)} {kind} on {floor} match {item!r} (by {', '.join(keys)})")
         target = hits[0]
@@ -168,6 +168,16 @@ def patch_layout(layout, floor, kind, item, changes) -> dict:
         raise ValueError("changes is empty")
     if bad := sorted(set(changes) & protected):
         raise ValueError(f"cannot change {', '.join(bad)} here")
+    for key, new in changes.items():
+        old = target.get(key)
+        num = (int, float)
+        if new is None or old is None:
+            same = new is None or key != "address" or isinstance(new, str)
+        else:
+            same = type(new) is type(old) or (isinstance(new, num) and isinstance(old, num)
+                                                and not isinstance(new, bool) and not isinstance(old, bool))
+        if not same:
+            raise ValueError(f"{key} must be {type(old).__name__ if old is not None else 'text'}, got {type(new).__name__}")
     changed = {}
     for key, new in changes.items():
         old = target.get(key)

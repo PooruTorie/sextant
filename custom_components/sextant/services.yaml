@@ -91,7 +91,9 @@ update_layout:
     Change settings on one floor, or on one proxy, room, spot, pin, note,
     radar or access point on it, without opening the editor. For scripts and
     MCP clients. The same checks and room clipping as a save from the editor
-    apply. Returns what changed and the new layout version.
+    apply. A value must have the type of the one it replaces. Returns what
+    changed (the values asked for: spots named in confined were clipped to
+    their room after) and the new layout version.
   fields:
     floor:
       name: Floor
