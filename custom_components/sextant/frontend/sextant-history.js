@@ -164,7 +164,7 @@ class SextantHistory extends LitElement {
         people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end),
           away: p.pet ? [] : awaySpans(r?.[p.id], end) })),   // a pet's person entity need not mean home
         // A sensor the recorder leaves out has no rows: the mode entity's history is all there is.
-        modes: ro?.[occ]?.length ? modeStays(ro[occ].map((x) => ({ s: NOT_KNOWN.has(x.s) ? x.s : x.a?.mode ?? "", lu: x.lu })), null, true, end)
+        modes: ro?.[occ]?.length ? modeStays(ro[occ].map((x) => ({ s: NOT_KNOWN.has(x.s) || !("mode" in (x.a || {})) ? "unknown" : x.a.mode ?? "", lu: x.lu })   // no attribute yet (a reload) is not known, not no mode), null, true, end)
           .map((s) => ({ ...s, room: subject.room, floor: subject.floor }))
           : modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
@@ -395,7 +395,7 @@ class SextantHistory extends LitElement {
     // The room's mode each hour, whatever the filter: it is the room's, against people's time in it (all of them, whatever the filter).
     const hourMode = hourModes(all.hours, h.modes, all.peopled);
     // The hour still running shows the mode the room is in now, however little of the hour it has had.
-    if (hourMode.length && Date.now() / 1000 < all.hours[all.hours.length - 1].t + 3600) hourMode[hourMode.length - 1] = mode;
+    if (h.occ && hourMode.length && Date.now() / 1000 < all.hours[all.hours.length - 1].t + 3600) hourMode[hourMode.length - 1] = mode;
     const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
