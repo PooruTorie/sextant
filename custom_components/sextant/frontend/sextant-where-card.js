@@ -137,7 +137,7 @@ class SextantWhereCard extends LitElement {
 
   _avatar(r, size = "", badge = false, mode = null, who = []) {
     const fallback = r.pet ? html`<ha-icon icon=${classIcon(r.via) || "mdi:paw"}></ha-icon>` : r.name[0];
-    const badgeIcon = typeof badge === "string" ? badge : r.moving?.icon || (r.away ? SOURCE_ICONS[r.source] || "mdi:home-export-outline" : classIcon(r.via));
+    const badgeIcon = typeof badge === "string" ? badge : r.moving?.icon || (r.away ? SOURCE_ICONS[r.source] || "mdi:home-export-outline" : r.paired ? "mdi:vector-combine" : classIcon(r.via));
     // As on the house's Mushroom person cards: green home, blue in a named zone, orange on the move, red away.
     // Home on a phone that says it is locked: blue, green only while it is in use.
     const bc = !r.away ? (r.in_use === false && !r.moving ? "var(--blue-color, #2196f3)" : "") : r.zone ? "var(--blue-color, #2196f3)" : r.moving ? "var(--orange-color, #ff9800)" : "var(--red-color, #f44336)";

@@ -131,6 +131,7 @@ export function whereRows(states, entries, now) {
       conf: typeof shown === "number" ? shown : null,
       level: away || !st || st.state === "unavailable" ? null : confLevel(shown),  // an unavailable sensor keeps its last conf: no ring for it
       via: a.via_class || null, source: a.source || null,
+      paired: !!a.with,   // a phone beside the worn watch: the two place them together
       // The phone speaking for them says it is in use (true) or locked (false); null for anything else.
       in_use: a.via_class === "phone" && typeof a.phones?.[a.via] === "boolean" ? a.phones[a.via] : null,
       // A GPS collar: the dog's card even when no tag is heard (via_class comes from the tag, so it is null then).
