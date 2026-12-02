@@ -46,7 +46,7 @@ export const WHERE_SOURCE = { ble: "Bluetooth", wifi: "Wi-Fi", gps: "GPS", held:
 // A motion collar's activity (the `activity` attribute on a pet's sensors), as the cards mark it.
 export const ACTIVITY = { still: { key: "still", label: "Resting", icon: "mdi:weather-night" }, moving: { key: "moving", label: "Moving", icon: "mdi:run" },
   // A Holy-IoT collar's Shake and Fall slots (tag_battery.SLOTS).
-  shake: { key: "shake", label: "Moving", icon: "mdi:motion" }, fall: { key: "fall", label: "Fast", icon: "mdi:speedometer" } };
+  shake: { key: "shake", label: "Moving", icon: "mdi:motion" }, fall: { key: "fall", label: "Zoomies", icon: "mdi:speedometer" } };
 /** The activity mark for a sensor's attributes, or null: none, or a held fix (the collar unheard, its activity stale). */
 export const activityOf = (a) => (a?.source === "held" ? null : ACTIVITY[a?.activity] || null);
 export const WHERE_ICON = { ble: "mdi:bluetooth", wifi: "mdi:wifi", gps: "mdi:map-marker-radius", held: "mdi:bluetooth-off", none: "mdi:help-circle-outline" };
@@ -111,7 +111,7 @@ export function chipDetail(states, name, ids, classes) {
     settled: a.presence === "here" && !outside ? a.settled_conf ?? null : null,
     accessPoint: a.access_point || null, gpsAccuracy: a.gps_accuracy ?? null,
     heardAt: heard ? Date.parse(heard) : null,
-    activity: activityOf(a),   // a motion collar's resting / moving / fast
+    activity: activityOf(a),   // a motion collar's resting / moving / zoomies
     ...boardPlace(states, slug),
   };
 }
