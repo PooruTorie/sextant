@@ -101,6 +101,13 @@ def _tracker(hass, ent: str, irk=None):
     return None
 
 
+# Address (upper case) -> (Apple data, time.monotonic()) of the latest advert with Nearby Info, from every
+# scanner that heard it (setup's per-address callbacks). Home Assistant's own latest advert is the loudest
+# proxy's: it drops the same, or even new, data from weaker proxies without updating its time, so an iPhone
+# in use read as unknown for a minute or two every few minutes (David's, 2026-12-02).
+_heard: dict = {}
+
+
 def _latest(hass, ent: str, max_age: float, irk=None):
     """Apple manufacturer data from the latest advert at the address Private BLE Device says
     ``ent``'s tracker (_tracker) uses now, or None (no such tracker, nothing in max_age seconds)."""
@@ -108,6 +115,8 @@ def _latest(hass, ent: str, max_age: float, irk=None):
     addr = st.attributes.get("current_address") if st else None
     if not addr:
         return None
+    if (got := _heard.get(str(addr).upper())) and time.monotonic() - got[1] <= max_age:
+        return got[0]
     try:
         from homeassistant.components import bluetooth
         info = bluetooth.async_last_service_info(hass, str(addr), False)
@@ -184,6 +193,27 @@ def setup(hass):
         refreshed[0] = now
 
     timer = [None]
+    subs = {}             # address -> unsubscribe, for every tracked address (_heard)
+    # Every scanner's adverts, as tag_battery hears collars; older Home Assistant: its latest advert only.
+    register = getattr(bluetooth, "async_register_advertisement_callback", None)
+
+    def heard(info):
+        data = (info.manufacturer_data or {}).get(APPLE)
+        if data is not None and nearby_info(bytes(data)) is not None:
+            _heard[str(info.address).upper()] = (bytes(data), time.monotonic())
+
+    def follow():
+        """Subscribe to every advert from the addresses in use now, and drop the old ones."""
+        if register is None:
+            return
+        for addr in set(subs) - set(watches):
+            subs.pop(addr)()
+            _heard.pop(addr, None)
+        for addr in set(watches) - set(subs):
+            try:
+                subs[addr] = register(hass, heard, addr)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.debug("No advertisement callback for %s: %s", addr, e)
 
     def flush(*_):
         if timer[0]:
@@ -199,6 +229,7 @@ def setup(hass):
         # A miss may be a watch's new address: look again, at most once a second.
         if ent is None and now - refreshed[0] > 1:
             refresh(now)
+            follow()
             ent = watches.get(str(info.address).upper())
         data = (info.manufacturer_data or {}).get(APPLE)
         if not ent or data is None:
@@ -230,6 +261,7 @@ def setup(hass):
     def moved(event):
         addr = address_of(event.data["new_state"])
         refresh(time.time())
+        follow()
         if (info := bluetooth.async_last_service_info(hass, addr, False)) is not None:
             seen(info, None)
 
@@ -237,9 +269,14 @@ def setup(hass):
         def _stop():
             for u in unsubs:
                 u()
+            for addr in list(subs):
+                subs.pop(addr)()
+                _heard.pop(addr, None)
             flush()
         return _stop
 
+    refresh(time.time())
+    follow()
     try:
         # connectable=False: every scanner, as Private BLE Device listens.
         return stop(bluetooth.async_register_callback(
