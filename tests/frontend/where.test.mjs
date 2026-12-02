@@ -46,6 +46,12 @@ test("rows: room first, spot apart, name and picture from the person", () => {
   assert.deepEqual([m.name, m.pet, m.room, m.spot], ["Meg", true, "Catwalk", "Meg's Cafe"]);
 });
 
+test("a phone beside the worn watch reads as paired", () => {
+  const st = { ...states, "sensor.x_sextant_person_location": { ...states["sensor.david_coulson_sextant_person_location"], attributes: { ...states["sensor.david_coulson_sextant_person_location"].attributes, with: "private_ble_device_david_s_watch" } } };
+  const [d, p] = whereRows(st, ["sensor.david_coulson_sextant_person_location", "sensor.x_sextant_person_location"], NOW);
+  assert.deepEqual([d.paired, p.paired], [false, true]);
+});
+
 test("a motion collar's activity: resting or moving at home, none away or from a held fix", () => {
   const st = (attrs, state = "Foyer") => ({ state, attributes: { kind: "room", room: "Foyer", ...attrs } });
   const rows = whereRows({
