@@ -23,6 +23,9 @@ export const detailStyles = css`
   .who-name { font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--c) 45%, var(--primary-text-color)); }
   .place { font-size: 15px; font-weight: 500; line-height: 1.3; }
   .place .muted, .floorname { color: var(--secondary-text-color); }
+  .place button.room { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .place button.room:hover { text-decoration: underline; }
+  .place button.room:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 4px; }
   .floorname { font-size: 12px; }
   .facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; font-size: 12px; }
   .fact { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; padding: 2px 8px 2px 6px; border-radius: 999px;
@@ -52,7 +55,7 @@ function head(hass, pet, name, icon, body, picture = null, big = false) {
 /** Where a person or pet is now (``d``, from chipDetail), as a short summary: the place in large type, then small
  *  facts with icons. The numbers behind "Confident" are in its tooltip, and written out under the facts when ``full``
  *  (the history sheet, where a phone has no hover). ``name`` heads it in the popup; the sheet's own title names them. */
-export function details(hass, d, pet = false, full = false, name = null, icon = null) {
+export function details(hass, d, pet = false, full = false, name = null, icon = null, onRoom = null) {
   if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`, null, full);
 
   const room = d.outside ? "Outside" : d.room && d.room !== "unknown" ? d.room : "Somewhere unknown";
@@ -73,7 +76,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const why = d.conf == null ? "" : d.settled == null || pct(d.settled) === pct(d.conf) ? `Confidence ${pct(d.conf)}` : `Confidence ${pct(d.settled)} over the stay, ${pct(d.conf)} this moment`;
   const fact = (icon, text, colour, title = text) => text ? html`<span class="fact" style=${`--c: ${colour}`} title=${title}><ha-icon icon=${icon}></ha-icon>${text}</span>` : nothing;
   const place = html`
-        <div class="place">${room}${d.spot && !d.outside ? html`<span class="muted"> · ${d.spot}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
+        <div class="place">${onRoom && floor && room === d.room ? html`<button class="room" aria-label=${`${room}: history`} @click=${() => onRoom(d.room, d.floor)}>${room}</button>` : room}${d.spot && !d.outside ? html`<span class="muted"> · ${d.spot}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
         ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`;
   const facts = html`<div class="facts">
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
@@ -154,6 +157,14 @@ class SextantHistory extends LitElement {
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
     }
+  }
+
+  /** From a person's sheet to their room's, in the same open sheet; the clicked name is gone, so focus Close. */
+  async _toRoom(room, floor) {
+    const done = this.open({ kind: "room", room, floor }, this._opener);
+    await this.updateComplete;
+    this.shadowRoot?.querySelector("dialog.sheet .close")?.focus();
+    await done;
   }
 
   close() {
@@ -481,7 +492,8 @@ class SextantHistory extends LitElement {
         <div class="sh"><div><b>${title}</b><small>${s.kind === "room" ? `${s.floor} · ` : ""}last ${HISTORY_HOURS} hours</small></div>
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
-          ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true)}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
+          ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true, null, null,
+            (room, floor) => this._toRoom(room, floor))}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
           ${filters}
           ${place && h?.people ? this._room(s, h, now) : nothing}
