@@ -54,6 +54,9 @@ import "./sextant-history.js";
 const SOURCE_ICONS = { ble: "mdi:bluetooth", wifi: "mdi:wifi", gps: "mdi:map-marker-radius" };
 const LAYOUTS = ["tiles", "rooms", "strip", "rings", "pets", "glance", "faces"];
 const RING_STYLES = ["arc", "comet", "scaled", "plain"];
+// The ring fills over the confidence actually seen (30-90%: the 1st to 99th percentile of a day's fixes, 2026-12-02),
+// not 0-100, so it shows the difference; the colour and the tooltip keep the plain figure.
+const ringFill = (conf) => Math.round(Math.min(1, Math.max(0, (conf - 0.3) / 0.6)) * 100);
 const BAR_COLORS = ["full", "pastel", "muted"];
 const MODE_STYLES = ["pill", "badge"];
 const LOW_BATTERY = 20;
@@ -129,7 +132,7 @@ class SextantWhereCard extends LitElement {
     const pulse = this._config.pulse_minutes ?? 5;
     const moved = r.level && pulse > 0 && r.stay != null && r.stay < pulse * 60;
     return {
-      style: r.level ? `--c:${r.level.color};--p:${Math.round(r.conf * 100)}` : r.away ? "--c:var(--purple-color, #926bc7);--p:100" : "--c:var(--divider-color);--p:0",
+      style: r.level ? `--c:${r.level.color};--p:${ringFill(r.conf)}` : r.away ? "--c:var(--purple-color, #926bc7);--p:100" : "--c:var(--divider-color);--p:0",
       cls: `${r.level ? "lit" : ""} ${moved ? "moved" : ""}`,
       title: r.level ? `${r.level.label} ${Math.round(r.conf * 100)}%` : "",
     };
@@ -139,8 +142,11 @@ class SextantWhereCard extends LitElement {
     const fallback = r.pet ? html`<ha-icon icon=${classIcon(r.via) || "mdi:paw"}></ha-icon>` : r.name[0];
     const badgeIcon = typeof badge === "string" ? badge : r.moving?.icon || (r.away ? SOURCE_ICONS[r.source] || "mdi:home-export-outline" : r.paired ? "mdi:vector-combine" : classIcon(r.via));
     // As on the house's Mushroom person cards: green home, blue in a named zone, orange on the move, red away.
-    // Home on a phone that says it is locked: blue, grey when it has not said, green only while it is in use.
-    const home = r.moving || r.via !== "phone" || r.in_use === true ? "" : r.in_use === false ? "var(--blue-color, #2196f3)" : "var(--grey-color, #9e9e9e)";
+    // Home: green only while the phone or watch that places them says it is in use (a watch: worn and unlocked),
+    // blue when it says locked and for things that cannot be unlocked (tags, collars: apart from a pet's green
+    // ring), grey while a phone or watch has not said.
+    const device = r.via === "phone" || r.via === "watch";
+    const home = r.moving || (device && r.in_use === true) ? "" : device && r.in_use == null ? "var(--grey-color, #9e9e9e)" : "var(--blue-color, #2196f3)";
     const bc = !r.away ? home :r.zone ? "var(--blue-color, #2196f3)" : r.moving ? "var(--orange-color, #ff9800)" : "var(--red-color, #f44336)";
     const k = this._conf(r);
     return html`<span class="ring ${k.cls} ${size}" style=${k.style} title=${k.title}>
