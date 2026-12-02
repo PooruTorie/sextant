@@ -9389,6 +9389,7 @@ async def async_setup(hass, config):
                 _LOGGER.error(f"Failed to register panel: {e}")
         else:
             _LOGGER.info("Sextant sidebar panel is disabled by integration options.")
+        await _bump_card_resources(hass)
 
         # Move any legacy www/sextant_maps flat files into the Store (once), then
         # load the layout into the in-memory cache. Store writes are atomic, so
@@ -9603,6 +9604,33 @@ async def async_setup_entry(hass, entry):
             _clear_marketplace_restart(hass)
         await _clear_restart_if_same_code(hass)
     return ok
+
+
+# A dashboard resource of Sextant's: /sextant/<file>.js or /sextant/v/<any version>/<file>.js, maybe with a ?query.
+_CARD_RESOURCE = re.compile(r"^/sextant/(?:v/[^/?]+/)?([\w.-]+\.js)(?:\?.*)?$")
+
+
+async def _bump_card_resources(hass) -> None:
+    """Point Sextant's card resources (the where card, room chip ...) at this version's path, as the panel is.
+
+    The path's version segment is what keeps Home Assistant's service worker from mixing old and new modules, and
+    editing it by hand after each update was missed or mistyped. Only resources already naming one of our files
+    change; YAML-mode resources are the user's file, left alone.
+    """
+    try:
+        res = getattr(hass.data.get("lovelace"), "resources", None)
+        if res is None or not hasattr(res, "async_update_item"):
+            return
+        await res.async_get_info()   # loads the storage collection
+        names = await hass.async_add_executor_job(lambda: {p.name for p in FRONTEND_PATH.glob("*.js")})
+        for item in list(res.async_items()):
+            m = _CARD_RESOURCE.match(item.get("url") or "")
+            url = m and f"/sextant/v/{_CODE_VERSION}/{m[1]}"
+            if m and m[1] in names and item["url"] != url:
+                await res.async_update_item(item["id"], {"url": url})
+                _LOGGER.info("Dashboard resource %s now %s", item["url"], url)
+    except Exception:   # a resource left on the old path still loads; never fail setup over it
+        _LOGGER.exception("Could not update Sextant's dashboard resources")
 
 
 async def async_update_options(hass, entry):

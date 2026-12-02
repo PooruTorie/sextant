@@ -1,7 +1,7 @@
 {
     "domain": "sextant",
     "name": "Sextant",
-    "after_dependencies": ["bluetooth", "recorder"],
+    "after_dependencies": ["bluetooth", "lovelace", "recorder"],
     "codeowners": ["@davidcoulson", "@maxi1134"],
     "config_flow": true,
     "dependencies": ["http", "panel_custom", "websocket_api"],
