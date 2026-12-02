@@ -54,6 +54,9 @@ import "./sextant-history.js";
 const SOURCE_ICONS = { ble: "mdi:bluetooth", wifi: "mdi:wifi", gps: "mdi:map-marker-radius" };
 const LAYOUTS = ["tiles", "rooms", "strip", "rings", "pets", "glance", "faces"];
 const RING_STYLES = ["arc", "comet", "scaled", "plain"];
+// The ring fills over the confidence actually seen (30-90%: the 1st to 99th percentile of a day's fixes, 2026-12-02),
+// not 0-100, so it shows the difference; the colour and the tooltip keep the plain figure.
+const ringFill = (conf) => Math.round(Math.min(1, Math.max(0, (conf - 0.3) / 0.6)) * 100);
 const BAR_COLORS = ["full", "pastel", "muted"];
 const MODE_STYLES = ["pill", "badge"];
 const LOW_BATTERY = 20;
@@ -129,7 +132,7 @@ class SextantWhereCard extends LitElement {
     const pulse = this._config.pulse_minutes ?? 5;
     const moved = r.level && pulse > 0 && r.stay != null && r.stay < pulse * 60;
     return {
-      style: r.level ? `--c:${r.level.color};--p:${Math.round(r.conf * 100)}` : r.away ? "--c:var(--purple-color, #926bc7);--p:100" : "--c:var(--divider-color);--p:0",
+      style: r.level ? `--c:${r.level.color};--p:${ringFill(r.conf)}` : r.away ? "--c:var(--purple-color, #926bc7);--p:100" : "--c:var(--divider-color);--p:0",
       cls: `${r.level ? "lit" : ""} ${moved ? "moved" : ""}`,
       title: r.level ? `${r.level.label} ${Math.round(r.conf * 100)}%` : "",
     };
