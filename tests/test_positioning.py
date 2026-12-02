@@ -3075,15 +3075,26 @@ def test_a_thing_shut_in_holds_through_a_blip_and_comes_back(monkeypatch):
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
     got = _shut_room_walk(monkeypatch, [(0.0, hall, set()), (10.0, hall, {"Hall"}),
                                         (20.0, office, {"Hall"}), (150.0, office, {"Hall"}),
-                                        (160.0, hall, {"Hall"}), (300.0, office, {"Hall"}), (600.0, office, {"Hall"})])
+                                        (160.0, hall, {"Hall"}), (300.0, office, {"Hall"}), (590.0, office, {"Hall"})])
     assert got == ["Hall"] * 7   # a lead of under door_leave_secs moves nothing, and a restart of it starts the clock again
 
 
 def test_a_thing_shut_in_leaves_on_a_long_clear_lead_and_may_come_back(monkeypatch):
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
-    got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (609.0, office, {"Hall"}),
-                                        (610.0, office, {"Hall"}), (700.0, hall, {"Hall"}), (800.0, hall, {"Hall"})])
+    got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (309.0, office, {"Hall"}),
+                                        (310.0, office, {"Hall"}), (700.0, hall, {"Hall"}), (800.0, hall, {"Hall"})])
     assert got == ["Hall", "Hall", "Hall", "Office", "Office", "Hall"]
+
+
+def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch):
+    """Leela, 2026-12-01 18:49: carried out as the Office door shut, then read Kitchen, Foyer
+    and Great Room by turns; each change restarted the clock and she was held in 22 minutes."""
+    hall, office, den = {"Hall": 1.0}, {"Office": 1.0}, {"Kitchen": 1.0}
+    plan = [(0.0, hall, {"Hall"})] + [(10.0 + 30.0 * i, office if i % 2 else den, {"Hall"}) for i in range(11)]
+    got = _shut_room_walk(monkeypatch, plan)
+    assert got[:-1] == ["Hall"] * 11 and got[-1] == "Kitchen"   # 300 s of other rooms leading, whichever
+    plan = [(0.0, hall, {"Hall"}), (10.0, den, {"Hall"}), (200.0, hall, {"Hall"}), (210.0, office, {"Hall"}), (400.0, den, {"Hall"})]
+    assert _shut_room_walk(monkeypatch, plan) == ["Hall"] * 5   # a cycle back in the room restarts it
 
 
 def test_a_thing_outside_stays_out_and_the_door_opening_forgets_who_was_in(monkeypatch):
@@ -3121,14 +3132,14 @@ def test_being_shut_in_starts_when_the_door_shuts_not_after_the_entry_grace(monk
 
 
 def test_a_room_shut_unseen_lets_a_thing_in_on_a_long_clear_lead(monkeypatch):
-    """After a restart the door was already shut: if the first pick put Meg outside, ten
+    """After a restart the door was already shut: if the first pick put Meg outside, five
     minutes of clear readings put him back in. A shutting seen live keeps him out."""
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     for seen, want in ((False, ["Office", "Office", "Office", "Hall"]), (True, ["Office"] * 4)):
         sextant._zone_state.clear()
         sextant._shut_in.clear()
         got = []
-        for t, shares in [(0.0, {"Office": 1.0}), (10.0, {"Hall": 1.0}), (609.0, {"Hall": 1.0}), (610.0, {"Hall": 1.0})]:
+        for t, shares in [(0.0, {"Office": 1.0}), (10.0, {"Hall": 1.0}), (309.0, {"Hall": 1.0}), (310.0, {"Hall": 1.0})]:
             monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
             got.append(sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
                                            now=t, closed={"Hall"}, doors_shut={"Hall": seen})[0])
@@ -3163,7 +3174,7 @@ def test_arriving_on_a_floor_into_a_room_shut_unseen_waits_out_the_long_lead(mon
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
     got = [sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout, now=t,
                                closed={"Hall"}, doors_shut={"Hall": seen}, new_floor=(t == 0.0))[0]
-           for t, seen in ((0.0, False), (300.0, False), (600.0, False), (601.0, True))]
+           for t, seen in ((0.0, False), (150.0, False), (300.0, False), (301.0, True))]
     assert got == ["unknown", "unknown", "Hall", "Hall"]
 
 

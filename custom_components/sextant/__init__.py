@@ -1115,9 +1115,10 @@ TUNING_SPEC = {
     # (a cat read through the wall is not in a room it cannot open); a thing that went in just
     # before the door closed, and was placed a little late, still gets this long.
     "door_entry_grace_secs": (180.0, float, 0.0, 3600.0),
-    # A thing in a room when its door shut is only placed outside it once another room has led
+    # A thing in a room when its door shut is only placed outside it once other rooms have led
     # clearly and without a break this long; until then a blip through the wall changes nothing.
-    "door_leave_secs": (600.0, float, 0.0, 7200.0),
+    # 300: Fry, really shut in the Office, read outside it for 3.4 minutes at most (2026-12-01).
+    "door_leave_secs": (300.0, float, 0.0, 7200.0),
     # The floor lead that moves a thing shut in a room to another floor (held door_leave_secs).
     "door_floor_margin": (0.25, float, 0.0, 1.0),
     # A repair is raised for a room's sensor (other sensors, door contact) that has been unavailable
@@ -7689,7 +7690,9 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             st["left_at"] = None
         return incumbent, bool(st["locked"]), speed   # locked only while still: the subzone guard keeps its spot
     ch = st["challenge"]
-    if ch and ch.get("zone") == best:
+    # Out of the room it was shut in, the clock runs while any other room leads: Leela, carried out
+    # as the door shut, read Kitchen, Foyer and Great Room by turns and was held inside 22 minutes.
+    if ch and (ch.get("zone") == best or (incumbent == home and ch.get("home"))):
         since = ch["since"]
     else:
         since = challenge_since if challenge_since is not None else now
@@ -7700,7 +7703,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
     # on the way from the bedroom to the office below). The challenge keeps
     # its clock, so a challenge that lapses costs the room switch nothing.
-    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {})}
+    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {}), **({"home": True} if incumbent == home else {})}
     return incumbent, bool(st["locked"]), speed
 
 
