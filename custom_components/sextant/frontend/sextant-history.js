@@ -164,7 +164,8 @@ class SextantHistory extends LitElement {
         people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end),
           away: p.pet ? [] : awaySpans(r?.[p.id], end) })),   // a pet's person entity need not mean home
         // A sensor the recorder leaves out has no rows: the mode entity's history is all there is.
-        modes: ro?.[occ]?.length ? modeStays(ro[occ].map((x) => ({ s: NOT_KNOWN.has(x.s) || !("mode" in (x.a || {})) ? "unknown" : x.a.mode ?? "", lu: x.lu })   // no attribute yet (a reload) is not known, not no mode), null, true, end)
+        // A sensor state with no mode attribute yet (a reload) is not known, rather than no mode.
+        modes: ro?.[occ]?.length ? modeStays(ro[occ].map((x) => ({ s: NOT_KNOWN.has(x.s) || !("mode" in (x.a || {})) ? "unknown" : x.a.mode ?? "", lu: x.lu })), null, true, end)
           .map((s) => ({ ...s, room: subject.room, floor: subject.floor }))
           : modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
