@@ -7692,7 +7692,10 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     ch = st["challenge"]
     # Out of the room it was shut in, the clock runs while any other room leads: Leela, carried out
     # as the door shut, read Kitchen, Foyer and Great Room by turns and was held inside 22 minutes.
-    if ch and (ch.get("zone") == best or (incumbent == home and ch.get("home"))):
+    # Not into another shut room or a far one: each of those has its own long lead to earn.
+    shutting = list(_shut_in.get(entity) or ()) if incumbent == home else None
+    carry = shutting is not None and best not in closed and not _far_move(zone_polys, incumbent, best, scale)
+    if ch and (ch.get("zone") == best or (carry and ch.get("home") == shutting)):
         since = ch["since"]
     else:
         since = challenge_since if challenge_since is not None else now
@@ -7703,7 +7706,7 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
     # on the way from the bedroom to the office below). The challenge keeps
     # its clock, so a challenge that lapses costs the room switch nothing.
-    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {}), **({"home": True} if incumbent == home else {})}
+    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
     return incumbent, bool(st["locked"]), speed
 
 

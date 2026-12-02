@@ -3097,6 +3097,19 @@ def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch
     assert _shut_room_walk(monkeypatch, plan) == ["Hall"] * 5   # a cycle back in the room restarts it
 
 
+def test_a_shut_in_lead_does_not_carry_into_a_room_shut_unseen(monkeypatch):
+    """Codex review: Kitchen led 299 s, then an unseen-shut Office took the lead; it must earn its own."""
+    sextant._zone_state.clear()
+    sextant._shut_in.clear()
+    layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+    got = []
+    for t, shares in [(0.0, {"Hall": 1.0}), (10.0, {"Kitchen": 1.0}), (305.0, {"Office": 1.0}), (310.0, {"Office": 1.0})]:
+        monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
+        got.append(sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout, now=t,
+                                       closed={"Hall", "Office"}, doors_shut={"Hall": 1.0, "Office": False})[0])
+    assert got == ["Hall"] * 4
+
+
 def test_a_thing_outside_stays_out_and_the_door_opening_forgets_who_was_in(monkeypatch):
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
     assert _shut_room_walk(monkeypatch, [(0.0, office, set()), (10.0, hall, {"Hall"}), (900.0, hall, {"Hall"})]) == ["Office"] * 3
