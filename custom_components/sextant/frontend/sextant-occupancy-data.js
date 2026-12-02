@@ -70,6 +70,13 @@ export function outsideNow(states) {
  *  ``ids`` is the room sensor's {display name: thing slug}; a person (or a pet that is a
  *  person) is found by the friendly name the room sensor listed them under. ``classes`` is the
  *  layout's thing_classes, for the class of the thing doing the tracking. */
+/** A cat's place on sensor.sextant_cat_activity's day board: {points, rank, of}, or {} when it is not on it. */
+function boardPlace(states, slug) {
+  const day = states?.["sensor.sextant_cat_activity"]?.attributes?.day;
+  const i = slug && Array.isArray(day) ? day.findIndex((r) => r.entity === slug) : -1;
+  return i < 0 ? {} : { points: Number(day[i].points) || 0, rank: i + 1, of: day.length };
+}
+
 export function chipDetail(states, name, ids, classes) {
   states = states || {};
   const person = Object.keys(states).find((id) => id.startsWith("person.") && (states[id]?.attributes?.friendly_name || id.slice(7)) === name);
@@ -99,6 +106,8 @@ export function chipDetail(states, name, ids, classes) {
     settled: a.presence === "here" && !outside ? a.settled_conf ?? null : null,
     accessPoint: a.access_point || null, gpsAccuracy: a.gps_accuracy ?? null,
     heardAt: heard ? Date.parse(heard) : null,
+    activity: activityOf(a),   // a motion collar's resting / moving / fast
+    ...boardPlace(states, slug),
   };
 }
 

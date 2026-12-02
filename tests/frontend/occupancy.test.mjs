@@ -461,3 +461,20 @@ test("awaySpans finds each spell away from home, unknown ending one, and the las
   assert.deepEqual(awaySpans(rows, 900), [[100, 300], [500, 600], [620, 900]]);
   assert.deepEqual(awaySpans(undefined, 900), []);
 });
+
+test("chipDetail gives a cat's collar activity and its place on the day's board", async () => {
+  const { chipDetail } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const states = {
+    "person.socks": { attributes: { friendly_name: "Socks" } },
+    "sensor.socks_sextant_pet_location": { attributes: { room: "Kitchen", via: "socks_tag", activity: "shake" } },
+    "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "leela", points: 17.6 }, { entity: "socks", points: 15.9 }] } },
+  };
+  const d = chipDetail(states, "Socks", {});
+  assert.equal(d.activity.label, "Moving");
+  assert.deepEqual([d.points, d.rank, d.of], [15.9, 2, 2]);
+  states["sensor.socks_sextant_pet_location"].attributes.source = "held";
+  delete states["sensor.sextant_cat_activity"];
+  const held = chipDetail(states, "Socks", {});
+  assert.equal(held.activity, null);
+  assert.equal(held.points, undefined);
+});
