@@ -93,13 +93,14 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
 }
 
 /** A person's or pet's round face on a room's sheet: their photo, else their initial (a paw for a pet) in their colour. */
-function face(hass, p) {
+function face(hass, p, onOpen) {
   const pic = p.id && hass?.states?.[p.id]?.attributes?.entity_picture;
   let src = null;
   try { src = pic && hass?.hassUrl(pic); } catch (e) { /* a malformed picture URL: the initial instead */ }
-  return html`<span class="face" title=${p.name} style=${`--c: ${thingColor(p.name)}`}>
-      ${src ? html`<img src=${src} alt="" @load=${(e) => e.target.classList.remove("broken")} @error=${(e) => e.target.classList.add("broken")}>` : nothing}
-      <span class="letter">${p.pet ? html`<ha-icon icon="mdi:paw"></ha-icon>` : p.name.slice(0, 1).toUpperCase()}</span></span>`;
+  const inner = html`${src ? html`<img src=${src} alt="" @load=${(e) => e.target.classList.remove("broken")} @error=${(e) => e.target.classList.add("broken")}>` : nothing}
+      <span class="letter">${p.pet ? html`<ha-icon icon="mdi:paw"></ha-icon>` : p.name.slice(0, 1).toUpperCase()}</span>`;
+  return onOpen ? html`<button class="face" title=${p.name} aria-label=${`${p.name}: history`} style=${`--c: ${thingColor(p.name)}`} @click=${onOpen}>${inner}</button>`
+    : html`<span class="face" title=${p.name} style=${`--c: ${thingColor(p.name)}`}>${inner}</span>`;
 }
 
 const NOT_KNOWN = new Set(["unknown", "unavailable"]);
@@ -181,6 +182,14 @@ class SextantHistory extends LitElement {
     await done;
   }
 
+  /** From a room's sheet to a person's or pet's, the same way. */
+  async _toPerson(p) {
+    const done = this.open({ kind: "person", name: p.name, label: p.pet ? p.name : firstName(p.name), pet: p.pet }, this._opener);
+    await this.updateComplete;
+    this.shadowRoot?.querySelector("dialog.sheet .close")?.focus();
+    await done;
+  }
+
   close() {
     this.shadowRoot?.querySelector("dialog.sheet")?.close();   // while modal, the page behind it takes no focus
     this._subject = null; this._hist = null; this._token = null; this._data = null;
@@ -235,6 +244,10 @@ class SextantHistory extends LitElement {
     .face { position: relative; width: 56px; height: 56px; margin-left: -14px; border-radius: 50%; overflow: hidden; display: flex; align-items: center;
       justify-content: center; border: 2px solid var(--card-background-color); background: var(--c); color: #fff; font-size: 22px; font-weight: 700; --mdc-icon-size: 28px; }
     .face:first-child { margin-left: 0; }
+    button.face { padding: 0; font-family: inherit; cursor: pointer; }
+    button.face:focus-visible, .bar button.ln:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .bar button.ln { font: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+    .bar button.ln:hover { text-decoration: underline; }
     .face.none { background: var(--secondary-background-color); color: var(--secondary-text-color); }
     .face img { width: 100%; height: 100%; object-fit: cover; }
     .face img:not(.broken) + .letter, .face img.broken { display: none; }
@@ -328,7 +341,8 @@ class SextantHistory extends LitElement {
   /** Bars of time, one per {label, c, secs}, the longest full width. */
   _bars(bars) {
     const most = Math.max(...bars.map((b) => b.secs), 1);
-    return bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}><span class="ln" title=${b.title || b.label}>${b.label}</span><span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
+    return bars.map((b) => html`<div class="bar" style=${`--c: ${b.c}`}>${b.open ? html`<button class="ln" title=${b.title || b.label} aria-label=${`${b.title || b.label}: history`} @click=${b.open}>${b.label}</button>`
+      : html`<span class="ln" title=${b.title || b.label}>${b.label}</span>`}<span class="track"><i style=${`width: ${(b.secs / most) * 100}%`}></i></span>
       <span class="v">${fmtAge(b.secs)}</span></div>`);
   }
 
@@ -390,7 +404,8 @@ class SextantHistory extends LitElement {
         spans: (shown.find((p) => p.name === e.name)?.stays || []).filter(inRoom).map((x) => clip(x.start, x.end)),
         away: shown.find((p) => p.name === e.name)?.away || [] })),
       ...Object.keys(modeSecs).map((m) => ({ label: m, c: amber, spans: modes.filter((x) => x.mode === m).map((x) => clip(x.start, x.end)) }))];
-    const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
+    const toPerson = (name) => { const p = h.people.find((x) => x.name === name); return p ? () => this._toPerson(p) : null; };
+    const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs, open: toPerson(e.name) })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
     // The room's mode each hour, whatever the filter: it is the room's, against people's time in it (all of them, whatever the filter).
@@ -414,8 +429,8 @@ class SextantHistory extends LitElement {
       ["Last 24 hours", this._lanes(lanes, from, span, now)],
     ];
     // Four faces fit a narrow phone beside the text; more are a count.
-    const faces = here.length > 4 ? [...here.slice(0, 3).map((p) => face(this.hass, p)), html`<span class="face none">+${here.length - 3}</span>`]
-      : here.map((p) => face(this.hass, p));
+    const faces = here.length > 4 ? [...here.slice(0, 3).map((p) => face(this.hass, p, () => this._toPerson(p))), html`<span class="face none">+${here.length - 3}</span>`]
+      : here.map((p) => face(this.hass, p, () => this._toPerson(p)));
     return html`<div class="now rnow">
         <div class="faces">${here.length ? faces : html`<span class="face none"><ha-icon icon="mdi:door-open"></ha-icon></span>`}</div>
         <div><div class="place">${here.length ? "Occupied" : "Empty"} ${fmtAge(now - since)}</div>
