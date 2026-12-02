@@ -27,6 +27,36 @@ def _point(x, y, rotation):
     return ROTATIONS[rotation](x, y)
 
 
+def raw_position(response, vacuum_entity_id, map_id, rotation):
+    """Extract a valid raw Deebot position from Home Assistant's action response."""
+    if (not isinstance(response, Mapping) or isinstance(rotation, bool)
+            or not isinstance(rotation, int) or rotation not in ROTATIONS):
+        return None
+    result = response.get(vacuum_entity_id)
+    if not isinstance(result, Mapping):
+        return None
+    resp = result.get("resp")
+    if not isinstance(resp, Mapping):
+        return None
+    body = resp.get("body")
+    if not isinstance(body, Mapping):
+        return None
+    data = body.get("data")
+    if not isinstance(data, Mapping):
+        return None
+    position = data.get("deebotPos")
+    if not isinstance(position, Mapping):
+        return None
+    invalid = position.get("invalid")
+    if isinstance(invalid, bool) or invalid != 0:
+        return None
+    response_map_id = data.get("mid")
+    if (response_map_id is not None and map_id is not None
+            and str(response_map_id) != str(map_id)):
+        return None
+    return _point(position.get("x"), position.get("y"), rotation)
+
+
 def geometry(attributes):
     """Return active-map rooms/positions, or None while source data is incomplete."""
     if not isinstance(attributes, Mapping):

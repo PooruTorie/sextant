@@ -4849,27 +4849,29 @@ async def _robot_cycle(hass, layout):
 
 
 async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
-    """Publish the Ecovacs position from its selected geometry sensor."""
+    """Align from geometry and publish the latest live Ecovacs position."""
     source = hass.states.get(cfg.get("map_entity"))
     if source is None or source.state in ("unknown", "unavailable"):
-        return
+        return False
     data = ecovacs_mod.geometry(source.attributes)
-    if data is None or "deebot" not in data["positions"]:
-        return
-    if (cfg.get("map_id") != data["map_id"]
-            or cfg.get("map_rotation") != data["rotation"]
-            or cfg.get("map_rooms") != data["rooms"]):
+    if data is None:
+        return False
+    map_changed = (
+        cfg.get("map_id") != data["map_id"]
+        or cfg.get("map_rotation") != data["rotation"]
+    )
+    if map_changed or cfg.get("map_rooms") != data["rooms"]:
         async with LAYOUT_LOCK:
             current = get_layout_for_edit(hass)
             if not isinstance(current, dict):
-                return
+                return False
             current_cfg = (current.get("robots") or {}).get(vac)
             if not isinstance(current_cfg, dict) or current_cfg.get("map_entity") != cfg.get("map_entity"):
-                return
+                return False
             floor = next((f for f in current.get("floor", [])
                           if f.get("name") == current_cfg.get("floor")), None)
             if floor is None:
-                return
+                return False
             aligned = ecovacs_mod.alignment(
                 data, floor, current_cfg.get("dock_plan"), current_cfg.get("room_overrides"),
             )
@@ -4877,25 +4879,75 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             await save_layout(hass, current)
         layout, cfg = current, current_cfg
     if not (cfg.get("fit") or {}).get("transform"):
-        return
+        return False
     state_obj = hass.states.get(vac)
     state = state_obj.state if state_obj is not None else None
-    map_xy = tuple(data["positions"]["deebot"])
-    transform = cfg["fit"]["transform"]
+    if state != "docked" and state not in ROBOT_OUT_STATES:
+        return False
+
     rs = _robot_state.setdefault(vac, _new_robot_state())
+    rotation, map_id = data["rotation"], data["map_id"]
+    position_context_changed = rs.get("map_id") != map_id or rs.get("map_rotation") != rotation
+    poll_context_changed = rs.get("poll_map_id") != map_id or rs.get("poll_rotation") != rotation
+    if position_context_changed and rs.get("map") is not None:
+        rs.update(map=None, map_id=None, map_rotation=None, at=None)
+
+    if state == "docked":
+        rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None, was_docked=True)
+        dock_map = cfg.get("dock_map")
+        if not isinstance(dock_map, (list, tuple)) or len(dock_map) != 2:
+            return False
+        map_xy = tuple(dock_map)
+    else:
+        if rs.pop("was_docked", False):
+            rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None)
+        now = time.time()
+        if (not rs["inflight"]
+                and (poll_context_changed
+                     or now - rs["last_poll"] >= _tuning(layout, "robot_poll_secs"))):
+            rs["inflight"], rs["last_poll"] = True, now
+            rs.update(poll_map_id=map_id, poll_rotation=rotation)
+            hass.async_create_background_task(
+                _ecovacs_robot_poll(hass, vac, map_id, rotation),
+                f"sextant Ecovacs position poll {vac}",
+            )
+        if (rs.get("map") is None or rs.get("map_id") != map_id
+                or rs.get("map_rotation") != rotation):
+            return False
+        map_xy = tuple(rs["map"])
+
+    transform = cfg["fit"]["transform"]
     row_exists = any(r.get("ent") == robot_thing(vac) for r in apitricords)
-    if (rs.get("map") == map_xy and rs.get("map_id") == data["map_id"]
-            and rs.get("state") == state and rs.get("transform") == transform
-            and rs.get("floor") == cfg["floor"] and row_exists) or rs.get("inflight"):
-        return
+    if rs.get("publishing"):
+        return False
+    if (rs.get("published_map") == map_xy and rs.get("published_map_id") == map_id
+            and rs.get("published_rotation") == rotation
+            and rs.get("published_state") == state
+            and rs.get("published_transform") == transform
+            and rs.get("published_floor") == cfg["floor"] and row_exists):
+        return False
+    thing = robot_thing(vac)
+    before = next((r for r in apitricords if r.get("ent") == thing), None)
+    before_position = _robot_position_signature(before)
     now = time.time()
-    rs["inflight"] = True
+    rs["publishing"] = True
     try:
         await _publish_robot(hass, layout, vac, cfg, map_xy, now, state)
-        rs.update(map=map_xy, map_id=data["map_id"], at=now, state=state,
-                  transform=transform, floor=cfg["floor"])
+        after = next((r for r in apitricords if r.get("ent") == thing), None)
+        rs.update(published_map=map_xy, published_map_id=map_id, published_rotation=rotation,
+                  published_state=state, published_transform=transform,
+                  published_floor=cfg["floor"])
+        return before_position != _robot_position_signature(after)
     finally:
-        rs["inflight"] = False
+        rs["publishing"] = False
+
+
+def _robot_position_signature(row):
+    """Fields whose change should push a source-driven robot position update."""
+    if row is None:
+        return None
+    fields = ("cords", "raw", "zone", "sub_zone", "floor", "robot_state")
+    return tuple(row.get(key) for key in fields)
 
 
 async def _ecovacs_source_changed(hass, event):
@@ -4903,10 +4955,39 @@ async def _ecovacs_source_changed(hass, event):
     layout = get_layout(hass)
     if not isinstance(layout, dict):
         return
+    changed = False
     for vac, cfg in _robots(layout).items():
         if (isinstance(cfg, dict) and cfg.get("provider") == "ecovacs"
                 and entity_id in (vac, cfg.get("map_entity"))):
-            await _ecovacs_robot_cycle(hass, layout, vac, cfg)
+            changed = await _ecovacs_robot_cycle(hass, layout, vac, cfg) or changed
+    if changed:
+        async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
+
+
+async def _ecovacs_robot_poll(hass, vac, map_id, rotation):
+    """Fetch one live position through Home Assistant's Ecovacs action."""
+    rs = _robot_state.setdefault(vac, _new_robot_state())
+    try:
+        response = await hass.services.async_call(
+            "ecovacs", "raw_get_positions", {"entity_id": vac},
+            blocking=True, return_response=True,
+        )
+        position = ecovacs_mod.raw_position(response, vac, map_id, rotation)
+        if position is None:
+            rs["reads_failed"] = rs.get("reads_failed", 0) + 1
+            rs["last_error"] = "no valid Deebot position in the action response"
+            return
+        rs.update(map=position, map_id=map_id, map_rotation=rotation,
+                  at=time.time(), fails=0, last_error=None)
+        rs["reads_ok"] = rs.get("reads_ok", 0) + 1
+    except Exception as e:  # noqa: BLE001 - a failed read keeps the last good fix
+        rs["fails"] = rs.get("fails", 0) + 1
+        rs["reads_failed"] = rs.get("reads_failed", 0) + 1
+        rs["last_error"] = str(e)[:200]
+        if rs["fails"] in (1, 10) or rs["fails"] % 100 == 0:
+            _LOGGER.info("Ecovacs robot %s: position not read (%d in a row): %s", vac, rs["fails"], e)
+    finally:
+        rs["inflight"] = False
 
 
 async def _robot_poll(hass, vac):

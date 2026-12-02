@@ -222,13 +222,11 @@ Things page lines that map up with one of your floors:
 After that the robot is a thing like any other - `sensor.vacuum_<name>_sextant_room`,
 `_floor`, `_spot`, `_location` (with the vacuum's own state in
 `vacuum_state`), a trail on Live and a history. While docked it is at its
-dock and costs nothing; while out it is asked where it is every
-`robot_poll_secs` (30 s). Each ask makes the Roborock integration fetch and
-parse the map, which holds Home Assistant's event loop for a few hundred
-milliseconds, so raise it if a vacuum's cleaning shows up in the loop's
-timings. A read that fails keeps the last position; the card counts reads
-that worked and failed since Home Assistant started, which is how to tell
-whether the interval is too short.
+dock and is not polled; while out it is asked where it is every
+`robot_poll_secs` (30 s). Roborock reads fetch and parse its map; Ecovacs uses
+Home Assistant's `ecovacs.raw_get_positions` action. A failed read keeps the
+last position; Ecovacs positions are accepted only when the response reports
+`invalid: 0`.
 
 This needs the `roborock.get_vacuum_map_rooms` action, which Home Assistant's
 built-in Roborock integration does not have yet; the
@@ -248,9 +246,12 @@ In the **Robot vacuums** card, choose the Deebot's map geometry sensor (Sextant
 will suggest one on the same device), select the floor, and press **Line up**.
 Rooms match by name or linked area; use **Room-name overrides** when an
 Ecovacs room name needs an explicit plan-room match. Sextant fits the sensor's
-room geometry and charger to the floor, then follows the `deebot` position on
-sensor changes. Mark the dock on Live if the room matches alone cannot settle
-the fit. At least two fit points are needed (matching rooms plus the marked
-dock, when needed). The companion sensor must have an active map and usable
-room geometry before alignment; if the sensor is unavailable, Sextant waits
-for it rather than treating the charger as the robot.
+room geometry and charger to the floor, then uses Home Assistant's
+`ecovacs.raw_get_positions` action to follow the robot while it is away from
+the dock. Polling uses the shared `robot_poll_secs` interval; the selected
+geometry sensor is still needed for room alignment, map rotation and dock
+position. Mark the dock on Live if the room matches alone cannot settle the
+fit. At least two fit points are needed (matching rooms plus the marked dock,
+when needed). The companion sensor must have an active map and usable room
+geometry before alignment. If the action read fails, has an invalid position,
+or reports a different map, Sextant keeps the last good position.
