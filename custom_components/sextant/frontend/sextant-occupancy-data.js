@@ -315,16 +315,18 @@ export function roomTime(people, room, floor, from, to) {   // room null: anywhe
   const d = new Date(from * 1000), hours = [];
   for (let t = from - d.getMinutes() * 60 - d.getSeconds() - d.getMilliseconds() / 1000; t < to; t += 3600)
     hours.push({ t, min: mins(spells, t), people: mins(peopled, t), pets: mins(petted, t) });
-  return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours, visits };
+  return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours, visits, peopled };
 }
 
-/** The mode a room was in for each of ``hours`` (roomTime's): the one on longest in that hour, if on for at least half
- *  the minutes people were in that hour (pets do not count: in use 20 min, 15 of them in a mode, is that mode); null for an hour no person was in. */
-export function hourModes(hours, modes) {
+/** The mode a room was in for each of ``hours`` (roomTime's): the one on longest while people were in (``peopled``, roomTime's
+ *  [[start, end]]), if that is at least half their time in the hour (in 20 min, 15 of them in a mode, is that mode). Pets do
+ *  not count, and a mode on only while the room was empty does not either. */
+export function hourModes(hours, modes, peopled) {
   return hours.map(({ t, people }) => {
     const on = Object.create(null);   // mode names are the user's: "constructor" must not find Object's
-    for (const m of modes || []) on[m.mode] = (on[m.mode] || 0) + Math.max(0, Math.min(m.end, t + 3600) - Math.max(m.start, t));
-    const [mode, secs] = Object.entries(on).sort((a, b) => b[1] - a[1])[0] || [];
+    for (const m of modes || []) for (const [a, b] of peopled || [])
+      on[m.mode] = (on[m.mode] || 0) + Math.max(0, Math.min(m.end, b, t + 3600) - Math.max(m.start, a, t));
+    const [mode, secs] = Object.entries(on).sort((x, y) => y[1] - x[1])[0] || [];
     return people > 0 && secs >= people * 30 ? mode : null;
   });
 }
