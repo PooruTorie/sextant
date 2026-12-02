@@ -199,7 +199,9 @@ def setup(hass):
 
     def heard(info):
         data = (info.manufacturer_data or {}).get(APPLE)
-        if data is not None and nearby_info(bytes(data)) is not None:
+        raw = getattr(info, "raw", None)
+        # manufacturer_data is merged across a scanner's packets: only a packet that carries it renews it.
+        if data is not None and nearby_info(bytes(data)) is not None and (not raw or bytes(data) in raw):
             _heard[str(info.address).upper()] = (bytes(data), time.monotonic())
 
     def follow():
@@ -284,4 +286,6 @@ def setup(hass):
             bluetooth.BluetoothScanningMode.PASSIVE), hass.bus.async_listen("state_changed", moved, event_filter=is_move))
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Watch advertisement log not started: %s", e)
+        for addr in list(subs):
+            subs.pop(addr)()
         return None

@@ -118,6 +118,9 @@ def test_every_scanners_adverts_keep_the_reading_fresh(monkeypatch):
     assert wa.in_use_now(hass, "private_ble_device_david_phone", 120) is None          # HA's copy is 5 minutes old
     feeds["AA:BB"](NS(address="AA:BB", manufacturer_data={wa.APPLE: bytes.fromhex("10057b1caabbcc")}))
     assert wa.in_use_now(hass, "private_ble_device_david_phone", 120) is True
+    wa._heard["AA:BB"] = (bytes.fromhex("10057b1caabbcc"), time.monotonic() - 300)
+    feeds["AA:BB"](NS(address="AA:BB", raw=b"\x02\x01\x06", manufacturer_data={wa.APPLE: bytes.fromhex("10057b1caabbcc")}))
+    assert wa.in_use_now(hass, "private_ble_device_david_phone", 120) is None   # merged, not in this packet
     old = NS(attributes=dict(tracker.attributes))
     tracker.attributes = {"current_address": "CC:DD"}
     listeners[0](NS(data={"entity_id": tracker.entity_id, "old_state": old, "new_state": tracker}))
