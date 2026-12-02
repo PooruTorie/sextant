@@ -94,6 +94,41 @@ def test_in_use_reads_the_iphone_status_bit(monkeypatch):
     assert wa.in_use_now(hass, "p", 60) is None
 
 
+def test_every_scanners_adverts_keep_the_reading_fresh(monkeypatch):
+    """HA's latest advert stays the loud proxy's old one while weaker proxies hear repeats: the
+    per-address feed keeps the newest, and drops it once the address goes."""
+    import sys
+    import time
+    from types import SimpleNamespace as NS
+    import homeassistant.components as comps
+    feeds, dropped = {}, []
+    stale = NS(address="CC:DD", source="p", rssi=-70, time=time.monotonic() - 300, manufacturer_data={wa.APPLE: bytes.fromhex("10053b1caabbcc")})
+    bluetooth = NS(BluetoothCallbackMatcher=dict, BluetoothScanningMode=NS(PASSIVE="passive"),
+                   async_last_service_info=lambda h, a, c: stale,
+                   async_register_callback=lambda h, cb, m, mode: lambda: None,
+                   async_register_advertisement_callback=lambda h, cb, a: feeds.setdefault(a, cb) and (lambda: dropped.append(a)))
+    monkeypatch.setitem(sys.modules, "homeassistant.components.bluetooth", bluetooth)
+    monkeypatch.setattr(comps, "bluetooth", bluetooth, raising=False)
+    tracker = NS(entity_id="device_tracker.private_ble_device_david_phone", attributes={"current_address": "aa:bb"})
+    listeners = []
+    hass = NS(states=NS(async_all=lambda d: [tracker], get={tracker.entity_id: tracker}.get), config=NS(path=lambda n: n),
+              bus=NS(async_listen=lambda ev, cb, event_filter: listeners.append(cb) or (lambda: None)),
+              loop=NS(call_later=lambda s, cb: NS(cancel=lambda: None)), async_add_executor_job=lambda fn, *a: None)
+    stop = wa.setup(hass)
+    assert wa.in_use_now(hass, "private_ble_device_david_phone", 120) is None          # HA's copy is 5 minutes old
+    feeds["AA:BB"](NS(address="AA:BB", manufacturer_data={wa.APPLE: bytes.fromhex("10057b1caabbcc")}))
+    assert wa.in_use_now(hass, "private_ble_device_david_phone", 120) is True
+    wa._heard["AA:BB"] = (bytes.fromhex("10057b1caabbcc"), time.monotonic() - 300)
+    feeds["AA:BB"](NS(address="AA:BB", raw=b"\x02\x01\x06", manufacturer_data={wa.APPLE: bytes.fromhex("10057b1caabbcc")}))
+    assert wa.in_use_now(hass, "private_ble_device_david_phone", 120) is None   # merged, not in this packet
+    old = NS(attributes=dict(tracker.attributes))
+    tracker.attributes = {"current_address": "CC:DD"}
+    listeners[0](NS(data={"entity_id": tracker.entity_id, "old_state": old, "new_state": tracker}))
+    assert dropped == ["AA:BB"] and "CC:DD" in feeds and "AA:BB" not in wa._heard
+    stop()
+    assert dropped == ["AA:BB", "CC:DD"]
+
+
 def test_a_thing_whose_sensors_were_renamed_reads_the_tracker_on_their_device(monkeypatch):
     """Michelle's phone: Sextant knows it as private_ble_michelle_phone, the name of Private BLE
     Device's sensors, but the device's tracker kept device_tracker.private_ble_device_michelle_new_iphone."""
