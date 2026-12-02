@@ -481,12 +481,19 @@ test("chipDetail gives a cat's collar activity and its place on the day's board"
   assert.equal(held.points, undefined);
 });
 
-test("hourModes marks an hour with the mode on for at least half of it", async () => {
+test("hourModes marks an hour with a mode on for at least half the time people were in", async () => {
   const { hourModes } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
-  const h = [{ t: 0 }, { t: 3600 }, { t: 7200 }, { t: 10800 }];
-  // Sleep 0:40-2:20 covers hour 1 whole and 20 min of hours 0 and 2; Movie 3:00-3:31 just wins hour 3.
-  const modes = [{ mode: "Sleep", start: 2400, end: 8400 }, { mode: "Movie", start: 10800, end: 12660 }];
-  assert.deepEqual(hourModes(h, modes), [null, "Sleep", null, "Movie"]);
-  assert.deepEqual(hourModes(h, undefined), [null, null, null, null]);
-  assert.deepEqual(hourModes(h, [{ mode: "constructor", start: 0, end: 3600 }]), ["constructor", null, null, null]);
+  const h = [{ t: 0, people: 20 }, { t: 3600, people: 60 }, { t: 7200, people: 0 }, { t: 10800, people: 40 }, { t: 14400, people: 5 }, { t: 18000, people: 20 }];
+  const peopled = [[0, 1200], [3600, 7200], [10800, 13200], [17700, 18000], [18000, 19200]];
+  const modes = [
+    { mode: "Sleep", start: 300, end: 1200 },     // hour 0: 15 of the 20 min people were in
+    { mode: "Sleep", start: 3600, end: 4800 },    // hour 1: 20 of 60, short of half
+    { mode: "Sleep", start: 7200, end: 10800 },   // hour 2: only a cat in
+    { mode: "Sleep", start: 10800, end: 11400 }, { mode: "Movie", start: 11400, end: 12600 },   // hour 3: Movie 20 of 40 (exactly half) beats Sleep 10
+    { mode: "Sleep", start: 14400, end: 17700 },  // hour 4: on 55 min, all of it before the 5 min someone came in
+    { mode: "Sleep", start: 18000, end: 18600 },  // hour 5: 10 of 20, exactly half
+  ];
+  assert.deepEqual(hourModes(h, modes, peopled), ["Sleep", null, null, "Movie", null, "Sleep"]);
+  assert.deepEqual(hourModes(h, undefined, peopled), [null, null, null, null, null, null]);
+  assert.deepEqual(hourModes(h, [{ mode: "constructor", start: 0, end: 3600 }], peopled)[0], "constructor");
 });
