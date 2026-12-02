@@ -8959,6 +8959,51 @@ def _register_calibration_services(hass) -> None:
         }),
     )
 
+    async def _update_layout(call: ServiceCall) -> dict:
+        """Change keys on one floor or one item on it, without the editor.
+
+        For scripts and MCP clients: the same checks and room clipping as a
+        save from the editor, under the same lock.
+        """
+        from . import ws as ws_module  # noqa: PLC0415
+        from .layout_check import layout_problem, patch_layout  # noqa: PLC0415
+
+        async with LAYOUT_LOCK:
+            data = get_layout_for_edit(hass)
+            if not isinstance(data, dict) or not data.get("floor"):
+                raise HomeAssistantError("No Sextant layout saved yet.")
+            try:
+                changed = patch_layout(data, call.data["floor"], call.data["kind"],
+                                       call.data.get("item"), call.data["changes"])
+            except ValueError as e:
+                raise HomeAssistantError(str(e)) from e
+            if (problem := layout_problem(data)) is not None:
+                raise HomeAssistantError(f"Not saved: {problem}")
+            confined = lost = []
+            if changed:
+                confined = await hass.async_add_executor_job(ws_module._confine_spots, data)
+                lost = await save_layout(hass, data)
+        if changed:
+            try:
+                refresh_receivers_from_coords(hass, data)
+            except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
+                _LOGGER.debug("refresh_receivers_from_coords: %s", e)
+        _LOGGER.info("sextant.update_layout %s/%s/%s: %s", call.data["floor"], call.data["kind"],
+                     call.data.get("item"), changed)
+        return {"changed": changed, "version": get_layout_version(hass), "confined": confined, "lost": lost}
+
+    async_register_admin_service(hass,
+        DOMAIN, "update_layout", _update_layout,
+        schema=vol.Schema({
+            vol.Required("floor"): cv.string,
+            vol.Required("kind"): vol.In(("floor", "receivers", "zones", "subzones", "pins", "remarks",
+                                          "radars", "access_points")),
+            vol.Optional("item"): cv.string,
+            vol.Required("changes"): vol.Schema({cv.string: object}),
+        }),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
     async def _set_tuning(call: ServiceCall) -> None:
         """Change positioning tuning live (TUNING_SPEC), through the store."""
         await async_apply_tuning(hass, call.data.get("settings") or {}, bool(call.data.get("reset")))

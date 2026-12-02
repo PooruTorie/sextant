@@ -184,3 +184,27 @@ def test_a_full_set_of_pauses_refuses_rather_than_ending_one(tmp_path):
     with pytest.raises(Exception, match="already running"):
         run(h["pause_habits"](_Call(hours=1)))
     assert len(st.get_layout(hass)["habit_pauses"]) == 20
+
+
+def test_update_layout_sets_removes_and_refuses(tmp_path):
+    from sextant.layout_check import patch_layout
+    hass, h = _hass(tmp_path)
+    out = run(h["update_layout"](_Call(floor="F", kind="receivers", item="r1", changes={"height": 2.4, "nope": None})))
+    assert out["changed"] == {"height": [None, 2.4]} and _receivers(hass)["r1"]["height"] == 2.4
+    out = run(h["update_layout"](_Call(floor="F", kind="receivers", item="r1", changes={"height": None})))
+    assert "height" not in _receivers(hass)["r1"]
+    run(h["update_layout"](_Call(floor="F", kind="floor", changes={"level": 1})))
+    assert st.get_layout(hass)["floor"][0]["level"] == 1
+    for kw, msg in [
+        ({"floor": "G", "kind": "floor", "changes": {"a": 1}}, "no floor named"),
+        ({"floor": "F", "kind": "receivers", "item": "rx", "changes": {"a": 1}}, "0 receivers"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"entity_id": "x"}}, "cannot change entity_id"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"correction": 1}}, "cannot change correction"),
+        ({"floor": "F", "kind": "floor", "changes": {"receivers": []}}, "cannot change receivers"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"cords": {"x": float("nan"), "y": 0}}}, "Not saved"),
+    ]:
+        with pytest.raises(Exception, match=msg):
+            run(h["update_layout"](_Call(**kw)))
+    assert _receivers(hass)["r0"]["cords"] == {"x": 0, "y": 0}
+    with pytest.raises(ValueError, match="2 zones"):
+        patch_layout({"floor": [{"name": "F", "zones": [{"name": "A"}, {"name": "A"}]}]}, "F", "zones", "A", {"x": 1})

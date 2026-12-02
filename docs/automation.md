@@ -378,6 +378,7 @@ file in `config/sextant_maps/`) overrides the floor's plan.
 | `sextant.reset_corrections` | `floor` | remove a floor's corrections |
 | `sextant.set_auto_calibration` | `enabled` | continuous calibration on or off |
 | `sextant.set_receiver_heights` | `heights` (slug → m), `default` | proxy mount heights |
+| `sextant.update_layout` | `floor`, `kind` (`floor` or a list: `receivers`, `zones`, `subzones`, `pins`, `remarks`, `radars`, `access_points`), `item`, `changes` (key → value, null removes) | change a floor or one item on it without the editor, for scripts and MCP clients; same checks and room clipping as an editor save. Ids and keys Sextant writes itself are refused. Returns what changed |
 | `sextant.set_thing_heights` | `heights` (thing → m) | carry heights |
 | `sextant.set_floor_bias_field` | `floor`, `action` (`flat` / `paint` / `clear`), `value`, `area` or `points`, `mode`, `cell_m` | shape a floor's election bias by place; see [bias fields](positioning.md). Returns the field's shape |
 | `sextant.set_tuning` | `settings`, `reset` | any [tuning key](tuning.md#tuning-reference); an unknown key or out-of-range value is refused with the allowed range |
