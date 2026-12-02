@@ -367,7 +367,7 @@ class SextantHistory extends LitElement {
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
-    // The room's mode each hour, whatever the filter: it is the room's, against everyone's time in it.
+    // The room's mode each hour, whatever the filter: it is the room's, against people's time in it (all of them, whatever the filter).
     const hourMode = hourModes(all.hours, h.modes);
     const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
     // One tab stop (the current hour); the arrow keys walk the hours.

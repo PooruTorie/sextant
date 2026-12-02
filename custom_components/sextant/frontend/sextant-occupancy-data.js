@@ -319,13 +319,13 @@ export function roomTime(people, room, floor, from, to) {   // room null: anywhe
 }
 
 /** The mode a room was in for each of ``hours`` (roomTime's): the one on longest in that hour, if on for at least half
- *  the hour's occupied minutes (in use 20 min, 15 of them in a mode, is that mode); null for an hour nobody was in. */
+ *  the minutes people were in that hour (pets do not count: in use 20 min, 15 of them in a mode, is that mode); null for an hour no person was in. */
 export function hourModes(hours, modes) {
-  return hours.map(({ t, min }) => {
+  return hours.map(({ t, people }) => {
     const on = Object.create(null);   // mode names are the user's: "constructor" must not find Object's
     for (const m of modes || []) on[m.mode] = (on[m.mode] || 0) + Math.max(0, Math.min(m.end, t + 3600) - Math.max(m.start, t));
     const [mode, secs] = Object.entries(on).sort((a, b) => b[1] - a[1])[0] || [];
-    return min > 0 && secs >= min * 30 ? mode : null;
+    return people > 0 && secs >= people * 30 ? mode : null;
   });
 }
 
