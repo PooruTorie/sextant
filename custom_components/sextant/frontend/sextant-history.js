@@ -253,7 +253,7 @@ class SextantHistory extends LitElement {
     /* Under each hour's bar, the room's mode for most of that hour. */
     .hmodes { display: flex; gap: 2px; margin-top: 3px; color: var(--amber-color, #ffc107); }
     .hmodes span { flex: 1; min-width: 0; display: flex; justify-content: center; }
-    .hmodes ha-icon { --mdc-icon-size: 14px; }
+    .hmodes ha-icon { --mdc-icon-size: 12px; }   /* 25 columns on a 320 px sheet are ~11.5 px apart */
     .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
     .hkey i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
     .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }

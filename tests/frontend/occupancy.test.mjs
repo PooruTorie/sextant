@@ -488,4 +488,5 @@ test("hourModes marks an hour with the mode on for at least half of it", async (
   const modes = [{ mode: "Sleep", start: 2400, end: 8400 }, { mode: "Movie", start: 10800, end: 12660 }];
   assert.deepEqual(hourModes(h, modes), [null, "Sleep", null, "Movie"]);
   assert.deepEqual(hourModes(h, undefined), [null, null, null, null]);
+  assert.deepEqual(hourModes(h, [{ mode: "constructor", start: 0, end: 3600 }]), ["constructor", null, null, null]);
 });
