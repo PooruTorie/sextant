@@ -497,3 +497,14 @@ test("hourModes marks an hour with a mode on for at least half the time people w
   assert.deepEqual(hourModes(h, undefined, peopled), [null, null, null, null, null, null]);
   assert.deepEqual(hourModes(h, [{ mode: "constructor", start: 0, end: 3600 }], peopled)[0], "constructor");
 });
+
+test("occupancySensorOf finds the room's own sensor, not its people-only twin or a spot", async () => {
+  const { occupancySensorOf } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const st = {
+    "binary_sensor.office_people": { attributes: { room: "zone.office", floor: "Ground", people_only: true } },
+    "binary_sensor.office_desk": { attributes: { room: "zone.office", floor: "Ground", spot: "Desk" } },
+    "binary_sensor.office_sextant_occupancy": { attributes: { room: "zone.office", floor: "Ground", mode: "TV" } },
+  };
+  assert.equal(occupancySensorOf(st, "zone.office", "Ground"), "binary_sensor.office_sextant_occupancy");
+  assert.equal(occupancySensorOf(st, "zone.office", "Basement"), null);
+});

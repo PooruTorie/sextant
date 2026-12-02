@@ -3,7 +3,7 @@
 import { LitElement, html, css, nothing } from "./lit.js";
 import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
+  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName, occupancySensorOf } from "./sextant-occupancy-data.js";
 import { thingColor } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -102,6 +102,8 @@ function face(hass, p) {
       <span class="letter">${p.pet ? html`<ha-icon icon="mdi:paw"></ha-icon>` : p.name.slice(0, 1).toUpperCase()}</span></span>`;
 }
 
+const NOT_KNOWN = new Set(["unknown", "unavailable"]);
+
 const hourName = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric" });
 
 class SextantHistory extends LitElement {
@@ -148,15 +150,22 @@ class SextantHistory extends LitElement {
         type: "history/history_during_period", start_time: new Date((now - HISTORY_HOURS * 3600) * 1000).toISOString(),
         entity_ids: [...new Set(ids)], minimal_response: true, no_attributes: true, significant_changes_only: false,
       }) : {};
+      // The room's occupancy sensor carries its mode as an attribute (rooms.py's mode_of), recorded whatever the
+      // recorder does with the mode entity itself (media players are often left out): read with attributes, the
+      // mode's history comes from there.
+      const occ = modes.length ? occupancySensorOf(this.hass.states, subject.room, subject.floor) : null;
+      const ro = occ ? await this.hass.callWS({
+        type: "history/history_during_period", start_time: new Date((now - HISTORY_HOURS * 3600) * 1000).toISOString(),
+        entity_ids: [occ], minimal_response: false, no_attributes: false, significant_changes_only: false,
+      }) : null;
       if (token !== this._token) return;
       const end = Date.now() / 1000;
-      this._hist = { end, pid: subject.kind === "person" ? people[0].id : null, away: subject.kind === "person" ? awaySpans(r?.[people[0].id], end) : [],
+      this._hist = { end, occ, pid: subject.kind === "person" ? people[0].id : null, away: subject.kind === "person" ? awaySpans(r?.[people[0].id], end) : [],
         people: all.map((p) => ({ id: p.id, name: p.name, pet: p.pet, roomEnt: p.room, floorEnt: p.floor, stays: staysFromHistory(r?.[p.room], r?.[p.floor], end),
           away: p.pet ? [] : awaySpans(r?.[p.id], end) })),   // a pet's person entity need not mean home
-        // A mode entity the recorder leaves out (media players often are) has no history: its live state is its one row.
-        modes: modes.flatMap((m) => { const live = this.hass.states?.[m.ent];
-          const rows = r?.[m.ent]?.length ? r[m.ent] : live ? [{ s: live.state, lc: Date.parse(live.last_changed) / 1000 }] : [];
-          return modeStays(rows, m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor })); }) };
+        modes: occ ? modeStays((ro?.[occ] || []).map((x) => ({ s: NOT_KNOWN.has(x.s) ? x.s : x.a?.mode ?? "", lu: x.lu })), null, true, end)
+          .map((s) => ({ ...s, room: subject.room, floor: subject.floor }))
+          : modes.flatMap((m) => modeStays(r?.[m.ent], m.label, m.option, end).map((s) => ({ ...s, room: m.room, floor: m.floor }))) };
     } catch (e) {
       if (token === this._token) this._hist = { error: e?.message || String(e) };
     }
@@ -364,7 +373,8 @@ class SextantHistory extends LitElement {
     const st = this.hass?.states || {};
     const here = h.people.filter((p) => st[p.floorEnt]?.state === s.floor && inRoom({ room: st[p.roomEnt]?.state, floor: s.floor }));
     if (!all.spells.length && !here.length) return nothing;
-    const last = all.spells[all.spells.length - 1], mode = (h.modes || []).find((m) => m.ongoing);
+    const last = all.spells[all.spells.length - 1], mode = h.occ ? this.hass.states?.[h.occ]?.attributes?.mode || null   // live, so it follows the room while the sheet is open
+      : (h.modes || []).find((m) => m.ongoing)?.mode || null;
     // Still in the spell the history ended in, or come in since; left since, it has been empty about that long.
     const ongoing = last && end - last[1] < 60;
     const since = here.length ? (ongoing ? last[0] : end) : ongoing ? end : last[1];
@@ -384,7 +394,7 @@ class SextantHistory extends LitElement {
     // The room's mode each hour, whatever the filter: it is the room's, against people's time in it (all of them, whatever the filter).
     const hourMode = hourModes(all.hours, h.modes, all.peopled);
     // The hour still running shows the mode the room is in now, however little of the hour it has had.
-    if (mode && hourMode.length) hourMode[hourMode.length - 1] = mode.mode;
+    if (hourMode.length) hourMode[hourMode.length - 1] = mode;
     const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
@@ -408,7 +418,7 @@ class SextantHistory extends LitElement {
         <div class="faces">${here.length ? faces : html`<span class="face none"><ha-icon icon="mdi:door-open"></ha-icon></span>`}</div>
         <div><div class="place">${here.length ? "Occupied" : "Empty"} ${fmtAge(now - since)}</div>
           <div class="floorname">${here.length ? `${here.map(who).join(", ")} · ` : ""}since ${clockAt(since, now)}</div>
-          <div class="facts">${mode ? html`<span class="fact" style=${`--c: ${amber}`}><ha-icon icon="mdi:tune-variant"></ha-icon>${mode.mode}</span>` : nothing}
+          <div class="facts">${mode ? html`<span class="fact" style=${`--c: ${amber}`}><ha-icon icon="mdi:tune-variant"></ha-icon>${mode}</span>` : nothing}
             <span class="fact" style="--c: var(--primary-color)"><ha-icon icon="mdi:account-group"></ha-icon>${all.each.length} here today</span></div></div>
       </div>
       ${this._pages(pages)}`;

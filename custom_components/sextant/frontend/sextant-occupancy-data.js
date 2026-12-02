@@ -502,3 +502,9 @@ export function lastOccupants(rows) {
   }
   return [];
 }
+
+/** A room's own occupancy sensor (not its people-only twin, a spot's or a thing class's): the one that carries its mode. */
+export function occupancySensorOf(states, room, floor) {
+  return Object.keys(states || {}).find((id) => { const a = states[id]?.attributes || {};
+    return id.startsWith("binary_sensor.") && a.room === room && a.floor === floor && a.spot == null && a.class == null && !a.people_only; }) || null;
+}
