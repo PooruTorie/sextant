@@ -5902,7 +5902,7 @@ def _carried(hass, layout, entity):
         return False
     if (layout.get("thing_classes") or {}).get(entity) == "watch":
         from . import watch_adverts  # noqa: PLC0415
-        if watch_adverts.worn_now(hass, entity, _tuning(layout, "stale_after_secs")) is False:
+        if watch_adverts.worn_now(hass, entity, watch_adverts.BIT_AGE) is False:
             return False
     return True
 
@@ -6091,7 +6091,7 @@ def _update_person_sensors(hass):
             presence_by_ent[ent] = _presence_of(seen.get("updated") if isinstance(seen, dict) else None, now, layout)
             if isinstance(seen, dict) and isinstance(seen.get("updated"), (int, float)):
                 heard[ent] = seen["updated"]
-            worn = watch_adverts.worn_now(hass, ent, stale) if classes.get(ent) == "watch" else None
+            worn = watch_adverts.worn_now(hass, ent, watch_adverts.BIT_AGE) if classes.get(ent) == "watch" else None
             if worn is False:
                 locked.add(ent)
             row = rows.get(ent)
@@ -6120,14 +6120,14 @@ def _update_person_sensors(hass):
                 "area": room_area(layout, row.get("floor"), row.get("zone")),
                 "on_charger": charging,
                 "worn": worn,
-                "in_use": watch_adverts.in_use_now(hass, ent, stale) if classes.get(ent) == "phone" else None,
+                "in_use": watch_adverts.in_use_now(hass, ent, watch_adverts.BIT_AGE) if classes.get(ent) == "phone" else None,
             })
         # Their watches' lock state this cycle; not the held place's snapshot in considered.
         watches_now = {c["ent"]: c["worn"] for c in candidates if c.get("worn") is not None}
         phones_now = {c["ent"]: c["in_use"] for c in candidates if c.get("in_use") is not None}   # iPhones: in use or locked
         # Macs and iPads say the same of themselves. Shown only, and read for every one they own: most are not candidates.
         screens_now = {e: v for e in things if classes.get(e) in ("laptop", "tablet")
-                       and (v := watch_adverts.in_use_now(hass, e, stale, (layout.get("thing_ids") or {}).get(e))) is not None}
+                       and (v := watch_adverts.in_use_now(hass, e, watch_adverts.BIT_AGE, (layout.get("thing_ids") or {}).get(e))) is not None}
         # A locked watch is on nobody's wrist (as in persons.pick): it says nothing of whether they are
         # home, unless it is all they have. The person log still shows it.
         logged_presence = presence_by_ent
