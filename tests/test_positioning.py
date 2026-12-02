@@ -3126,6 +3126,10 @@ def test_a_thing_shut_in_moves_into_another_shut_room_on_a_long_clear_lead(monke
     sextant._zone_state.clear(), sextant._shut_in.clear()
     got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both) for i in range(1, 60)]
     assert got[-1] == "Office"   # a proxy in the room it was shut in hearing it through the wall does not hold it for good
+    cat = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0},
+           "thing_classes": {"meg": "cat"}}
+    got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"})] + [(10.0 * i, office, both) for i in range(1, 60)], cat)
+    assert set(got) == {"Hall"}   # a cat is read through walls: only an open room lets it out
 
 
 def test_a_thing_outside_stays_out_and_the_door_opening_forgets_who_was_in(monkeypatch):

@@ -7522,9 +7522,11 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # way, so a long clear lead lets a thing in, as one lets a thing out. So may any shut room for a
     # thing shut in another: it is behind one of the two doors, and the evidence says which. Michelle,
     # 2026-12-01: placed in Eilee's Room as that door shut, she walked into the Master Bedroom and
-    # shut that door too, and was held in Eilee's Room all night.
+    # shut that door too, and was held in Eilee's Room all night. Not a pet: one is read through
+    # walls, and a steady split would carry a cat shut in one room into the next.
     unseen = {z for z, seen in (doors_shut.items() if isinstance(doors_shut, dict) else ()) if not seen}
-    contends = lambda z: z == incumbent or z not in closed or z in unseen or incumbent == home
+    either = incumbent == home and (layout.get("thing_classes") or {}).get(entity) not in rooms_mod.PET_CLASSES
+    contends = lambda z: z == incumbent or z not in closed or z in unseen or either
     lead = max(filter(contends, probs), key=probs.get, default=incumbent)
     out = stay and lead != incumbent and probs[lead] - probs.get(incumbent, 0.0) >= _tuning(layout, "zone_switch_margin")
     was = st.get("stay_out")
