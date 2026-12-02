@@ -106,9 +106,8 @@ def _tracker(hass, ent: str, irk=None):
 # proxy's: it drops the same, or even new, data from weaker proxies without updating its time, so an iPhone
 # in use read as unknown for a minute or two every few minutes (David's, 2026-12-02).
 _heard: dict = {}
-# How long a worn or in-use bit is believed with no newer advert. Not stale_after_secs (45 s live):
-# a still iPhone goes up to a minute between adverts (David's, 2026-12-02), and the bit is the phone's
-# last word about itself, not a position that goes out of date.
+# How long an in-use bit is shown with no newer advert. Not stale_after_secs (45 s live): a still
+# iPhone goes up to a minute between adverts (David's, 2026-12-02). Decisions keep stale_after_secs.
 BIT_AGE = 120.0
 
 
