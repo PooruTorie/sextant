@@ -3,7 +3,7 @@
 import { LitElement, html, css, nothing } from "./lit.js";
 import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
+  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName } from "./sextant-occupancy-data.js";
 import { thingColor } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -250,6 +250,10 @@ class SextantHistory extends LitElement {
     /* The last column is the hour still running: hatched behind the bar, so a short bar reads as unfinished. */
     .hours span:last-child { border-radius: 2px; background: repeating-linear-gradient(45deg, var(--divider-color) 0 1.5px, transparent 1.5px 6px); }
     .hours, .hkey { --sx-people: #7fc8f5; --sx-pets: #3672ad; }
+    /* Under each hour's bar, the room's mode for most of that hour. */
+    .hmodes { display: flex; gap: 2px; margin-top: 3px; color: var(--amber-color, #ffc107); }
+    .hmodes span { flex: 1; min-width: 0; display: flex; justify-content: center; }
+    .hmodes ha-icon { --mdc-icon-size: 14px; }
     .hkey { display: flex; gap: 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
     .hkey i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
     .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
@@ -363,7 +367,9 @@ class SextantHistory extends LitElement {
     const bars = [...t.each.map((e) => ({ label: who(e), c: thingColor(e.name), secs: e.secs })),
       ...Object.entries(modeSecs).map(([m, secs]) => ({ label: m, c: amber, secs }))];
     const mins = (v) => (v > 0 && v < 0.5 ? "<1" : Math.round(v));   // a visible sliver is not "0 min"
-    const hourTip = (x) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}`;
+    // The room's mode each hour, whatever the filter: it is the room's, not anyone's.
+    const hourMode = hourModes(t.hours, h.modes);
+    const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
@@ -371,8 +377,9 @@ class SextantHistory extends LitElement {
       ["Time here", html`${pick === ":modes" ? nothing : html`<div class="tiles"><div><b>${fmtAge(t.total)}</b><small>occupied</small></div><div><b>${visits}</b><small>visits</small></div>
           <div><b>${busiest.t ? hourName(busiest.t) : "—"}</b><small>busiest hour</small></div></div>
         <div class="lbl">Minutes occupied, by hour</div>
-        <div class="hours" @keydown=${hourKey}>${t.hours.map((x, i) => html`<span tabindex=${i === t.hours.length - 1 ? 0 : -1} role="img" aria-label=${hourTip(x)} data-tip=${hourTip(x)}><i class=${x.min ? "on" : ""}
+        <div class="hours" @keydown=${hourKey}>${t.hours.map((x, i) => html`<span tabindex=${i === t.hours.length - 1 ? 0 : -1} role="img" aria-label=${hourTip(x, i)} data-tip=${hourTip(x, i)}><i class=${x.min ? "on" : ""}
             style=${`height: ${(x.min / 60) * 100}%${x.min ? `; background: linear-gradient(to top, var(--sx-people) ${(x.people / x.min) * 100}%, var(--sx-pets) 0)` : ""}`}></i></span>`)}</div>
+        ${hourMode.some(Boolean) ? html`<div class="hmodes" aria-hidden="true">${hourMode.map((m) => html`<span>${m ? html`<ha-icon icon=${modeIcon(m)}></ha-icon>` : nothing}</span>`)}</div>` : nothing}
         <div class="axis"><span>${t.hours.length ? hourName(t.hours[0].t) : ""}</span><span>now</span></div>
         <div class="hkey"><span><i style="background: var(--sx-people)"></i>People</span><span><i style="background: var(--sx-pets)"></i>Pets only</span></div>`}
         <div class="lbl">Time here</div>${this._bars(bars)}`],
@@ -426,7 +433,6 @@ class SextantHistory extends LitElement {
     const hidden = picked.length - kept.length;
     // Empty of everyone, or of the people or the pets shown; short visits still break an empty spell.
     if (place && h?.people && (!who || who === ":people" || who === ":pets")) kept = [...kept, ...emptySpells(picked.filter((r) => !r.mode), h.end)];
-    const names = [...new Set(all.filter((r) => !r.mode).map((r) => r.name))];
     // Joined before the limit, so a long run of one move counts every visit.
     const rows = joinRepeats(kept.sort((a, b) => b.start - a.start)).slice(0, 100);
     const floors = new Set(rows.map((r) => r.floor).filter(Boolean));
@@ -460,12 +466,10 @@ class SextantHistory extends LitElement {
         groups[groups.length - 1].rows.push(r);
       }
       const pets = all.some((r) => !r.mode && r.pet), people = all.some((r) => !r.mode && !r.pet);
-      const kinds = place ? [[null, "Everyone", null], ...(pets && people ? [[":people", "People", null], [":pets", "Pets", null]] : []),
-        ...(h.modes?.length ? [[":modes", "Modes", "var(--amber-color, #ffc107)"]] : [])] : [];
-      const each = s.kind === "room" && (names.length > 1 || (names.length && h.modes?.length)) ? names.map((n) => [n, all.find((r) => r.name === n)?.pet ? n : firstName(n), thingColor(n)]) : [];
-      const chips = (opts, label) => html`<div class="who" role="group" aria-label=${label}>${opts.map(([v, l, c]) => html`<button class=${this._who === v ? "on" : ""}
-          style=${c ? `--c: ${c}` : ""} aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>`;
-      filters = html`${kinds.length + each.length > 1 ? chips(kinds, "Show") : nothing}${each.length ? chips(each, "Show one") : nothing}`;
+      // Everyone, People, Pets: no one name and no modes (each hour's mode shows under the chart).
+      const kinds = place && pets && people ? [[null, "Everyone"], [":people", "People"], [":pets", "Pets"]] : [];
+      filters = kinds.length ? html`<div class="who" role="group" aria-label="Show">${kinds.map(([v, l]) => html`<button class=${this._who === v ? "on" : ""}
+          aria-pressed=${this._who === v ? "true" : "false"} @click=${() => { this._who = v; }}>${l}</button>`)}</div>` : nothing;
       body = html`${groups.map((g) => html`${g.k ? html`<div class="lbl">${g.k}</div>` : nothing}<ol class="tl">${g.rows.map(ev)}</ol>`)}
         ${rows.length ? nothing : html`<div class="hint">Nothing to show.</div>`}
         ${hidden ? html`<div class="hint">${hidden} short ${who === ":modes" ? (hidden === 1 ? "mode" : "modes") : hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;

@@ -480,3 +480,12 @@ test("chipDetail gives a cat's collar activity and its place on the day's board"
   assert.equal(held.activity, null);
   assert.equal(held.points, undefined);
 });
+
+test("hourModes marks an hour with the mode on for at least half of it", async () => {
+  const { hourModes } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const h = [{ t: 0 }, { t: 3600 }, { t: 7200 }, { t: 10800 }];
+  // Sleep 0:40-2:20 covers hour 1 whole and 20 min of hours 0 and 2; Movie 3:00-3:31 just wins hour 3.
+  const modes = [{ mode: "Sleep", start: 2400, end: 8400 }, { mode: "Movie", start: 10800, end: 12660 }];
+  assert.deepEqual(hourModes(h, modes), [null, "Sleep", null, "Movie"]);
+  assert.deepEqual(hourModes(h, undefined), [null, null, null, null]);
+});

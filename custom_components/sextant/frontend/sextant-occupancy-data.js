@@ -318,6 +318,16 @@ export function roomTime(people, room, floor, from, to) {   // room null: anywhe
   return { spells, total: spells.reduce((n, [a, b]) => n + b - a, 0), each: each.sort((x, y) => y.secs - x.secs), hours, visits };
 }
 
+/** The mode a room was in for each of ``hours`` (roomTime's): the one on longest in that hour, if on at least half of it; else null. */
+export function hourModes(hours, modes) {
+  return hours.map(({ t }) => {
+    const on = {};
+    for (const m of modes || []) on[m.mode] = (on[m.mode] || 0) + Math.max(0, Math.min(m.end, t + 3600) - Math.max(m.start, t));
+    const [mode, secs] = Object.entries(on).sort((a, b) => b[1] - a[1])[0] || [];
+    return secs >= 1800 ? mode : null;
+  });
+}
+
 /** One person's time over [from, to] from everyone's stays (``people`` as roomTime takes it): their time in each room
  *  (``rooms``, [{room, floor, secs, spans}] most first), how often they changed room (``moves``), their longest stay
  *  (``longest``, {room, secs}) and who they were with (``withs``, [{name, pet, secs}] most first): the same room on
