@@ -7497,6 +7497,9 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     closed = set(closed) - {home}
     # Claimed: the cross-over elector (see _cross_over) names this room. No lock,
     # smoothing or dwell, and a thing just pulled onto this floor needs no first pick.
+    left = st.get("stay_left")
+    if left and left[0] == claim and now - left[1] < _tuning(layout, "zone_cross_stay_secs"):
+        claim = None   # the fix just won this thing out of that room after the proxies held it there
     if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and home is None:
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,
@@ -7515,13 +7518,18 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # (Office proxies 0.3 and 0.65 m in from the Great Room couch held David's phone in the
     # Office 13 minutes). Once the fix has led elsewhere by the margin this long, it decides again.
     stay_secs = _tuning(layout, "zone_cross_stay_secs")
-    out = stay and best != incumbent and probs[best] - probs.get(incumbent, 0.0) >= _tuning(layout, "zone_switch_margin")
+    lead = max((z for z in probs if z == incumbent or z not in closed), key=probs.get, default=incumbent)
+    out = stay and lead != incumbent and probs[lead] - probs.get(incumbent, 0.0) >= _tuning(layout, "zone_switch_margin")
+    was = st.get("stay_out")
     if not out:
         st.pop("stay_out", None)
-    elif (st.get("stay_out") or (None,))[0] != incumbent:
-        st["stay_out"] = (incumbent, now)
-    elif stay_secs > 0 and now - st["stay_out"][1] >= stay_secs:
-        stay = False
+    elif was is None or was[0] != incumbent or now - was[2] > CROSS_GAP_S:   # unheard meanwhile: a lead from before is not a lead held
+        st["stay_out"] = (incumbent, now, now)
+    else:
+        st["stay_out"] = (incumbent, was[1], now)
+        if stay_secs > 0 and now - was[1] >= stay_secs:
+            stay = False
+            st["stay_left"] = (incumbent, now)   # the proxies through the wall may not claim it straight back
     if incumbent is None:
         if st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
             best = max((z for z in probs if z not in closed), key=probs.get, default=None)

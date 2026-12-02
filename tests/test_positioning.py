@@ -3569,9 +3569,13 @@ def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
     for t in range(80, 195, 5):
         assert elect(200, t, proxied={"Den"}) == "Den"                       # a Den proxy hears it: the fix alone moves nothing ...
     assert "Kitchen" in [elect(200, t, proxied={"Den"}) for t in range(195, 240, 5)]   # ... for two minutes (a proxy through the wall)
-    assert elect(200, 245, claim="Den") == "Den"
+    assert elect(200, 245, claim="Den", proxied={"Den"}) == "Kitchen"        # the proxies through the wall may not claim it straight back
+    assert elect(200, 360, claim="Den") == "Den"                             # two minutes on, they may
+    # A lead from before a gap in the readings is not a lead held: one fix after it releases nothing.
+    elect(200, 365, proxied={"Den"})
+    assert elect(200, 600, proxied={"Den"}) == "Den"
     lay["tuning"]["zone_cross_stay_secs"] = 0.0
-    for t in range(250, 400, 5):
+    for t in range(605, 800, 5):
         assert elect(200, t, proxied={"Den"}) == "Den"                       # 0: the proxies hold for good
     assert "Kitchen" in [elect(200, t) for t in range(400, 520, 5)]          # no proxy of its room heard: the fix decides again
 
