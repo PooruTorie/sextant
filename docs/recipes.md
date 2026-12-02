@@ -647,6 +647,27 @@ entities:
     name: Primrose
 ```
 
+### Which cat moved most
+
+A leaderboard from `sensor.sextant_cat_activity`: points over the last day
+and week, where a minute of running about counts four.
+
+```yaml
+type: markdown
+title: Most active cats
+content: |
+  {% set medals = ['🥇', '🥈', '🥉'] %}
+  {% for span, label in [('day', 'Last 24 hours'), ('week', 'Last 7 days')] %}
+  **{{ label }}**
+
+  | | Cat | Points |
+  |-|-|-:|
+  {% for r in state_attr('sensor.sextant_cat_activity', span) or [] -%}
+  | {{ medals[loop.index0] if loop.index0 < 3 and r.points > 0 else '' }} | {{ r.name }} | {{ r.points | round(0) | int }} |
+  {% endfor %}
+  {% endfor %}
+```
+
 ### Where they have been today
 
 ```yaml

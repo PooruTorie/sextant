@@ -22,6 +22,8 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 
+from . import activity as activity_mod
+
 # How long a gap still counts as "the house has not moved on": a restart, an
 # update, a reboot. Past it the elections are stale and only the last sighting
 # is kept.
@@ -93,7 +95,7 @@ def _vector(value, size):
     return out if len(out) == size else None
 
 
-def snapshot(now, kf=None, zones=None, spots=None, arrivals=None, rows=None, floors=None, visits=None, wifi=None, asked=None, sensors=None, sleep=None, charging=None, anchors=None, collars=None, doors=None):
+def snapshot(now, kf=None, zones=None, spots=None, arrivals=None, rows=None, floors=None, visits=None, wifi=None, asked=None, sensors=None, sleep=None, charging=None, anchors=None, collars=None, doors=None, activity=None):
     """The state worth keeping, as JSON.
 
     ``rows`` are the published positions (ent, zone, sub_zone, floor, updated,
@@ -167,6 +169,8 @@ def snapshot(now, kf=None, zones=None, spots=None, arrivals=None, rows=None, flo
     counts = {str(e): {str(m): int(n) for m, n in c.items()} for e, c in (collars or {}).items() if c}
     if counts:
         out["collars"] = counts
+    if activity:   # the cat leaderboard's hourly points (activity.py)
+        out["activity"] = {str(e): dict(b) for e, b in activity.items() if b}
     # Closed doors as last read ("seen": door -> [state, last_changed, shutting seen]) and who was shut
     # in or let out ("in", "out": thing -> [floor, room, when it shut]): a restart is not a new shutting.
     if isinstance(doors, dict) and any(doors.values()):
@@ -241,7 +245,7 @@ def restore(data, now, max_age=DEFAULT_MAX_AGE_SECS):
     so the Live page can still say where a thing was and when. A snapshot
     from the future (the clock moved) is treated as a long gap.
     """
-    out = {"kf": {}, "zone": {}, "spot": {}, "arrivals": {}, "floors": {}, "anchors": {}, "last": {}, "visits": {}, "asked": {}, "charging": {}, "wifi": None, "sensors": {"bad": {}, "on": {}}, "sleep": {}, "collars": {}, "doors": {"seen": {}, "in": {}, "out": {}}, "age": None}
+    out = {"kf": {}, "zone": {}, "spot": {}, "arrivals": {}, "floors": {}, "anchors": {}, "last": {}, "visits": {}, "asked": {}, "charging": {}, "wifi": None, "sensors": {"bad": {}, "on": {}}, "sleep": {}, "collars": {}, "activity": {}, "doors": {"seen": {}, "in": {}, "out": {}}, "age": None}
     if not isinstance(data, dict):
         return out
     # Kept whatever the gap, like the Wi-Fi learning: a collar's slots do not change while HA is down.
@@ -252,6 +256,8 @@ def restore(data, now, max_age=DEFAULT_MAX_AGE_SECS):
             continue
         if kept:
             out["collars"][str(ent)] = kept
+    # Kept whatever the gap: a week's leaderboard outlasts any downtime.
+    out["activity"] = activity_mod.restore(data.get("activity"))
     asked = data.get("asked")
     if isinstance(asked, dict):
         out["asked"] = {p: t for p, t in asked.items() if _epoch(t) is not None}

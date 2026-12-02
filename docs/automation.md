@@ -286,6 +286,13 @@ held for `room_hold_secs` and are not restored over a restart.
 and `pets_home` the pets, kept apart (a cat may be a person to Home
 Assistant, but not to this count).
 
+`sensor.sextant_cat_activity` names the cat that moved most over the last
+day (`none` before any has), with `day` and `week` ranking every cat (each
+by its person's name) by points: a minute of moving is one point, a minute
+of running about (the collar's fast slot) `fast_weight` (4). Only collars
+that send the motion slots earn points; a cat on an older collar shows 0.
+The points are kept by the hour for a week and survive a restart.
+
 `sensor.sextant_habit_pauses` counts the habit pauses running
 (`sextant.pause_habits`, for a holiday: see [positioning](positioning.md)),
 with `pauses` listing each one's end and what it covers and `until` the

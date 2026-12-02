@@ -86,11 +86,12 @@ from .storage import (
     migrate_legacy,
     save_layout,
 )
-from .const import ACCURACY_ENTITY_ID, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID
+from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID
 from . import history as history_mod
 from . import habits as habits_mod
 from . import bermuda_source
 from . import tag_battery
+from . import activity as activity_mod
 from . import layout_check
 from . import election_log
 from . import robots as robots_mod
@@ -619,6 +620,7 @@ _still_since: dict = {}     # slug -> when its collar's current run of still beg
 STILL_SHOW_S = 300.0        # still is shown once it has lasted this long; nothing before (David, 2026-11-29)
 _slot_runs: dict = {}  # slug -> deque of (t, heard Shake, heard Fall), one per cycle that heard a Holy-IoT frame
 SHARE_WINDOW_S = 120.0
+_cat_activity: dict = {}  # slug -> {hour start: points} (activity.py), for sensor.sextant_cat_activity
 SHARE_MOVING = 0.25   # Willow 2026-12-01: 0 on the couch, 0.5-0.9 at dinner
 SHARE_FAST = 0.10     # her running about: 0.13-0.23 of cycles heard Fall
 SHARE_MIN_N = 5       # framed cycles (about 20 s) before the share speaks
@@ -3561,6 +3563,9 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         doors_shut = _doors_shut(hass, zone_polys, now)
         activity = _activity(entity, _tag_beacons.get(entity))
         share = _slot_share(entity, _tag_beacons.get(entity), now)
+        if share is not None:   # this cycle heard a framed advert: credit the time since the last one
+            runs = _slot_runs[entity]
+            activity_mod.add(_cat_activity, entity, runs[-2][0] if len(runs) > 1 else None, now, runs[-1][1], runs[-1][2])
         zone, zone_locked, zone_speed = _elect_zone(
             entity, lowest_floor_name, instant_zone, test_point,
             kf_for_election, zone_polys, scale, layout, now=now,
@@ -4111,7 +4116,7 @@ async def forget_thing_settings(hass, ents):
     """
     had = [t.pop(ent, None) for ent in ents for t in (_fingerprint_db.thing_gain, _range_scale)]
     for ent in ents:   # a new tag under the same name must not inherit a collar's motion slots
-        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since, _slot_runs):
+        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since, _slot_runs, _cat_activity):
             t.pop(ent, None)
     if any(v is not None for v in had):
         # Saved now, not at the next periodic save: a reload before then would
@@ -5261,6 +5266,7 @@ async def _restore_runtime(hass):
         _door_kept[door] = [state, changed, now + DOOR_KEPT_WAIT_S, None]
     _shut_in.update(doors.get("in") or {})
     _let_out.update(doors.get("out") or {})
+    _cat_activity.update(back.get("activity") or {})
     for ent, counts in (back.get("collars") or {}).items():
         _minor_counts[ent] = collections.Counter(counts)   # the saved counts are the whole truth: a second restore must not add them again
     if back.get("wifi"):
@@ -5406,7 +5412,7 @@ async def _save_runtime(hass, final=False):
         # a dying tag, was gone entirely after the 15:34 restart.
         rows = _rows_with_last_seen(rows, _last_seen)
         data = runtime_mod.snapshot(time.time(), kf=_kf_position_state, zones=_zone_state,
-                                    spots=_subzone_state, arrivals=_arrivals, rows=rows, visits=_person_visits, sleep=_person_sleep, asked=_gps_asked, wifi=_wifi_store, charging=_last_charging, anchors=_anchor_state, collars=_minor_counts,
+                                    spots=_subzone_state, arrivals=_arrivals, rows=rows, visits=_person_visits, sleep=_person_sleep, asked=_gps_asked, wifi=_wifi_store, charging=_last_charging, anchors=_anchor_state, collars=_minor_counts, activity=_cat_activity,
                                     doors={"seen": {d: v for d, v in _door_seen.items() if rooms_mod.door_closed(v[0])
                                                     and (_door_kept.get(d) or (0, 0, 0, 1))[3] is not None},   # not one still waiting to be heard: a reload must not renew the wait
                                            "in": _shut_in, "out": _let_out},
@@ -6427,6 +6433,20 @@ def _update_room_sensors(hass):
                **{k: p[k] for k in ("things", "classes") if p.get(k)}} for p in habits_mod.running_pauses(layout, time.time())]
     update_sextant_sensor_state(hass, HABIT_PAUSES_ENTITY_ID, len(pauses),
                                 {"pauses": pauses, "until": pauses[-1]["until"] if pauses else None})
+    update_sextant_sensor_state(hass, CAT_ACTIVITY_ENTITY_ID, *_cat_board(hass, layout, now))
+
+
+def _cat_board(hass, layout, now):
+    """The leaderboard: (the day's leader or "none", {"day", "week": ranked rows}). Cats only, by the
+    name of the person each stands for; one whose collar sends no motion slots shows 0."""
+    owners = layout.get("thing_owners") or {}
+    cats = {}
+    for ent, cls in (layout.get("thing_classes") or {}).items():
+        if cls == "cat":
+            person = hass.states.get(owners.get(ent) or "")
+            cats[ent] = (getattr(person, "attributes", {}) or {}).get("friendly_name") or ent
+    day, week = (activity_mod.board(_cat_activity, cats, now, span) for span in (activity_mod.DAY_S, activity_mod.WEEK_S))
+    return (day[0]["name"] if day and day[0]["points"] > 0 else "none"), {"day": day, "week": week, "fast_weight": activity_mod.FAST_WEIGHT}
 
 
 def _publish_classes(hass, keys, spots, rows, presence_of, classes, names, hold, now):
