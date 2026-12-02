@@ -4,6 +4,8 @@ A point is a minute a collar's Shake slot was heard; a minute of its Fall slot (
 points. Kept in hourly buckets for KEEP_S, so the day and the week are sums of buckets.
 """
 
+import math
+
 FAST_WEIGHT = 4      # David, 2026-12-01: fast counts four times regular moving
 BUCKET_S = 3600
 KEEP_S = 7 * 86400
@@ -35,19 +37,23 @@ def points(store, entity, now, span):
 
 
 def board(store, names, now, span):
-    """[{"entity", "name", "points"}], most points first, for the given things ({slug: name})."""
-    rows = [{"entity": e, "name": n, "points": round(points(store, e, now, span), 1)} for e, n in names.items()]
-    return sorted(rows, key=lambda r: (-r["points"], r["name"]))
+    """[{"entity", "name", "points", "raw"}], most points first (by raw, unrounded), for the given things ({slug: name})."""
+    raw = sorted(((points(store, e, now, span), n, e) for e, n in names.items()), key=lambda r: (-r[0], r[1]))
+    return [{"entity": e, "name": n, "points": round(p, 1), "raw": p} for p, n, e in raw]
 
 
 def restore(data):
     """The saved buckets, dropping anything malformed."""
     out = {}
     for entity, buckets in (data or {}).items() if isinstance(data, dict) else ():
-        try:
-            kept = {str(int(float(k))): float(v) for k, v in buckets.items() if float(v) > 0}
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            continue
+        kept = {}
+        for k, v in buckets.items() if isinstance(buckets, dict) else ():
+            try:
+                k, v = str(int(float(k))), float(v)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(v) and v > 0:
+                kept[k] = v
         if kept:
             out[str(entity)] = kept
     return out

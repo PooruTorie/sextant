@@ -33,7 +33,13 @@ def test_the_points_come_back_whatever_the_gap():
     assert snap["activity"] == {"leela": {"0": 2.5}}
     back = runtime.restore(json.loads(json.dumps(snap)), 1000.0 + 5 * 86400)
     assert back["activity"] == {"leela": {"0": 2.5}}
-    assert runtime.restore({**snap, "activity": {"leela": {"0": "lots"}, "fry": [1]}}, 1000.0)["activity"] == {}
+    damaged = {"leela": {"0": "lots", "3600": 1.5, "7200": "inf"}, "fry": [1]}
+    assert runtime.restore({**snap, "activity": damaged}, 1000.0)["activity"] == {"leela": {"3600": 1.5}}
+
+
+def test_the_ranking_uses_the_points_before_rounding():
+    store = {"zed": {"0": 1.04}, "abe": {"0": 1.01}}
+    assert [r["entity"] for r in activity.board(store, {"zed": "Zed", "abe": "Abe"}, 100.0, activity.DAY_S)] == ["zed", "abe"]
 
 
 def test_the_board_ranks_cats_by_their_persons_names(monkeypatch):

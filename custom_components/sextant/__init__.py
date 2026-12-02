@@ -4074,7 +4074,7 @@ async def carry_renamed_thing_settings(hass, tracked, ids):
             if seen is not None:
                 _last_seen[receiver] = dict(seen)
             for donor in donors:
-                for runtime in (_fingerprint_db.thing_gain, _range_scale, _minor_counts):
+                for runtime in (_fingerprint_db.thing_gain, _range_scale, _minor_counts, _cat_activity):
                     if donor in runtime and receiver not in runtime:
                         runtime[receiver] = runtime.pop(donor)
                 _forget_thing_state(donor)
@@ -6446,7 +6446,10 @@ def _cat_board(hass, layout, now):
             person = hass.states.get(owners.get(ent) or "")
             cats[ent] = (getattr(person, "attributes", {}) or {}).get("friendly_name") or ent
     day, week = (activity_mod.board(_cat_activity, cats, now, span) for span in (activity_mod.DAY_S, activity_mod.WEEK_S))
-    return (day[0]["name"] if day and day[0]["points"] > 0 else "none"), {"day": day, "week": week, "fast_weight": activity_mod.FAST_WEIGHT}
+    leader = day[0]["name"] if day and day[0].pop("raw") > 0 else "none"
+    for row in (*day, *week):
+        row.pop("raw", None)
+    return leader, {"day": day, "week": week, "fast_weight": activity_mod.FAST_WEIGHT}
 
 
 def _publish_classes(hass, keys, spots, rows, presence_of, classes, names, hold, now):
