@@ -95,6 +95,7 @@ from . import activity as activity_mod
 from . import layout_check
 from . import election_log
 from . import robots as robots_mod
+from . import ecovacs as ecovacs_mod
 from . import radars as radars_mod
 from . import fingerprint
 from . import floor_field
@@ -4829,6 +4830,9 @@ async def _robot_cycle(hass, layout):
     for vac, cfg in _robots(layout).items():
         if not isinstance(cfg, dict) or not (cfg.get("fit") or {}).get("transform") or not cfg.get("floor"):
             continue
+        if cfg.get("provider") == "ecovacs":
+            await _ecovacs_robot_cycle(hass, layout, vac, cfg)
+            continue
         st = hass.states.get(vac)
         state = st.state if st is not None else None
         rs = _robot_state.setdefault(vac, _new_robot_state())
@@ -4842,6 +4846,67 @@ async def _robot_cycle(hass, layout):
             hass.async_create_background_task(_robot_poll(hass, vac), f"sextant robot poll {vac}")
         if rs["map"] is not None and rs["at"] is not None:
             await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], state)
+
+
+async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
+    """Publish the Ecovacs position from its selected geometry sensor."""
+    source = hass.states.get(cfg.get("map_entity"))
+    if source is None or source.state in ("unknown", "unavailable"):
+        return
+    data = ecovacs_mod.geometry(source.attributes)
+    if data is None or "deebot" not in data["positions"]:
+        return
+    if (cfg.get("map_id") != data["map_id"]
+            or cfg.get("map_rotation") != data["rotation"]
+            or cfg.get("map_rooms") != data["rooms"]):
+        async with LAYOUT_LOCK:
+            current = get_layout_for_edit(hass)
+            if not isinstance(current, dict):
+                return
+            current_cfg = (current.get("robots") or {}).get(vac)
+            if not isinstance(current_cfg, dict) or current_cfg.get("map_entity") != cfg.get("map_entity"):
+                return
+            floor = next((f for f in current.get("floor", [])
+                          if f.get("name") == current_cfg.get("floor")), None)
+            if floor is None:
+                return
+            aligned = ecovacs_mod.alignment(
+                data, floor, current_cfg.get("dock_plan"), current_cfg.get("room_overrides"),
+            )
+            current_cfg.update(aligned)
+            await save_layout(hass, current)
+        layout, cfg = current, current_cfg
+    if not (cfg.get("fit") or {}).get("transform"):
+        return
+    state_obj = hass.states.get(vac)
+    state = state_obj.state if state_obj is not None else None
+    map_xy = tuple(data["positions"]["deebot"])
+    transform = cfg["fit"]["transform"]
+    rs = _robot_state.setdefault(vac, _new_robot_state())
+    row_exists = any(r.get("ent") == robot_thing(vac) for r in apitricords)
+    if (rs.get("map") == map_xy and rs.get("map_id") == data["map_id"]
+            and rs.get("state") == state and rs.get("transform") == transform
+            and rs.get("floor") == cfg["floor"] and row_exists) or rs.get("inflight"):
+        return
+    now = time.time()
+    rs["inflight"] = True
+    try:
+        await _publish_robot(hass, layout, vac, cfg, map_xy, now, state)
+        rs.update(map=map_xy, map_id=data["map_id"], at=now, state=state,
+                  transform=transform, floor=cfg["floor"])
+    finally:
+        rs["inflight"] = False
+
+
+async def _ecovacs_source_changed(hass, event):
+    entity_id = (event.data or {}).get("entity_id")
+    layout = get_layout(hass)
+    if not isinstance(layout, dict):
+        return
+    for vac, cfg in _robots(layout).items():
+        if (isinstance(cfg, dict) and cfg.get("provider") == "ecovacs"
+                and entity_id in (vac, cfg.get("map_entity"))):
+            await _ecovacs_robot_cycle(hass, layout, vac, cfg)
 
 
 async def _robot_poll(hass, vac):
@@ -9589,6 +9654,10 @@ async def async_setup_entry(hass, entry):
     """Set up Sextant from a config entry."""
     ok = await async_setup(hass, entry)
     if ok:
+        async def _on_robot_source_change(event):
+            await _ecovacs_source_changed(hass, event)
+
+        entry.async_on_unload(hass.bus.async_listen("state_changed", _on_robot_source_change))
         # Marketplace raises its repair after it has written the files, so the check then sees the new Python.
         # Listening before the sweep, so a repair raised in between is not missed; a re-download updates it.
         async def _on_issue(event) -> None:

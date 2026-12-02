@@ -127,8 +127,9 @@ A few more things it does:
 - **Steady answers.** Someone asleep on the sofa stays "on the sofa".
 - **Teach it.** If something shows up in the wrong place, click where it
   really is and Sextant works out better settings for your house.
-- **Robot vacuums and Wi-Fi.** Roborock vacuums show up on the plan too
-  (with the [Roborock override](https://github.com/davidcoulson/ha-roborock-override)),
+- **Robot vacuums and Wi-Fi.** Roborock vacuums and Ecovacs Deebots show up
+  on the plan too (Deebot position and room data come from the
+  [Ecovacs Map Data companion integration](https://github.com/ju1ced/ecovacs-map-data)),
   and with UniFi a phone on the home Wi-Fi keeps its owner home.
 
 ## How it compares

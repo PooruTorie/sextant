@@ -234,3 +234,23 @@ This needs the `roborock.get_vacuum_map_rooms` action, which Home Assistant's
 built-in Roborock integration does not have yet; the
 [roborock override](https://github.com/davidcoulson/ha-roborock-override)
 2026.9.3.2 or later adds it.
+
+### Ecovacs Deebot
+
+Install the official Ecovacs Home Assistant integration and the
+[Ecovacs Map Data companion integration](https://github.com/ju1ced/ecovacs-map-data).
+The companion exposes room polygons, the active map's rotation, and separate
+`deebot` and `charger` positions through a `sensor.*_map_geometry` entity; it
+uses the existing Home Assistant connection and makes no additional cloud
+requests.
+
+In the **Robot vacuums** card, choose the Deebot's map geometry sensor (Sextant
+will suggest one on the same device), select the floor, and press **Line up**.
+Rooms match by name or linked area; use **Room-name overrides** when an
+Ecovacs room name needs an explicit plan-room match. Sextant fits the sensor's
+room geometry and charger to the floor, then follows the `deebot` position on
+sensor changes. Mark the dock on Live if the room matches alone cannot settle
+the fit. At least two fit points are needed (matching rooms plus the marked
+dock, when needed). The companion sensor must have an active map and usable
+room geometry before alignment; if the sensor is unavailable, Sextant waits
+for it rather than treating the charger as the robot.
