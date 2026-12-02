@@ -262,3 +262,14 @@ export function floorColor(floor, colors = {}) {
   for (const c of String(floor)) h = (h * 31 + c.codePointAt(0)) >>> 0;
   return FLOOR_PALETTE[h % FLOOR_PALETTE.length];
 }
+
+/** The cat leaderboard's rows from sensor.sextant_cat_activity: [{slug, name, points (whole), picture}], most first.
+ *  span: "day" or "week". A cat's picture is its person.<slug>'s. Empty when the sensor is missing. */
+export function catBoard(states, entity, span = "day") {
+  const rows = states?.[entity]?.attributes?.[span];
+  return (Array.isArray(rows) ? rows : []).map((r) => ({
+    slug: r.entity, name: r.name || r.entity,
+    points: Math.round(Number(r.points) || 0),
+    picture: states?.[`person.${r.entity}`]?.attributes?.entity_picture || null,
+  }));
+}

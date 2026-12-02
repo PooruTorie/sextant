@@ -353,3 +353,17 @@ test("pets: company badges are a letter each for two, then a count of the rest",
   assert.deepEqual(companyBadges(p("Al", "Bo", "Cy")).map((b) => b.text), ["A", "B", "+1"]);
   assert.deepEqual(companyBadges(p("Al", "Bo", "Cy", "Di", "Ed")).at(-1), { text: "+3", title: "Cy, Di and Ed" });
 });
+
+test("the cat board reads the activity sensor with each cat's picture", async () => {
+  const { catBoard } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const states = {
+    "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "leela", name: "Leela", points: 17.6 }, { entity: "fry", name: "Fry", points: 0 }], week: [] } },
+    "person.leela": { attributes: { entity_picture: "/l.jpg" } },
+  };
+  assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity"), [
+    { slug: "leela", name: "Leela", points: 18, picture: "/l.jpg" },
+    { slug: "fry", name: "Fry", points: 0, picture: null },
+  ]);
+  assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity", "week"), []);
+  assert.deepEqual(catBoard({}, "sensor.sextant_cat_activity"), []);
+});

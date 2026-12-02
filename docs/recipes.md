@@ -652,6 +652,22 @@ entities:
 A leaderboard from `sensor.sextant_cat_activity`: points over the last day
 and week, where a minute of running about counts four.
 
+The cat board card draws it with each cat's photo (its `person.<slug>`
+picture): `style: podium` puts the top three on steps with a crown on the
+winner and the rest under them; `style: meter` gives each cat a level meter
+that runs green, amber, then red, scaled to the leader. A cat with no points
+sleeps. Add the resource `/sextant/v/<version>/sextant-cat-board.js`
+(JavaScript module) and change the version after each update, as for the
+where card. A tap opens the sensor.
+
+```yaml
+type: custom:sextant-cat-board
+style: podium   # or meter
+span: day       # or week
+```
+
+Or as a markdown table:
+
 ```yaml
 type: markdown
 title: Most active cats
