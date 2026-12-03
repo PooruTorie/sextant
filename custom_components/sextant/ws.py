@@ -68,6 +68,8 @@ def _tuning_spec_json(spec):
             out[key] = {"default": entry[0], "type": "bool"}
         elif kind is str:
             out[key] = {"default": entry[0], "type": "str", "choices": list(entry[2])}
+        elif kind is dict:
+            out[key] = {"default": entry[0], "type": "map", "min": entry[2], "max": entry[3]}
         else:
             out[key] = {"default": entry[0], "type": "int" if kind is int else "float", "min": entry[2], "max": entry[3]}
     return out

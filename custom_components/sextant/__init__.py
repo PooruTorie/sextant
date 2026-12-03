@@ -841,6 +841,11 @@ TUNING_SPEC = {
     "distance_estimator": ("bermuda", str, ("bermuda", "median")),
     "median_window_secs": (15.0, float, 3.0, 120.0),    # samples newer than this
     "median_min_samples": (3, int, 1, 20),              # fewer -> fall back
+    # A window for one class of thing, e.g. {"phone": 10, "paw": 30}: a class
+    # heard often can react sooner, one heard rarely needs longer to gather
+    # samples. A family name ("paw", "person") covers its members; a class
+    # not named uses median_window_secs.
+    "median_window_class_secs": ({}, dict, 3.0, 120.0),
     # A reading is stale after this many times the gap at which its receiver
     # usually hears the thing (floor STALE_FLOOR_SECS, cap reading_max_age);
     # 0 = reading_max_age alone.
@@ -1451,6 +1456,16 @@ def _coerce_tuning(key, value, fallback=None):
         return value if isinstance(value, bool) else fallback
     if kind is str:
         return value if isinstance(value, str) and value in spec[2] else fallback
+    if kind is dict:
+        # A map of name -> number, each number within the range.
+        if not isinstance(value, dict):
+            return fallback
+        for name, item in value.items():
+            if not isinstance(name, str) or not name or isinstance(item, bool) or not isinstance(item, (int, float)):
+                return fallback
+            if not spec[2] <= item <= spec[3]:
+                return fallback
+        return {name: float(item) for name, item in value.items()}
     # not-bool: isinstance(True, int) holds in Python.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return fallback
@@ -1544,6 +1559,19 @@ MEDIAN_SPREAD_REF_DB = 4.0  # robust RSSI spread (dB) above which a median's wei
 # A reading goes stale after stale_interval_factor times the gap at which the
 # receiver usually hears the thing, at least this, never more than reading_max_age.
 STALE_FLOOR_SECS = 10.0
+
+
+def _median_window(layout, entity):
+    """Seconds of samples the median uses for this thing: its class's own
+    window, else its family's, else median_window_secs."""
+    by_class = _tuning(layout, "median_window_class_secs")
+    cls = thing_class(layout, entity)
+    if cls in by_class:
+        return by_class[cls]
+    for family, members in CLASS_FAMILIES.items():
+        if cls in members and family in by_class:
+            return by_class[family]
+    return _tuning(layout, "median_window_secs")
 
 
 def _median_distance(reading, window_secs, min_samples):
@@ -2903,7 +2931,7 @@ async def update_receiver_radii(hass, eids, gap_rule=True):
     thing_factor = _thing_distance_factor(eids["data"], eids["entity"]) * _applied_range_scale(eids["data"], eids["entity"])
     max_age = _reading_max_age(eids["data"])
     use_median = _tuning(eids["data"], "distance_estimator") == "median"
-    median_window = _tuning(eids["data"], "median_window_secs")
+    median_window = _median_window(eids["data"], eids["entity"])
     median_min = _tuning(eids["data"], "median_min_samples")
     stale_factor = _tuning(eids["data"], "stale_interval_factor") if gap_rule else 0
     # The stale rule needs the stamps whichever estimator is in use: without
@@ -8751,6 +8779,7 @@ async def async_apply_tuning(hass, settings, reset=False):
             allowed = (
                 f"one of {', '.join(spec[2])}" if spec[1] is str
                 else "true or false" if spec[1] is bool
+                else f"a map of class to a number between {spec[2]} and {spec[3]}" if spec[1] is dict
                 else f"a number between {spec[2]} and {spec[3]}"
             )
             raise HomeAssistantError(f"{key} must be {allowed}, got {value!r}")

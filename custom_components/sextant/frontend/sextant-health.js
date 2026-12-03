@@ -388,6 +388,7 @@ class SextantHealth extends LitElement {
     const settings = {};
     for (const [k, v] of Object.entries(this._tuning)) {
       const s = spec[k];
+      if (s?.type === "map") { settings[k] = v; continue; }   // set by service only; keep it as stored
       if (!tuningChanged(v, s?.default)) continue;   // defaults are not stored as overrides
       settings[k] = s?.type === "bool" ? !!v : s?.type === "str" ? String(v) : Number(v);
     }
