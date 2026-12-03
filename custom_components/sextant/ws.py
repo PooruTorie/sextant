@@ -361,6 +361,7 @@ async def ws_layout_save(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): "sextant/tuning/set",
+    vol.Optional("keep_maps"): bool,
     vol.Optional("settings", default=dict): dict,
     vol.Optional("reset", default=False): bool,
 })
@@ -369,7 +370,11 @@ async def ws_layout_save(hass, connection, msg):
 async def ws_tuning_set(hass, connection, msg):
     core = _core()
     try:
-        tuning = await core.async_apply_tuning(hass, msg.get("settings") or {}, bool(msg.get("reset")))
+        tuning = await core.async_apply_tuning(
+            hass, msg.get("settings") or {}, bool(msg.get("reset")),
+            # A save from the panel resets and resends what it shows, which
+            # leaves out the maps; Restore defaults does not ask to keep them.
+            keep_maps=bool(msg.get("keep_maps")))
     except Exception as e:  # noqa: BLE001 - HomeAssistantError or ValueError: message for the user
         return _error(connection, msg, e)
     connection.send_result(msg["id"], {"tuning": tuning})

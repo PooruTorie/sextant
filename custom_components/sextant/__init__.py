@@ -8760,13 +8760,15 @@ def _register_websocket(hass) -> None:
     hass.data["sextant_ws_registered"] = True
 
 
-async def async_apply_tuning(hass, settings, reset=False):
+async def async_apply_tuning(hass, settings, reset=False, keep_maps=False):
     """Validate and store tuning overrides (TUNING_SPEC); returns the stored map.
 
     Validation is strict here where a human is typing, and lenient in
     _tuning where the store is read: an unknown key or an out-of-range
     value is refused with the allowed range, rather than silently ignored
-    later. ``reset`` drops every override first. Shared by the
+    later. ``reset`` drops every override first; ``keep_maps`` spares the
+    map-valued ones, which the panel cannot edit and so cannot send back.
+    Shared by the
     sextant.set_tuning service and the panel's websocket command.
     """
     updates = {}
@@ -8788,7 +8790,9 @@ async def async_apply_tuning(hass, settings, reset=False):
         data = get_layout_for_edit(hass)
         if not isinstance(data, dict):
             raise HomeAssistantError("No Sextant layout saved yet; place receivers first.")
-        tuning = {} if reset else dict(data.get("tuning") or {})
+        tuning = dict(data.get("tuning") or {})
+        if reset:
+            tuning = {k: v for k, v in tuning.items() if keep_maps and k in TUNING_SPEC and TUNING_SPEC[k][1] is dict}
         tuning.update(updates)
         if tuning:
             data["tuning"] = tuning

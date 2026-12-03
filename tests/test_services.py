@@ -75,6 +75,18 @@ def test_tuning_is_validated_and_reset(tmp_path):
     assert "zone_switch_secs" not in st.get_layout(hass).get("tuning", {})  # reset drops the key entirely
 
 
+def test_panel_save_keeps_class_windows(tmp_path):
+    hass, h = _hass(tmp_path)
+    run(h["set_tuning"](_Call(settings={"median_window_class_secs": {"phone": 10, "paw": 30}})))
+    with pytest.raises(Exception, match="map of class"):
+        run(h["set_tuning"](_Call(settings={"median_window_class_secs": {"phone": 1}})))
+    # The panel resets and resends only what it can edit.
+    run(sextant.async_apply_tuning(hass, {"zone_switch_secs": 45}, True, keep_maps=True))
+    assert st.get_layout(hass)["tuning"] == {"median_window_class_secs": {"phone": 10.0, "paw": 30.0}, "zone_switch_secs": 45}
+    run(sextant.async_apply_tuning(hass, {}, True))  # Restore defaults
+    assert "tuning" not in st.get_layout(hass)
+
+
 def test_calibration_refusals_become_service_errors(tmp_path):
     hass, h = _hass(tmp_path)
     with pytest.raises(Exception, match="No floor named"):

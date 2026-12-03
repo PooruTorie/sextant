@@ -388,11 +388,11 @@ class SextantHealth extends LitElement {
     const settings = {};
     for (const [k, v] of Object.entries(this._tuning)) {
       const s = spec[k];
-      if (s?.type === "map") { settings[k] = v; continue; }   // set by service only; keep it as stored
+      if (s?.type === "map") continue;   // set by service only; the server keeps it on a save
       if (!tuningChanged(v, s?.default)) continue;   // defaults are not stored as overrides
       settings[k] = s?.type === "bool" ? !!v : s?.type === "str" ? String(v) : Number(v);
     }
-    const r = await callWS(this, this.hass, { type: "sextant/tuning/set", settings, reset: true });
+    const r = await callWS(this, this.hass, { type: "sextant/tuning/set", settings, reset: true, keep_maps: true });
     if (r) { toast(this, "Tuning applied live"); this._tuning = { ...r.tuning }; this.dispatchEvent(new CustomEvent("layout-changed")); }
   }
 
