@@ -3289,9 +3289,12 @@ def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(mon
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
     tables = (sextant._shut_in, sextant._let_out, sextant._zone_state)
 
-    def walk(anchor_at):
+    def walk(anchor_at, letting_go=False):
         for table in tables:
             table.clear()
+        sextant._anchor_state.pop("w", None)
+        if letting_go:
+            sextant._anchor_state["w"] = {"away_since": anchor_at - 5.0}
         elect = lambda t, **kw: sextant._elect_zone("w", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
                                                     now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
         elect(0.0)
@@ -3301,6 +3304,8 @@ def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(mon
     assert walk(60.0) == ("Office", "Office")        # inside door_settle_secs: let out, and not shut in again
     assert sextant._let_out["w"] == ("F", "Hall", 5.0)
     assert walk(200.0) == ("Hall", "Hall")           # later, an outside proxy is a read through the wall
+    assert walk(60.0, letting_go=True) == ("Hall", "Hall")   # the proxy no longer reads it close
+    sextant._anchor_state.pop("w", None)
     for table in tables:
         table.clear()
 

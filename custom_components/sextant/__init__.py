@@ -7529,7 +7529,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # Just shut (door_settle_secs): an anchor on a proxy in a room outside still moves it. Willow,
     # 2026-12-02 22:53: out as the door shut, on a Catwalk proxy 5 min, published inside throughout.
     fresh = (home is not None and home[0] == floor_name and isinstance(home[2], (int, float))
-             and 0 <= now - home[2] <= _tuning(layout, "door_settle_secs"))
+             and 0 <= now - home[2] <= _tuning(layout, "door_settle_secs")
+             and not (_anchor_state.get(entity) or {}).get("away_since"))   # an anchor being let go is no evidence
     home = home[1] if home is not None and home[0] == floor_name else None
     closed = set(closed) - {home}
     # Claimed: the cross-over elector (see _cross_over) names this room. No lock,
