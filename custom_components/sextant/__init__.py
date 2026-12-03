@@ -911,6 +911,10 @@ TUNING_SPEC = {
     # night in replay with the cats' moves untouched.
     "floor_switch_margin": (FLOOR_SWITCH_MARGIN, float, 0.0, 0.5),
     "floor_tenure_bonus": (0.05, float, 0.0, 0.5),      # extra margin at full tenure
+    # A phone or watch still this long keeps its floor against a lead under the margin
+    # while its owner's other phone or watch sits on that floor unchallenged
+    # (_companion_holds_floor). 0 = off.
+    "floor_companion_secs": (0.0, float, 0.0, 3600.0),
     "floor_tenure_full_secs": (600.0, float, 1.0, 86400.0),
     # How much a floor's confidence is scaled by how near its nearest receiver
     # is, relative to the nearest receiver on any competing floor (see
@@ -3408,7 +3412,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     lowest_floor_name, challenge = _elect_floor(
         probs, incumbent, solved, _floor_challenge.get(entity),
         now=now, switch_secs=switch_secs, margin=margin, scores=scores,
-        held=_floor_held(zs, (_floor_challenge.get(entity) or {}).get("led", now)), shut_in=shut_in,
+        held=_floor_held(zs, (_floor_challenge.get(entity) or {}).get("led", now)),
+        shut_in=shut_in or _companion_holds_floor(hass, layout, entity, incumbent, now),
         parked=bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
                     and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES),
     )
@@ -7063,6 +7068,30 @@ def _door_let_out(entity, floor, scores, now):
         _let_out[entity] = _shut_in.pop(entity)
 
 
+def _companion_holds_floor(hass, layout, entity, floor, now):
+    """Whether a still phone or watch keeps this floor because its owner's other phone or
+    watch is on it and no floor leads that one's own election. Michelle's watch, under a
+    blanket on the couch, was heard by two proxies in the room and five lights below, and a
+    0.02 lead took her to the Basement while her phone beside her never wavered. The other
+    device must be unchallenged, or two things on the wrong floor would hold each other there,
+    and carried: a watch on its charger upstairs says nothing of the phone carried down."""
+    secs = _tuning(layout, "floor_companion_secs")
+    still = (_zone_state.get(entity) or {}).get("still_since")
+    classes = layout.get("thing_classes") or {}
+    owners = layout.get("thing_owners") or {}
+    person = owners.get(entity)
+    if (secs <= 0 or floor is None or still is None or now - still < secs
+            or not isinstance(person, str) or classes.get(entity) not in ("phone", "watch")):
+        return False
+    fresh = _tuning(layout, "stale_after_secs")
+    return any(
+        other != entity and owner == person and classes.get(other) in ("phone", "watch")
+        and st.get("floor") == floor and now - (st.get("probs_at") or 0) <= fresh
+        and not (_outside_state.get(other) or {}).get("outside")
+        and other not in _floor_challenge and _carried(hass, layout, other)
+        for other, owner in owners.items() if (st := _zone_state.get(other)) is not None)
+
+
 def _floor_held(zs, led):
     """Still and locked in a room it had been in for FLOOR_HELD_LEAD_S before the
     other floor took its lead. David's phone locked in the Master Bedroom 27 s
@@ -7104,7 +7133,8 @@ def _elect_floor(probs, incumbent, solved, challenge, now=None,
     releases the lock, and a room locked on the wrong floor is still left
     in the end.
 
-    ``shut_in``: the thing is shut in a room on the incumbent floor. A lead
+    ``shut_in``: the thing is shut in a room on the incumbent floor, or is still beside
+    its owner's other device (_companion_holds_floor). A lead
     under the margin never wins, however long it lasts (Meg, on Eilee's bed
     over the Sewing Room proxy, lost his floor to a +0.1 lead held 10 minutes).
 

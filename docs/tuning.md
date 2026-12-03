@@ -109,6 +109,7 @@ distances in metres.
 | `floor_switch_secs` | 60 | a challenger floor must lead this long |
 | `floor_switch_margin` | 0.05 | the lead a challenger floor needs before that dwell starts (a smaller lead that never lapses for 4 × `floor_switch_secs`, at least 2 minutes, still wins); raise to 0.10 when a still thing drifts between two near-tied floors |
 | `floor_tenure_bonus` | 0.05 | extra margin at full tenure |
+| `floor_companion_secs` | 0 (off) | a phone or watch still this long keeps its floor against a lead under the margin while its owner's other phone or watch is on that floor with no floor leading it. A lead over the margin still wins after the dwell |
 | `floor_tenure_full_secs` | 600 | tenure counted up to this |
 | `floor_proximity_weight` | 0.5 | how much proximity scales a floor's score (0 = fit only) |
 | `habit_floor_weight` | 0 | how much the floor a thing is usually on at this hour counts in its floor election: each floor's score times its share of the hour (at least 0.05) to this power. Per class on the Things page; skipped while charging and for a watch off a wrist; `sextant.pause_habits` pauses it. 0 = off |

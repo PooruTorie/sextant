@@ -3630,3 +3630,39 @@ def test_shown_activity_comes_from_the_share():
     assert sextant._share_activity({"n": 30, "shake": 0.2, "fall": 0.0}) == "still"
     assert sextant._share_activity({"n": 30, "shake": 0.6, "fall": 0.0}) == "shake"
     assert sextant._share_activity({"n": 30, "shake": 0.9, "fall": 0.13}) == "fall"
+
+
+def test_a_still_watch_keeps_the_floor_its_owners_phone_is_on(monkeypatch):
+    # Michelle's watch on the couch, 2026-12-02: a 0.02 Basement lead for two minutes took her downstairs.
+    layout = {"thing_classes": {"watch": "watch", "phone": "phone"}, "thing_owners": {"watch": "person.m", "phone": "person.m"},
+              "tuning": {"floor_companion_secs": 60.0}}
+    monkeypatch.setattr(sextant, "_zone_state", {"watch": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0},
+                                                 "phone": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0}})
+    monkeypatch.setattr(sextant, "_floor_challenge", {})
+    monkeypatch.setattr(sextant, "_outside_state", {})
+    carried = {"phone": True}
+    monkeypatch.setattr(sextant, "_carried", lambda hass, layout, ent: carried[ent])
+    holds = lambda: sextant._companion_holds_floor(None, layout, "watch", "Ground", 100.0)  # noqa: E731
+    assert holds()
+    carried["phone"] = False   # on its charger: it says nothing of where she is
+    assert not holds()
+    carried["phone"] = True
+    # ...and a lead under the margin then never wins, however long; one over it wins after the dwell.
+    assert sextant._elect_floor({"B": 0.51, "Ground": 0.49}, "Ground", {"B", "Ground"}, {"floor": "B", "led": 0.0}, now=900.0, margin=0.1, shut_in=True)[0] == "Ground"
+    assert sextant._elect_floor({"B": 0.7, "Ground": 0.3}, "Ground", {"B", "Ground"}, {"floor": "B", "led": 0.0, "since": 0.0}, now=900.0, switch_secs=60.0, margin=0.1, shut_in=True)[0] == "B"
+    # Not while the phone's own floor is challenged (two things on the wrong floor must not hold each other),
+    # nor still too briefly, with the phone on another floor, for someone else's phone, or switched off.
+    sextant._floor_challenge["phone"] = {"floor": "B", "led": 90.0}
+    assert not holds()
+    sextant._floor_challenge.clear()
+    sextant._zone_state["watch"]["still_since"] = 80.0
+    assert not holds()
+    sextant._zone_state["watch"]["still_since"] = 0.0
+    sextant._zone_state["phone"]["floor"] = "B"
+    assert not holds()
+    sextant._zone_state["phone"]["floor"] = "Ground"
+    layout["thing_owners"]["phone"] = "person.d"
+    assert not holds()
+    layout["thing_owners"]["phone"] = "person.m"
+    layout["tuning"]["floor_companion_secs"] = 0.0
+    assert not holds()
