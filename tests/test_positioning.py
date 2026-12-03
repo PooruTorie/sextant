@@ -3282,6 +3282,34 @@ def test_the_same_shutting_does_not_shut_it_in_again_but_a_new_one_does(monkeypa
         table.clear()
 
 
+def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(monkeypatch):
+    """Willow, 2026-12-02 22:53: out as the Master Bedroom door shut, anchored on a Catwalk
+    proxy for five minutes, published in the bedroom all the while (a false shut-in alert)."""
+    layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+    monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
+    tables = (sextant._shut_in, sextant._let_out, sextant._zone_state)
+
+    def walk(anchor_at, letting_go=False):
+        for table in tables:
+            table.clear()
+        sextant._anchor_state.pop("w", None)
+        if letting_go:
+            sextant._anchor_state["w"] = {"away_since": anchor_at - 5.0}
+        elect = lambda t, **kw: sextant._elect_zone("w", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
+                                                    now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
+        elect(0.0)
+        assert elect(10.0) == "Hall" and "w" in sextant._shut_in
+        return elect(anchor_at, anchor_point=Point(450, 50)), elect(anchor_at + 10.0)
+
+    assert walk(60.0) == ("Office", "Office")        # inside door_settle_secs: let out, and not shut in again
+    assert sextant._let_out["w"] == ("F", "Hall", 5.0)
+    assert walk(200.0) == ("Hall", "Hall")           # later, an outside proxy is a read through the wall
+    assert walk(60.0, letting_go=True) == ("Hall", "Hall")   # the proxy no longer reads it close
+    sextant._anchor_state.pop("w", None)
+    for table in tables:
+        table.clear()
+
+
 def test_the_floor_is_held_only_while_still_in_the_shut_room():
     """Codex review: one let out into the hall may take the stairs."""
     sextant._shut_in.clear()

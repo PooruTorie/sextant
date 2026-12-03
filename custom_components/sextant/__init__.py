@@ -7526,6 +7526,11 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else None
         if _let_out.get(entity) != (floor_name, incumbent, at):
             _shut_in[entity] = home = (floor_name, incumbent, at)
+    # Just shut (door_settle_secs): an anchor on a proxy in a room outside still moves it. Willow,
+    # 2026-12-02 22:53: out as the door shut, on a Catwalk proxy 5 min, published inside throughout.
+    fresh = (home is not None and home[0] == floor_name and isinstance(home[2], (int, float))
+             and 0 <= now - home[2] <= _tuning(layout, "door_settle_secs")
+             and not (_anchor_state.get(entity) or {}).get("away_since"))   # an anchor being let go is no evidence
     home = home[1] if home is not None and home[0] == floor_name else None
     closed = set(closed) - {home}
     # Claimed: the cross-over elector (see _cross_over) names this room. No lock,
@@ -7603,9 +7608,11 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     if parks and st["locked"] and not st.get("park"):   # locked before parking existed (a reload)
         st["park"], st["park_away"] = [center[0], center[1]], None
     parked = bool(parks and park_px > 0 and st["locked"])   # no clear-move shortcut for it either (a proxy anchor still moves it)
-    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and incumbent != home and not _point_in_no_go(anchor_point, zone_polys):
+    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and (incumbent != home or fresh) and not _point_in_no_go(anchor_point, zone_polys):
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
+            if incumbent == home:
+                _let_out[entity] = _shut_in.pop(entity)   # it left as the door shut: this shutting does not hold it again
             st["probs"] = {az: 1.0}
             st.update(zone=az, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       still_since=None, away_since=None, outvoted_since=None)
