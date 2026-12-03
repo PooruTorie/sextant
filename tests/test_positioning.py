@@ -3092,8 +3092,8 @@ def test_a_thing_shut_in_that_stayed_away_is_shut_out_like_any_other(monkeypatch
     on the Catwalk she was placed in the bedroom again and held there (a false shut-in alert)."""
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (310.0, office, {"Hall"}),
-                                        (320.0, office, {"Hall"}), (920.0, hall, {"Hall"}), (1000.0, hall, {"Hall"})])
-    assert got[2:4] == ["Office", "Office"] and "Hall" not in got[4:]   # away DOOR_BACK_S: no way back in
+                                        (915.0, hall, {"Hall"}), (1000.0, hall, {"Hall"})])   # no reading between: the clock runs from 310
+    assert got[2] == "Office" and "Hall" not in got[3:]   # away DOOR_BACK_S: no way back in
     assert "meg" not in sextant._shut_in
     sextant._shut_in["meg"] = ("Up", "Hall", 0.0)                       # shut in on another floor, long away
     sextant._away_since["meg"] = 0.0

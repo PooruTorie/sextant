@@ -5279,6 +5279,7 @@ async def _restore_runtime(hass):
         _door_kept[door] = [state, changed, now + DOOR_KEPT_WAIT_S, None]
     _shut_in.update(doors.get("in") or {})
     _let_out.update(doors.get("out") or {})
+    _away_since.update({e: t for e, t in (doors.get("away") or {}).items() if isinstance(t, (int, float))})
     _cat_activity.update(back.get("activity") or {})
     for ent, counts in (back.get("collars") or {}).items():
         _minor_counts[ent] = collections.Counter(counts)   # the saved counts are the whole truth: a second restore must not add them again
@@ -5428,7 +5429,7 @@ async def _save_runtime(hass, final=False):
                                     spots=_subzone_state, arrivals=_arrivals, rows=rows, visits=_person_visits, sleep=_person_sleep, asked=_gps_asked, wifi=_wifi_store, charging=_last_charging, anchors=_anchor_state, collars=_minor_counts, activity=_cat_activity,
                                     doors={"seen": {d: v for d, v in _door_seen.items() if rooms_mod.door_closed(v[0])
                                                     and (_door_kept.get(d) or (0, 0, 0, 1))[3] is not None},   # not one still waiting to be heard: a reload must not renew the wait
-                                           "in": _shut_in, "out": _let_out},
+                                           "in": _shut_in, "out": _let_out, "away": _away_since},
                                     floors=_floor_elections(), sensors={"bad": _sensor_bad_since, "on": {e: v[0] for e, v in _sensor_on_since.items()}})
         await save_runtime(hass, data)
     except Exception as e:  # noqa: BLE001
@@ -7528,7 +7529,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # Out of that room (or off its floor) for DOOR_BACK_S: it left, and the room is shut to it too.
     if home is None or (home[0] == floor_name and incumbent == home[1]):
         _away_since.pop(entity, None)
-    elif now - _away_since.setdefault(entity, now) >= DOOR_BACK_S:
+    # From when it was placed outside (st["since"]), not from this cycle: readings may pause.
+    elif now - _away_since.setdefault(entity, (st.get("since") if home[0] == floor_name else None) or now) >= DOOR_BACK_S:
         _shut_in.pop(entity, None)
         _away_since.pop(entity, None)
         home = None
