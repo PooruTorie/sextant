@@ -216,6 +216,6 @@ def test_an_advert_home_assistant_drops_is_read_from_the_scanners(monkeypatch):
     hass = NS(states=NS(get={"device_tracker.p": NS(attributes={"current_address": "aa:bb"})}.get))
     monkeypatch.setattr(wa, "_heard", {"AA:BB": (bytes.fromhex("10053b1caabbcc"), now - 100)})
     assert wa.in_use_now(hass, "p", 120) is True          # the newest packet that carries it wins over the older callback
-    near.time = now - 300
-    assert wa.in_use_now(hass, "p", 120) is False         # then the callback's reading, still inside the limit
-    assert wa.in_use_now(hass, "p", 45) is None
+    near.raw, near.manufacturer_data = b"\x02\x01\x06", {}
+    assert wa.in_use_now(hass, "p", 120) is True          # kept: a later packet without it does not undo it
+    assert wa.in_use_now(hass, "p", 1) is None            # far has no raw bytes to prove its packet carried it

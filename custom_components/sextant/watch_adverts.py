@@ -125,7 +125,8 @@ def _latest(hass, ent: str, max_age: float, irk=None):
     except Exception:  # noqa: BLE001 - no bluetooth: the bit is unknown, the old rules decide
         bluetooth = None
     if bluetooth is not None and (kept := _from_scanners(bluetooth, hass, addr)) and (not got or kept[1] > got[1]):
-        got = kept
+        # Kept: the scanner's next packet may carry no Nearby Info and would hide this one.
+        got = _heard[addr] = kept
     if got and time.monotonic() - got[1] <= max_age:
         return got[0]
     try:
@@ -158,9 +159,9 @@ def _from_scanners(bluetooth, hass, addr: str):
         data = (getattr(info, "manufacturer_data", None) or {}).get(APPLE)
         stamp = getattr(info, "time", None)
         raw = getattr(info, "raw", None)
-        # manufacturer_data is merged across packets: only a latest packet that carries it counts (as heard).
+        # manufacturer_data is merged across packets: only a latest packet seen to carry it counts.
         if (data is not None and isinstance(stamp, (int, float)) and nearby_info(bytes(data)) is not None
-                and (not raw or bytes(data) in raw) and (best is None or stamp > best[1])):
+                and raw and bytes(data) in raw and (best is None or stamp > best[1])):
             best = (bytes(data), stamp)
     return best
 
