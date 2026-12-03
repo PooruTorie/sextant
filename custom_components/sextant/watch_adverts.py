@@ -118,18 +118,52 @@ def _latest(hass, ent: str, max_age: float, irk=None):
     addr = st.attributes.get("current_address") if st else None
     if not addr:
         return None
-    if (got := _heard.get(str(addr).upper())) and time.monotonic() - got[1] <= max_age:
-        return got[0]
+    addr = str(addr).upper()
+    got = _heard.get(addr)
     try:
         from homeassistant.components import bluetooth
-        info = bluetooth.async_last_service_info(hass, str(addr), False)
     except Exception:  # noqa: BLE001 - no bluetooth: the bit is unknown, the old rules decide
+        bluetooth = None
+    if bluetooth is not None and (kept := _from_scanners(bluetooth, hass, addr)) and (not got or kept[1] > got[1]):
+        # Kept: the scanner's next packet may carry no Nearby Info and would hide this one.
+        got = _heard[addr] = kept
+    if got and time.monotonic() - got[1] <= max_age:
+        return got[0]
+    try:
+        info = bluetooth.async_last_service_info(hass, addr, False)
+    except Exception:  # noqa: BLE001
         return None
     # info.time is Home Assistant's monotonic clock, as time.monotonic.
     if info is None or not isinstance(getattr(info, "time", None), (int, float)) or time.monotonic() - info.time > max_age:
         return None
     data = (info.manufacturer_data or {}).get(APPLE)
     return None if data is None else bytes(data)
+
+
+def _from_scanners(bluetooth, hass, addr: str):
+    """(Apple data, time) of the newest advert with Nearby Info that any scanner itself holds, or None.
+
+    Home Assistant drops an Apple advert whose first message is not Nearby Info before any callback
+    (habluetooth's noise pre-filter), and an iPhone in use puts other messages first: its in-use bit
+    read as unknown for minutes while the proxies heard it every second (David's, 2026-12-02). The
+    scanners keep their own latest advert whatever its type, as Bermuda reads them."""
+    best = None
+    try:
+        devices = bluetooth.async_scanner_devices_by_address(hass, addr, False)
+    except Exception:  # noqa: BLE001 - older Home Assistant: the callbacks are all there is
+        return None
+    for dev in devices:
+        # shortcut: habluetooth's own per-address record (a public attribute of the compiled class, not
+        # a documented API); read another way if a release hides it.
+        info = (getattr(getattr(dev, "scanner", None), "_previous_service_info", None) or {}).get(addr)
+        data = (getattr(info, "manufacturer_data", None) or {}).get(APPLE)
+        stamp = getattr(info, "time", None)
+        raw = getattr(info, "raw", None)
+        # manufacturer_data is merged across packets: only a latest packet seen to carry it counts.
+        if (data is not None and isinstance(stamp, (int, float)) and nearby_info(bytes(data)) is not None
+                and raw and bytes(data) in raw and (best is None or stamp > best[1])):
+            best = (bytes(data), stamp)
+    return best
 
 
 def worn_now(hass, ent: str, max_age: float):
