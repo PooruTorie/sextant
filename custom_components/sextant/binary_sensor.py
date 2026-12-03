@@ -359,7 +359,9 @@ def link_room_areas(hass, layout):
         if not area_id:
             pending.discard(key)
             continue
-        identifier = next(iter(sensor._attr_device_info["identifiers"]))
+        info = sensor._attr_device_info
+        # A dataclass from HA 2026.11, where item access warns from 2026.12; a dict before
+        identifier = next(iter(info.identifiers if hasattr(info, "identifiers") else info["identifiers"]))
         device = _device(hass, dev_reg, identifier)
         if device is None:
             continue
