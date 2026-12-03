@@ -194,3 +194,28 @@ def test_ipads_and_macbooks_are_logged_beside_phones_and_watches():
     assert _logged("device_tracker.private_ble_device_david_phone")
     assert not _logged("device_tracker.private_ble_device_davids_backpack")
     assert not _logged("device_tracker.david_ipad")
+
+
+def test_an_advert_home_assistant_drops_is_read_from_the_scanners(monkeypatch):
+    """An iPhone in use puts Handoff before Nearby Info; Home Assistant's Apple filter drops that advert
+    before any callback, but each scanner keeps it."""
+    import sys
+    import time
+    from types import SimpleNamespace as NS
+    import homeassistant.components as comps
+    now = time.monotonic()
+    in_use = bytes.fromhex("0c0100" "10057b1caabbcc")
+    near = NS(time=now - 2, raw=b"\x0d\xff\x4c\x00" + in_use, manufacturer_data={wa.APPLE: in_use})
+    far = NS(time=now - 60, raw=None, manufacturer_data={wa.APPLE: bytes.fromhex("10053b1caabbcc")})
+    merged = NS(time=now - 1, raw=b"\x02\x01\x06", manufacturer_data={wa.APPLE: bytes.fromhex("10053b1caabbcc")})
+    scanners = [NS(scanner=NS(_previous_service_info={"AA:BB": i})) for i in (far, near, merged)] + [NS(scanner=NS())]
+    bluetooth = NS(async_last_service_info=lambda h, a, c: None,
+                   async_scanner_devices_by_address=lambda h, a, c: scanners if a == "AA:BB" else [])
+    monkeypatch.setitem(sys.modules, "homeassistant.components.bluetooth", bluetooth)
+    monkeypatch.setattr(comps, "bluetooth", bluetooth, raising=False)
+    hass = NS(states=NS(get={"device_tracker.p": NS(attributes={"current_address": "aa:bb"})}.get))
+    monkeypatch.setattr(wa, "_heard", {"AA:BB": (bytes.fromhex("10053b1caabbcc"), now - 100)})
+    assert wa.in_use_now(hass, "p", 120) is True          # the newest packet that carries it wins over the older callback
+    near.time = now - 300
+    assert wa.in_use_now(hass, "p", 120) is False         # then the callback's reading, still inside the limit
+    assert wa.in_use_now(hass, "p", 45) is None
