@@ -7089,6 +7089,7 @@ def _companion_holds_floor(hass, layout, entity, floor, now):
         and st.get("floor") == floor and now - (st.get("probs_at") or 0) <= fresh
         and not (_outside_state.get(other) or {}).get("outside")
         and other not in _floor_challenge and _carried(hass, layout, other)
+        and persons_mod.locates_owner(layout, other, classes.get(other))
         for other, owner in owners.items() if (st := _zone_state.get(other)) is not None)
 
 

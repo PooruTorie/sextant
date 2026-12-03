@@ -3647,6 +3647,9 @@ def test_a_still_watch_keeps_the_floor_its_owners_phone_is_on(monkeypatch):
     carried["phone"] = False   # on its charger: it says nothing of where she is
     assert not holds()
     carried["phone"] = True
+    layout["thing_locates_owner"] = {"phone": False}   # a spare phone does not stand for her
+    assert not holds()
+    del layout["thing_locates_owner"]
     # ...and a lead under the margin then never wins, however long; one over it wins after the dwell.
     assert sextant._elect_floor({"B": 0.51, "Ground": 0.49}, "Ground", {"B", "Ground"}, {"floor": "B", "led": 0.0}, now=900.0, margin=0.1, shut_in=True)[0] == "Ground"
     assert sextant._elect_floor({"B": 0.7, "Ground": 0.3}, "Ground", {"B", "Ground"}, {"floor": "B", "led": 0.0, "since": 0.0}, now=900.0, switch_secs=60.0, margin=0.1, shut_in=True)[0] == "B"
