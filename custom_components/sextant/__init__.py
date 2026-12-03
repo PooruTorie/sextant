@@ -8790,7 +8790,8 @@ async def async_apply_tuning(hass, settings, reset=False, keep_maps=False):
         data = get_layout_for_edit(hass)
         if not isinstance(data, dict):
             raise HomeAssistantError("No Sextant layout saved yet; place receivers first.")
-        tuning = dict(data.get("tuning") or {})
+        stored = data.get("tuning")
+        tuning = dict(stored) if isinstance(stored, dict) else {}  # a hand-edited non-map is dropped
         if reset:
             tuning = {k: v for k, v in tuning.items() if keep_maps and k in TUNING_SPEC and TUNING_SPEC[k][1] is dict}
         tuning.update(updates)
