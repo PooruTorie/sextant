@@ -927,6 +927,21 @@ def test_tuning_reads_validated_values_and_falls_back():
     assert sextant._coerce_tuning("zone_hysteresis", False, None) is False
 
 
+def test_median_window_per_class():
+    layout = {"thing_classes": {"p": "phone", "c": "cat", "t": "tag"},
+              "tuning": {"median_window_secs": 20, "median_window_class_secs": {"phone": 10, "paw": 30}}}
+    assert sextant._median_window(layout, "p") == 10.0   # its own class
+    assert sextant._median_window(layout, "c") == 30.0   # its family
+    assert sextant._median_window(layout, "t") == 20.0   # not named
+    assert sextant._median_window(layout, "unclassed") == 20.0
+    layout["tuning"]["median_window_class_secs"]["cat"] = 12
+    assert sextant._median_window(layout, "c") == 12.0   # class beats family
+    assert sextant._coerce_tuning("median_window_class_secs", {"phone": 1}, None) is None
+    assert sextant._coerce_tuning("median_window_class_secs", {"phone": True}, None) is None
+    assert sextant._coerce_tuning("median_window_class_secs", [10], None) is None
+    assert sextant._median_window({"tuning": {"median_window_class_secs": "junk"}}, "p") == 15.0
+
+
 # ---------------------------------------------------------------------------
 # Nearest-receiver cap
 # ---------------------------------------------------------------------------

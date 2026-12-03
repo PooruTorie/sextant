@@ -64,6 +64,7 @@ distances in metres.
 | `fingerprint_marks` | true | location pins double as fingerprint references |
 | `distance_estimator` | `bermuda` | `bermuda` or `median` |
 | `median_window_secs` | 15 | samples newer than this feed the median |
+| `median_window_class_secs` | none | a window for one class, as a map: `{"phone": 10, "watch": 10, "paw": 30}`. `paw` covers dogs and cats, `person` covers man, woman and child. Classes not named use `median_window_secs`. Set it with the `sextant.set_tuning` action; the panel does not edit it |
 | `median_min_samples` | 3 | fewer falls back to Bermuda's distance |
 | `stale_interval_factor` | 5 | a reading is stale after this many times the gap its proxy usually hears the thing at (10 s floor, `reading_max_age` cap; 0 = the cap alone). It gives way for a cycle when it would leave a thing fewer than 3 receivers on every floor |
 | `solver_max_receivers` | 8 | nearest proxies per solve (0 = all) |
