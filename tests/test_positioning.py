@@ -3060,6 +3060,7 @@ def _shut_room_walk(monkeypatch, plan, layout=None):
     """Elect a thing through ``plan``: (time, membership, closed rooms) per cycle; returns the rooms."""
     sextant._zone_state.clear()
     sextant._shut_in.clear()
+    sextant._away_since.clear()
     layout = layout or {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     out = []
     for t, shares, closed in plan:
@@ -3084,6 +3085,21 @@ def test_a_thing_shut_in_leaves_on_a_long_clear_lead_and_may_come_back(monkeypat
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (309.0, office, {"Hall"}),
                                         (310.0, office, {"Hall"}), (700.0, hall, {"Hall"}), (800.0, hall, {"Hall"})])
     assert got == ["Hall", "Hall", "Hall", "Office", "Office", "Hall"]
+
+
+def test_a_thing_shut_in_that_stayed_away_is_shut_out_like_any_other(monkeypatch):
+    """Willow, 2026-12-03 06:23: out of the Master Bedroom since 23:00, door shut all night; back
+    on the Catwalk she was placed in the bedroom again and held there (a false shut-in alert)."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (310.0, office, {"Hall"}),
+                                        (320.0, office, {"Hall"}), (920.0, hall, {"Hall"}), (1000.0, hall, {"Hall"})])
+    assert got[2:4] == ["Office", "Office"] and "Hall" not in got[4:]   # away DOOR_BACK_S: no way back in
+    assert "meg" not in sextant._shut_in
+    sextant._shut_in["meg"] = ("Up", "Hall", 0.0)                       # shut in on another floor, long away
+    sextant._away_since["meg"] = 0.0
+    sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, {"tuning": {}}, now=2000.0, closed=set())
+    assert "meg" not in sextant._shut_in
+    sextant._zone_state.clear(), sextant._away_since.clear()
 
 
 def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch):

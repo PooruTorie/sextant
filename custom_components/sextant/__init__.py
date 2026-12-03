@@ -513,6 +513,10 @@ LEFT_CREDIT_S = 120.0   # how long the time away that unlocked a room counts tow
 # A parked thing (see _elect_zone) needs this long: the MacBook on the Kitchen peninsula
 # had Second Floor leads of up to 7 minutes under the margin, three of them won in an hour.
 PARK_FLOOR_LEAD_S = 900.0
+# A thing shut in a room and then placed outside it may come back (the read outside may have
+# been through the wall), but only this long: Willow left the Master Bedroom at 23:00, came up
+# to the Catwalk at 06:23 with the door still shut, and was put back in the bedroom and held.
+DOOR_BACK_S = 600.0
 # A thing shut in a room is let out when another floor starts out-scoring its own within
 # DOOR_OUT_START_S of the door shutting and keeps it up, every cycle, for DOOR_OUT_LEAD_S:
 # it was on its way out when the door closed behind it (David's phone, 2026-11-29 05:23:
@@ -599,6 +603,7 @@ _kf_position_state = {}
 _zone_state = {}
 _cross_state = {}   # entity -> the cross-over elector's timers and distance averages (see _cross_over)
 _shut_in = {}   # entity -> (floor, room, door's last_changed or None) it was in when that room's door shut
+_away_since = {}   # entity -> when a thing shut in a room was first placed out of it (see DOOR_BACK_S)
 _let_out = {}   # entity -> the _shut_in entry _door_let_out ended: that shutting does not shut it in again
 _behind_since = {}   # entity -> (floor, since): another floor's raw score has led this one every cycle since
 _habits = habits_mod.new_store()   # where each thing usually is, by day type and hour (habits.py)
@@ -3888,7 +3893,7 @@ def _forget_thing_state(ent, keep_sighting=False):
     stale-position prune can still say "away since". For a thing forgotten on
     purpose (ws_thing_forget) that memory is the point, and its radar pin,
     robot and error bookkeeping go too."""
-    tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _behind_since, _outside_state, _subzone_state, _anchor_state, _floor_probability,
+    tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _away_since, _behind_since, _outside_state, _subzone_state, _anchor_state, _floor_probability,
               _floor_probability_at, _floor_challenge, _floor_dark_cycles, _floor_since, _arrivals]
     if not keep_sighting:
         tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _robot_state, _thing_error_counts]
@@ -7519,6 +7524,13 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     home = _shut_in.get(entity)
     if home is not None and home[0] == floor_name and home[1] not in doors_shut:
         _shut_in.pop(entity, None)
+        home = None
+    # Out of that room (or off its floor) for DOOR_BACK_S: it left, and the room is shut to it too.
+    if home is None or (home[0] == floor_name and incumbent == home[1]):
+        _away_since.pop(entity, None)
+    elif now - _away_since.setdefault(entity, now) >= DOOR_BACK_S:
+        _shut_in.pop(entity, None)
+        _away_since.pop(entity, None)
         home = None
     if incumbent is not None and incumbent in doors_shut and not st.get("entering"):
         # The door's last_changed: an opening and shutting between two cycles is a new shutting.
