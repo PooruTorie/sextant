@@ -275,15 +275,15 @@ class SextantHistory extends LitElement {
     if (src !== this._faceSrc) { this._faceSrc = src; this._face = src ? Object.assign(new Image(), { src, onload: () => this._plan?.invalidate() }) : null; }
     m.setThings(v.row ? [{ ...v.row, ent: s.name, label: s.label || s.name, icon: this._face, radii: v.radii }] : []);
     // They sit in the middle, about 4 m each way; a tap widens it to the receivers that heard them, mirrored so they stay in
-    // the middle. Re-centred when they move a metre. With no position (Wi-Fi, GPS), their room fills the view.
-    const c = v.row?.cords, R = 4 * (v.scale || 0);
-    const at = c && R ? `${Math.round(c[0] / v.scale)},${Math.round(c[1] / v.scale)}` : "";
-    const key = `${v.floor.name}|${v.room}|${at}|${big}|${heard.map((r) => r.entity_id).join(",")}`;
-    if (key !== this._planKey) {
-      this._planKey = key;
+    // the middle. Re-centred once they are half a metre off it. With no position (Wi-Fi, GPS) or no scale, their room fills the view.
+    const c = v.row?.cords, R = 4 * (v.scale || 0), at = c && R ? c : null;
+    const key = `${v.floor.name}|${v.room}|${!!at}|${big}|${heard.map((r) => r.entity_id).join(",")}`;
+    const off = at && this._planAt ? Math.hypot(at[0] - this._planAt[0], at[1] - this._planAt[1]) > R / 8 : !!at;
+    if (key !== this._planKey || off) {
+      this._planKey = key; this._planAt = at;
       if (at) m.setFocusZone(null, 0.1, [{ x: c[0] - R, y: c[1] - R }, { x: c[0] + R, y: c[1] + R },
         ...heard.flatMap((r) => [r.cords, { x: 2 * c[0] - r.cords.x, y: 2 * c[1] - r.cords.y }])]);
-      else m.setFocusZone(v.room, 0.1);
+      else m.setFocusZone(v.room, 0.1, heard.map((r) => r.cords));
     }
   }
 
@@ -465,6 +465,13 @@ class SextantHistory extends LitElement {
       <div class="pages" @scroll=${this._onPages}>${pages.map(([l, pg]) => html`<section class="page" aria-label=${l}>${pg}</section>`)}</div>`;
   }
 
+  /** Every room's lane, or the top 6 and Other; the focus goes to the button that replaces the one pressed. */
+  async _showRooms(all) {
+    this._allRooms = all;
+    await this.updateComplete;
+    this.shadowRoot?.querySelector(all ? "button.fewer" : ".lane button.ln")?.focus();
+  }
+
   /** A person's last hours: a lane for each room they were in, ending in their time there, and a line of totals. */
   _person(s, h, now) {
     const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
@@ -476,10 +483,10 @@ class SextantHistory extends LitElement {
     // shows every room, and "Fewer" folds them again.
     const minor = t.rooms.filter((r, i) => i >= 6 || r.secs < 20 * 60), fold = minor.length > 1 && !this._allRooms;
     const rows = [...(fold ? t.rooms.filter((r) => !minor.includes(r)) : t.rooms).map((r) => ({ label: label(r), c, spans: r.spans, secs: r.secs })),
-      ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans).sort((x, y) => x[0] - y[0]), secs: minor.reduce((n, r) => n + r.secs, 0), open: () => { this._allRooms = true; } }] : [])];
+      ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans).sort((x, y) => x[0] - y[0]), secs: minor.reduce((n, r) => n + r.secs, 0), open: () => this._showRooms(true) }] : [])];
     return html`<div class="day">${this._lanes(rows, from, span, now, h.away)}
       <div class="sum">${t.rooms.length} ${t.rooms.length === 1 ? "room" : "rooms"} · ${t.moves} ${t.moves === 1 ? "move" : "moves"} · longest ${laneTime(t.longest.secs)} in ${t.longest.room}${this._allRooms && minor.length > 1
-        ? html` · <button class="fewer" aria-expanded="true" @click=${() => { this._allRooms = false; }}>Fewer</button>` : nothing}</div></div>`;
+        ? html` · <button class="fewer" aria-expanded="true" @click=${() => this._showRooms(false)}>Fewer</button>` : nothing}</div></div>`;
   }
 
   /** A room's or floor's sheet over its timeline: who is here now and since when, then its last 24 hours as lanes (each one's
