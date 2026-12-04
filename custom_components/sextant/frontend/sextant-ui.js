@@ -383,6 +383,13 @@ export function fmtLen(metres, hass, digits = 1) {
   if (ft >= 5) return `${Math.round(ft)} ft`;          // past five feet a decimal is noise
   return `${ft.toFixed(digits)} ft`;
 }
+/** A distance across town: "350 m", "8.7 km", "24 km", or feet then miles when imperial. */
+export function fmtDistance(metres, hass) {
+  if (metres == null || !isFinite(metres)) return "—";
+  const imp = isImperial(hass), big = imp ? metres / 1609.344 : metres / 1000;
+  if (big < (imp ? 0.1 : 1)) return imp ? `${Math.round(metres * 3.28084)} ft` : `${Math.round(metres)} m`;
+  return `${big < 10 ? big.toFixed(1) : Math.round(big)} ${imp ? "mi" : "km"}`;
+}
 /** Metres per second as the user's unit: "0.42 m/s", or mph when imperial.
  *  Miles per hour rather than feet per second: nobody has a feel for 4.6 ft/s,
  *  everybody has one for 3 mph. Two decimals under 1 mph, where a dog shifting

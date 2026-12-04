@@ -110,10 +110,20 @@ export function chipDetail(states, name, ids, classes) {
     // conf lifted by the stay; only while heard, a quiet thing's last word is no fresh evidence.
     settled: a.presence === "here" && !outside ? a.settled_conf ?? null : null,
     accessPoint: a.access_point || null, gpsAccuracy: a.gps_accuracy ?? null,
+    // Away (kind "zone"): the GPS zone, how far from home, and what to put on a map (the person, else the GPS source).
+    away: a.kind === "zone", zone: a.zone || null, homeDistance: a.distance_m ?? null,
+    mapEntity: a.kind === "zone" && a.zone !== "home" ? [person, a.tracker].find((e) => e && states[e]?.attributes?.latitude != null) || null : null,
     heardAt: heard ? Date.parse(heard) : null,
     activity: activityOf(a),   // a motion collar's resting / moving / zoomies
     ...boardPlace(states, slug),
   };
+}
+
+/** Where someone away is, from chipDetail's ``d``: their GPS zone ("Home" when GPS says home but no receiver
+ *  hears them), else "Away"; null when they are not away. */
+export function awayPlace(d) {
+  if (!d?.away || d.outside) return null;
+  return d.zone === "home" ? "Home" : d.zone && d.zone !== "not_home" ? d.zone : "Away";
 }
 
 /** The people and pets with Sextant room sensors: {id, name, pet, room, floor} (entity ids), by name. */

@@ -509,3 +509,22 @@ test("occupancySensorOf finds the room's own sensor, not its people-only twin or
   assert.equal(occupancySensorOf(st, "zone.office", "Basement"), null);
   assert.equal(occupancySensorOf(st, "zone.office", "Ground", { "binary_sensor.office_sextant_occupancy": { platform: "template" } }), null);
 });
+
+test("chipDetail and awayPlace name where someone away is, and what to map", async () => {
+  const { chipDetail, awayPlace } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const at = (zone, personLat = 41.1) => ({
+    "person.robin": { state: zone, attributes: { friendly_name: "Robin", latitude: personLat } },
+    "device_tracker.robin_phone": { state: zone, attributes: { latitude: 41.2 } },
+    "sensor.robin_sextant_person_location": { state: zone === "not_home" ? "away" : zone,
+      attributes: { kind: "zone", room: "unknown", floor: "unknown", zone, distance_m: 8657, tracker: "device_tracker.robin_phone", source: "gps", presence: "away" } },
+  });
+  const away = chipDetail(at("not_home"), "Robin", {});
+  assert.equal(awayPlace(away), "Away"); assert.equal(away.homeDistance, 8657); assert.equal(away.mapEntity, "person.robin");
+  assert.equal(awayPlace(chipDetail(at("Kent State Dorm"), "Robin", {})), "Kent State Dorm");
+  assert.equal(chipDetail(at("not_home", null), "Robin", {}).mapEntity, "device_tracker.robin_phone");   // the person has no position: its GPS source
+  const gpsHome = chipDetail(at("home"), "Robin", {});
+  assert.equal(awayPlace(gpsHome), "Home"); assert.equal(gpsHome.mapEntity, null);   // home needs no street map
+  const inRoom = { "person.robin": { state: "home", attributes: { friendly_name: "Robin" } },
+    "sensor.robin_sextant_person_location": { state: "Kitchen", attributes: { kind: "room", room: "Kitchen", zone: "home" } } };
+  assert.equal(awayPlace(chipDetail(inRoom, "Robin", {})), null); assert.equal(chipDetail(inRoom, "Robin", {}).mapEntity, null);
+});
