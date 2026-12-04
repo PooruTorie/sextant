@@ -880,7 +880,7 @@ export class SextantMap {
   }
 
   _focusCords() {
-    if (!this.focusZone) return null;
+    if (!this.focusZone) return this.focusExtra;   // no room: just the points (the history sheet's box round a thing)
     const c = (this.floor?.zones || []).find((z) => z.zone_id === this.focusZone || z.entity_id === this.focusZone)?.cords;
     return c?.length >= 3 ? (this.focusExtra ? [...c, ...this.focusExtra] : c) : null;
   }
