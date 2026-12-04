@@ -3265,6 +3265,49 @@ def test_being_shut_in_outlives_a_floor_blip(monkeypatch):
     assert got == "Hall"
 
 
+def _elect_meg(monkeypatch, t, shares, **kw):
+    monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(shares))
+    return sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
+                               {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}, now=t, **kw)[0]
+
+
+def test_a_thing_shut_in_comes_back_inside_after_a_silence(monkeypatch):
+    """David's phone, 2026-12-04 05:08: quiet 7 min by the bed behind the shut door, the stale prune
+    forgot its room, and its first fix back (4 proxies, none in the room) put it outside for 37 min."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    _shut_room_walk(monkeypatch, [(0.0, hall, set()), (10.0, hall, {"Hall"})])
+    sextant._zone_state.pop("meg")   # the stale prune forgets the room, not the shutting
+    assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}) == "Hall"
+    assert _elect_meg(monkeypatch, 510.0, office, closed={"Hall"}) == "Hall"   # leaves only on door_leave_secs
+
+
+def test_a_thing_shut_in_is_not_put_back_after_the_door_shut_again(monkeypatch):
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    _elect_meg(monkeypatch, 0.0, hall, closed=set())
+    _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": 5.0})
+    assert sextant._shut_in["meg"] == ("F", "Hall", 5.0)
+    sextant._zone_state.pop("meg")
+    # Opened and shut while it was quiet: it may have walked out.
+    assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": 400.0}) == "Office"
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+
+
+def test_the_stale_prune_keeps_a_thing_shut_in(monkeypatch):
+    import asyncio
+    async def nothing(*args, **kwargs):
+        return None
+    monkeypatch.setattr(sextant, "get_layout", lambda hass: {})
+    monkeypatch.setattr(sextant, "update_apitricords", nothing)
+    monkeypatch.setattr(sextant, "update_sextant_sensor_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sextant, "get_position_history", lambda hass: None)
+    monkeypatch.setattr(sextant, "apitricords", [{"ent": "meg", "updated": 0.0}])
+    sextant._shut_in["meg"] = ("F", "Hall", 5.0)
+    sextant._zone_state["meg"] = sextant._new_zone_state("F", 0.0)
+    asyncio.run(sextant.prune_stale_positions(object()))
+    assert "meg" not in sextant._zone_state and sextant._shut_in.pop("meg") == ("F", "Hall", 5.0)
+
+
 def test_being_shut_in_starts_when_the_door_shuts_not_after_the_entry_grace(monkeypatch):
     """Codex review: a blip in the 3 minutes before the room counts as closed must not let a thing out."""
     sextant._zone_state.clear()

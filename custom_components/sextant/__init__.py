@@ -4014,7 +4014,11 @@ async def prune_stale_positions(hass):
     except Exception as e:
         _LOGGER.debug("Position history gap mark failed: %s", e)
     for ent in sorted(stale_ents):
+        shut = _shut_in.get(ent)
         _forget_thing_state(ent, keep_sighting=True)
+        if shut is not None:
+            # A phone asleep behind a shut door goes quiet for minutes: it is still inside (_elect_zone).
+            _shut_in[ent] = shut
         _LOGGER.info("Thing %s not seen for %ss; clearing its position", ent, timeout)
         gone = _presence_attrs((_last_seen.get(ent) or {}).get("updated"), now, layout if isinstance(layout, dict) else {})
         _presence_published[ent] = gone["presence"]
@@ -7591,6 +7595,9 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     fresh = (home is not None and home[0] == floor_name and isinstance(home[2], (int, float))
              and 0 <= now - home[2] <= _tuning(layout, "door_settle_secs")
              and not (_anchor_state.get(entity) or {}).get("away_since"))   # an anchor being let go is no evidence
+    # The door has not opened and shut again since it shut this thing in.
+    now_at = doors_shut.get(home[1]) if home is not None and isinstance(doors_shut, dict) else None
+    same_shutting = home is not None and (home[2] if len(home) > 2 else None) == (now_at if isinstance(now_at, (int, float)) and not isinstance(now_at, bool) else None)
     home = home[1] if home is not None and home[0] == floor_name else None
     closed = set(closed) - {home}
     # Claimed: the cross-over elector (see _cross_over) names this room. No lock,
@@ -7638,7 +7645,12 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             stay = False
             st["stay_left"] = (incumbent, now)   # the proxies through the wall may not claim it straight back
     if incumbent is None:
-        if st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
+        if home is not None and same_shutting:
+            # Back from a silence or a floor blip behind the door it was shut in: it is still inside, and
+            # leaves only as one shut in does. David's phone, 2026-12-04 05:08: quiet 7 min by the bed, its
+            # first fix back (4 proxies, none in the room) put it on the Catwalk, kept out 37 min.
+            best = home
+        elif st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
             best = max((z for z in probs if z not in closed), key=probs.get, default=None)
             if home in probs:   # nor out of the one it was shut in: back from a floor blip, it is still there
                 best = home
