@@ -245,7 +245,7 @@ class SextantHistory extends LitElement {
     if (!v) return nothing;
     const who = s.label || s.name, big = this._mapBig;
     const near = v.radii.length && v.scale ? Math.min(...v.radii.map((r) => Number(r[2]) || Infinity)) / v.scale : null;
-    return html`<div class=${big ? "mapblock big" : "mapblock"}><canvas class="plan" role="img" aria-label=${`${who} on the ${v.floor.name} plan, in ${v.room}`}></canvas>
+    return html`<div class="mapblock"><canvas class="plan" role="img" aria-label=${`${who} on the ${v.floor.name} plan, in ${v.room}`}></canvas>
         ${v.row ? html`<button class="maptap" aria-expanded=${big ? "true" : "false"} aria-label=${big ? "Close the receivers" : `Receivers that heard ${who}`}
           @click=${() => this._toggleMap()}><span class="pill"><ha-icon icon=${big ? "mdi:close" : "mdi:access-point"}></ha-icon>${big ? "Close" : "Receivers"}</span></button>`
           : html`<div class="maptap" aria-hidden="true"></div>`}
@@ -274,9 +274,9 @@ class SextantHistory extends LitElement {
     try { src = pic && this.hass.hassUrl(pic); } catch (e) { /* no photo: the initials */ }
     if (src !== this._faceSrc) { this._faceSrc = src; this._face = src ? Object.assign(new Image(), { src, onload: () => this._plan?.invalidate() }) : null; }
     m.setThings(v.row ? [{ ...v.row, ent: s.name, label: s.label || s.name, icon: this._face, radii: v.radii }] : []);
-    // Their room and its neighbours; opened, the room and the receivers that heard them fill the taller view.
-    const key = `${v.floor.name}|${v.room}|${big}|${heard.length}`;
-    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, big ? 0.1 : 0.3, heard.map((r) => r.cords)); }
+    // Their room fills the view, the same size either way, so a tap only adds the lines (and widens it for a receiver outside the room).
+    const key = `${v.floor.name}|${v.room}|${big}|${heard.map((r) => r.entity_id).join(",")}`;
+    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, 0.1, heard.map((r) => r.cords)); }
   }
 
   updated(changed) {
@@ -361,12 +361,11 @@ class SextantHistory extends LitElement {
     .tiles b { display: block; font-size: 17px; }
     .tiles small { color: var(--secondary-text-color); font-size: 11px; }
     .sum { margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
-    /* A person's plan: their room and its neighbours, their face on their position; a tap opens it taller, with lines to
+    /* A person's plan: their room, their face on their position; a tap adds lines to
        the receivers that heard them. The canvas pans and zooms on its own, so a button over it takes the touch and the
        sheet still scrolls under a finger. */
     .mapblock { position: relative; margin: 12px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--divider-color); }
-    .mapblock canvas { display: block; width: 100%; height: 200px; --sextant-map-bg: var(--card-background-color, #fff); }
-    .mapblock.big canvas { height: 300px; }
+    .mapblock canvas { display: block; width: 100%; height: 300px; --sextant-map-bg: var(--card-background-color, #fff); }
     .mapblock .maptap { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; }
     .mapblock button.maptap { cursor: pointer; }
     .mapblock .maptap:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: 12px; }
@@ -622,8 +621,9 @@ class SextantHistory extends LitElement {
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true, null, null,
-            (room, floor) => this._toRoom(room, floor))}${h?.pid ? this._things(s, h, d) : nothing}</div>${this._mapBlock(s, this._view)}` : nothing}
+            (room, floor) => this._toRoom(room, floor))}</div>${this._mapBlock(s, this._view)}` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
+          ${s.kind === "person" && h?.pid ? this._things(s, h, d) : nothing}
           ${filters}
           ${place && h?.people ? this._room(s, h, now) : nothing}
           ${body}
