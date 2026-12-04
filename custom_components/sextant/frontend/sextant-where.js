@@ -140,6 +140,7 @@ export function whereRows(states, entries, now) {
       distance: away && typeof a.distance_m === "number" ? a.distance_m : null,
       activity,
       battery: e.battery && /^\d+(\.\d+)?$/.test(states?.[e.battery]?.state ?? "") ? Number(states[e.battery].state) : null,
+      steps: e.steps && /^\d+(\.\d+)?$/.test(states?.[e.steps]?.state ?? "") ? Number(states[e.steps].state) : null,
     });
   }
   return rows;
@@ -274,4 +275,56 @@ export function catBoard(states, entity, span = "day") {
     person: `person.${r.entity}`,
     picture: states?.[`person.${r.entity}`]?.attributes?.entity_picture || null,
   }));
+}
+
+// What a location sensor reads while Sextant does not know (a restart, a reload).
+const UNSURE = new Set(["unknown", "unavailable", ""]);
+const histRows = (rows) => (rows || []).map((r) => ({ t: r.lc ?? r.lu, v: UNSURE.has(String(r.s ?? "")) ? null : String(r.s) }))
+  .filter((r) => typeof r.t === "number" && Number.isFinite(r.t));
+
+/** A person's or pet's last day by place, for the dog card's strip: [{start, end, kind, floor}] oldest first, from Home
+ *  Assistant's history rows ({s, lu, lc?}) of their location and floor sensors. kind is "in" (on a floor, or home by
+ *  Wi-Fi with none), "out" (a dog in the garden: the location reads Outside) or "away" (away, or a zone's name, with no
+ *  floor); null where Sextant did not say. A gap under 2 minutes (a restart) is the place before it, and a dog in for
+ *  under 3 minutes between two trips out stays out, so a dash through the kitchen is one trip, not two. */
+export function daySpans(locRows, floorRows, now, from = now - 86400) {
+  const ev = [...histRows(locRows).map((r) => ({ ...r, k: "loc" })), ...histRows(floorRows).map((r) => ({ ...r, k: "floor" }))].sort((a, b) => a.t - b.t);
+  const cur = { loc: null, floor: null }, raw = [];
+  for (const e of ev) {
+    cur[e.k] = e.v;
+    const kind = cur.loc === null ? null : cur.loc === "Outside" ? "out" : cur.floor !== null ? "in" : cur.loc === "home" ? "in" : "away";
+    const floor = kind === "in" ? cur.floor : null, last = raw[raw.length - 1];
+    if (last && last.kind === kind && last.floor === floor) continue;
+    if (last) last.end = e.t;
+    raw.push({ start: e.t, end: now, kind, floor });
+  }
+  const merge = (spans, absorb) => {
+    const out = [];
+    spans.forEach((s, i) => {
+      const last = out[out.length - 1];
+      if (last && (absorb(s, last, spans[i + 1]) || (last.kind === s.kind && last.floor === s.floor))) { last.end = s.end; return; }
+      out.push({ ...s });
+    });
+    return out;
+  };
+  // The location and floor sensors change a moment apart, and a restart reads unknown for seconds.
+  let spans = merge(raw, (s) => s.end < now && (s.end - s.start < 5 || (s.kind === null && s.end - s.start < 120)));
+  spans = merge(spans, (s, last, next) => s.kind === "in" && last.kind === "out" && next?.kind === "out" && s.end - s.start < 180);
+  return spans.map((s) => ({ ...s, start: Math.max(s.start, from), end: Math.min(s.end, now) })).filter((s) => s.end > s.start);
+}
+
+/** How often and how long they were out (a dog in the garden) and away since ``since`` (midnight), from daySpans:
+ *  {out: {n, secs}, away: {n, secs}}; a trip that began before midnight counts, its time from midnight. */
+export function dayTrips(spans, since) {
+  const t = { out: { n: 0, secs: 0 }, away: { n: 0, secs: 0 } };
+  for (const s of spans) if (t[s.kind] && s.end > since) { t[s.kind].n += 1; t[s.kind].secs += s.end - Math.max(s.start, since); }
+  return t;
+}
+
+/** The strip's one line: "Out 6× today · 3h 25m", "Away 2× today · 5h", both as "Out 6× · away 1× today"; none, "Home all day". */
+export function tripLine(t) {
+  const n = (k, word) => (t[k].n ? `${word} ${t[k].n}×` : null);
+  if (t.out.n && t.away.n) return `${n("out", "Out")} · ${n("away", "away")} today`;
+  const k = t.out.n ? "out" : t.away.n ? "away" : null;
+  return k ? `${n(k, k === "out" ? "Out" : "Away")} today · ${t[k].secs < 60 ? "<1m" : fmtStay(t[k].secs)}` : "Home all day";
 }

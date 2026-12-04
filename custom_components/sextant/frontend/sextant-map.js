@@ -722,7 +722,7 @@ export class SextantMap {
     this.biasMap = null;  // this floor's election prior against another's: {size, cells: [[x, y, ratio]]} in map px
     this.suggestions = [];  // advised proxy spots on this floor: [{x, y, label}]
     // staleAfter: seconds without a fix after which a thing is drawn as a ghost (0 = never).
-    this.options = { circles: false, trails: true, fingerprint: false, grid: "off", labels: true, subzones: true, image: true, focus: null, staleAfter: 120 };
+    this.options = { circles: false, trails: true, fingerprint: false, grid: "off", labels: true, subzones: true, image: true, focus: null, staleAfter: 120 };   // linkLabels: false leaves the metres off the signal lines (the person sheet's small map)
     this.authFetch = host.fetch || null; // (url) => Promise<Response>, e.g. hass.fetchWithAuth
     this.locks = { zone: false, subzone: false, receiver: false, pin: false }; // edit mode: locked kinds cannot be selected or dragged (a locked room can be selected, for its settings, but not reshaped)
     this.mode = "view";
@@ -1588,7 +1588,7 @@ export class SextantMap {
       const share = top > 0 ? (Number(r[3]) || 0) / top : 0.5;
       ctx.lineWidth = (1 + 2.5 * share) / k;
       ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
-      if (this.options.labels) this._label(ctx, `${metres < 10 ? metres.toFixed(1) : Math.round(metres)} m`, (tx + x) / 2, (ty + y) / 2, 9, 0.7, null, LABEL_PRIO.proxy);
+      if (this.options.labels && this.options.linkLabels !== false) this._label(ctx, `${metres < 10 ? metres.toFixed(1) : Math.round(metres)} m`, (tx + x) / 2, (ty + y) / 2, 9, 0.7, null, LABEL_PRIO.proxy);
     }
     const w = this.focusWifi;
     if (w && w.ent === t.ent && Number.isFinite(w.x) && Number.isFinite(w.y)) {

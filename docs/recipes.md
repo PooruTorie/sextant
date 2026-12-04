@@ -371,6 +371,7 @@ entities:
   - entity: sensor.socks_sextant_pet_location
     person: person.socks
     battery: sensor.socks_sextant_battery   # optional, glance and faces: a red badge at 20% or less
+    steps: sensor.socks_daily_steps         # optional, pets (a dog's card): today's steps, top right; a collar's daily steps or a phone's sensor.<phone>_steps
     pronouns: she                           # optional, glance and faces: he, she or they; a room named after them ("Eilee's Room") reads "Her Room" on their own tile (not with precise: true)
     moving_picture: /local/socks-fast.jpg   # optional: her photo while her motion collar says she is fast (fall, or moving from a collar that cannot tell fast); walking about keeps her own photo
     resting_picture: /local/socks-sleepy.jpg   # optional: her photo while her motion collar says she is resting (the moon)
@@ -413,13 +414,19 @@ reduce motion keeps it still. Away has no glow.
   shows the mode of the room they are in (a chef's hat for Cooking, a
   controller for Gaming). `mode_in_pill: true` puts the icon in the time
   pill instead.
-- `pets`: the pets only. Each dog gets a card of its own: Inside, Outside
-  or Away beside the name, the spot or room and the time there, the collar's address when
-  away (pick its `*_current_place_address` sensor as `place`) with the
-  distance from home, and a badge for how she was placed (Bluetooth, Wi-Fi,
-  GPS). The other pets
+- `pets`: the pets only. Each dog gets a card of its own: the spot or room and
+  the time there, with a dot in the floor's colour, in amber when she is outside,
+  purple when away; the collar's address when away (pick its
+  `*_current_place_address` sensor as `place`) with the distance from home;
+  who is with her ("with Michelle", by the same rule as the badges below); a
+  badge for how she was placed (Bluetooth, Wi-Fi, GPS); and, with `steps:`,
+  today's steps at the top right. Under that, her last 24 hours as a strip:
+  the floor's colour inside, amber outside, purple away, from the recorder
+  (read every 10 minutes, the live state in between), and a line for today
+  since midnight: "Out 6× today · 3h 25m", "Home all day". A dash indoors
+  of under 3 minutes between two trips out is one trip. The other pets
   are tiles, two across, with a photo as large as the dog's (smaller when the card is narrow) and their spot or room, with the time there on the bottom of the photo. People listed are not
-  drawn; a pet in the same room as one, both placed at least Likely (an amber
+  drawn; a pet tile in the same room as one, both placed at least Likely (an amber
   or green ring, a live fix), shows a badge with each one's first letter on the left of its ring
   ("D", "M"; the name on hover): the first two, then a "+1" that counts the rest.
 - `glance`: for a wall panel, read from across the room. People and dogs get

@@ -267,7 +267,7 @@ class SextantHistory extends LitElement {
     // Only the receivers that heard them, and while open: the lines end on them.
     const heard = big ? (v.floor.receivers || []).filter((r) => r.cords && v.radii.some(([x, y]) => Math.abs(x - r.cords.x) < 1 && Math.abs(y - r.cords.y) < 1)) : [];
     m.setFloor({ ...v.floor, receivers: heard, remarks: [] }, v.url);
-    m.setOptions({ labels: true, subzones: false, trails: false, cluster: false, receivers: big, links: big, focus: s.name });
+    m.setOptions({ labels: true, subzones: false, trails: false, cluster: false, receivers: big, links: big, linkLabels: false, focus: s.name });   // the lines' metres crowd a 300px map (David, 2026-12-03)
     // Their face for the dot, in their colour: keyed by name, so the map's colour is the lanes' one.
     const pic = s.picture || this.hass?.states?.[this._hist?.pid]?.attributes?.entity_picture;
     let src = null;

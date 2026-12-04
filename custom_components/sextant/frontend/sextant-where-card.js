@@ -16,13 +16,15 @@
  *       activity: sensor.davids_iphone_activity           # optional: "Driving near …" when away
  *       place: sensor.davids_iphone_geocoded_location     # optional: the town when away
  *       battery: sensor.meg_sextant_battery               # optional (glance, faces): a badge when 20% or less
+ *       steps: sensor.davids_iphone_steps                 # optional (pets: a dog's card): today's steps, top right
  *       pronouns: she                                     # optional (glance, faces): he | she | they; "Eilee's Room" is "Her Room" on her own tile
  *       moving_picture: /local/leela-fast.jpg             # optional: the photo while a motion collar says fast
  *       resting_picture: /local/leela-sleepy.jpg          # optional: the photo while a motion collar says resting
  *       # either key may instead name a Life360 tracker (device_tracker.*): its driving flag, its place or address
  *     - sensor.meg_sextant_pet_location
- *   # pets: the pets only; each dog gets a card of its own (inside, outside or away). People listed
- *   # are not drawn: a pet in a room with one of them shows their first letter in a badge on its ring.
+ *   # pets: the pets only; each dog gets a card of its own: where (amber outside, purple away), who is with her,
+ *   # and her last 24 hours as a strip by place with how often she went out today. People listed are not drawn:
+ *   # another pet in a room with one of them shows their first letter in a badge on its ring.
  *   rooms:                       # optional: room occupancy sensors, for modes (rooms layout; rings: a badge;
  *                                # glance: only with mode_style, people only)
  *     - binary_sensor.great_room_sextant_occupancy
@@ -46,7 +48,7 @@
  */
 import { LitElement, html, css, nothing } from "./lit.js";
 import { classIcon } from "./sextant-ui.js";
-import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor } from "./sextant-where.js";
+import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor, daySpans, dayTrips, tripLine } from "./sextant-where.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
 import { spotInRoom, trackedPeople, firstName, modeIcon } from "./sextant-occupancy-data.js";
 import "./sextant-history.js";
@@ -60,6 +62,9 @@ const ringFill = (conf) => Math.round(Math.min(1, Math.max(0, (conf - 0.3) / 0.6
 const BAR_COLORS = ["full", "pastel", "muted"];
 const MODE_STYLES = ["pill", "badge"];
 const LOW_BATTERY = 20;
+const DAY_REFRESH_MS = 10 * 60000;   // a dog card's strip re-reads the recorder this often; between reads, the live state extends it
+// The strip's hour marks, short enough for a phone: "12a", "6a", "12p", "6p".
+const hourMark = (h) => (h % 12 || 12) + (h < 12 ? "a" : "p");
 const colsOf = (c, d) => Math.max(1, Math.floor(Number(c)) || d);
 // Glance and faces: people and dogs get the big place; the other pets the small one.
 const big = (r) => !r.pet || r.roams;
@@ -93,7 +98,7 @@ class SextantWhereCard extends LitElement {
     if (this._config?.layout === "pets") {
       const rows = this.hass ? whereRows(this.hass.states, this._config.entities, Date.now() / 1000).filter((r) => r.pet) : [];
       const dogs = rows.filter((r) => r.roams).length;
-      return dogs * 2.4 + Math.ceil((this.hass ? rows.length - dogs : n) / (this._config.columns || 2)) * 2;
+      return dogs * 3 + Math.ceil((this.hass ? rows.length - dogs : n) / (this._config.columns || 2)) * 2;
     }
     return { tiles: Math.ceil(n / (this._config.columns || 2)) * 1.4, rooms: n, strip: 1, rings: 3, glance: n * 1.5, faces: this._faceLines() * 2.5 }[this._config?.layout] || 3;
   }
@@ -105,12 +110,51 @@ class SextantWhereCard extends LitElement {
   // to 10px, before it ends in "…".
   // shortcut: refits on the next render (a state change or the minute tick), not on a resize.
   updated() {
+    if (this._config.layout === "pets") this._fetchDays();
     for (const el of this.renderRoot.querySelectorAll(".cell .room, .fcell .room")) {
       if (!el.clientWidth) continue;  // hidden (another tab, a closed popup): the minute tick fits it once shown
       el.style.fontSize = "";
       const base = parseFloat(getComputedStyle(el).fontSize);
       for (let px = base - 0.5; px >= 10 && el.scrollWidth > el.clientWidth; px -= 0.5) el.style.fontSize = `${px}px`;
     }
+  }
+
+  // A dog card's strip: each dog's location and floor sensors' last day from the recorder (any user may read it), read
+  // again every DAY_REFRESH_MS; a failed read is tried again then, and the card shows no strip meanwhile.
+  _fetchDays() {
+    if (!this.hass?.callWS) return;
+    this._days ||= new Map();
+    const rows = whereRows(this.hass.states, this._config.entities, Date.now() / 1000).filter((r) => r.pet && r.roams);
+    for (const r of rows) {
+      const floor = r.id.replace(/_location$/, "_floor"), had = this._days.get(r.id);
+      if (floor === r.id || (had && Date.now() - had.at < DAY_REFRESH_MS)) continue;
+      this._days.set(r.id, { ...had, at: Date.now() });   // in flight: once at a time
+      const from = Date.now() / 1000 - 86400;
+      this.hass.callWS({ type: "history/history_during_period", start_time: new Date(from * 1000).toISOString(), entity_ids: [r.id, floor],
+        minimal_response: true, no_attributes: true, significant_changes_only: false })
+        .then((h) => { this._days.set(r.id, { at: Date.now(), loc: h?.[r.id] || [], floor: h?.[floor] || [], floorId: floor }); this.requestUpdate(); })
+        .catch(() => { /* no strip until the next try */ });
+    }
+  }
+
+  // The strip and its line for a dog card, or null before the first read. The live state is added to what the
+  // recorder gave, so a trip out shows at once rather than at the next read.
+  _day(r) {
+    const d = this._days?.get(r.id);
+    if (!d?.loc || !d.floor.length) return null;   // no floor sensor: nothing tells in from away
+    const now = Date.now() / 1000, live = (id) => {
+      const st = this.hass.states[id];
+      return st?.last_changed ? [{ s: st.state, lu: Date.parse(st.last_changed) / 1000 }] : [];
+    };
+    const spans = daySpans([...d.loc, ...live(r.id)], [...d.floor, ...live(d.floorId)], now);
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const marks = [];
+    for (let t = new Date(midnight); t.getTime() / 1000 > now - 86400; t.setHours(t.getHours() - 6)) marks.push(new Date(t));
+    for (let t = new Date(midnight); t.setHours(t.getHours() + 6), t.getTime() / 1000 < now;) marks.push(new Date(t));
+    const pc = (t) => Math.max(0, Math.min(100, (t - (now - 86400)) / 864));
+    return { line: tripLine(dayTrips(spans, midnight.getTime() / 1000)),
+      spans: spans.map((s) => ({ ...s, left: pc(s.start), width: pc(s.end) - pc(s.start) })),
+      marks: marks.map((t) => ({ x: pc(t.getTime() / 1000), label: hourMark(t.getHours()) })).filter((m) => m.x > 4 && m.x < 88).sort((a, b) => a.x - b.x) };
   }
 
   // A person's or pet's location opens their last 24 hours, as the Occupancy tab does; anything else, or a dashboard
@@ -235,13 +279,20 @@ class SextantWhereCard extends LitElement {
     const company = petCompany(rows), pets = rows.filter((r) => r.pet);
     const dogs = pets.filter((r) => r.roams), rest = pets.filter((r) => !r.roams);
     const where = (r) => r.away ? this._where(r) : this._place(r);
+    // A dog's card: the room line in its place's colour (the floor's dot inside, amber outside, purple away), who is
+    // with her in words, today's steps top right, and the last 24 hours as a strip by place with how often she went out.
     const dog = (r) => {
       const state = r.where === "Unavailable" ? null : r.away ? "away" : r.outside ? "outside" : "inside";
+      const who = company.get(r.id) || [], day = this._day(r), fc = (f) => floorColor(f, this._config.floor_colors);
       // The badge says how she was placed (Bluetooth, Wi-Fi, GPS); away it is the usual away badge.
-      return html`<button class="dog" @click=${(e) => this._more(r, e)}>${this._avatar(r, "xl", r.away || r.moving ? true : SOURCE_ICONS[r.source] || false, null, company.get(r.id))}
+      return html`<button class="dog" @click=${(e) => this._more(r, e)}>${this._avatar(r, "xl", r.away || r.moving ? true : SOURCE_ICONS[r.source] || false)}
         <span class="txt"><span class="head"><span class="n">${r.name}${this._act(r)}</span>
-          ${state ? html`<span class="st on ${state}">${state[0].toUpperCase() + state.slice(1)}</span>` : nothing}</span>
-          <span class="room ${r.away ? "two" : ""}" title=${this._where(r, false)}>${where(r)}${fmtStay(r.stay, true) ? html` <span class="stay">· ${fmtStay(r.stay, true)}</span>` : nothing}${r.distance != null ? html` <span class="stay">· ${fmtDistance(r.distance)}</span>` : nothing}</span>
+          ${r.steps != null ? html`<span class="steps" title="Steps today"><b>${Math.round(r.steps).toLocaleString()}</b>steps</span>` : nothing}</span>
+          <span class="room ${r.away ? "two" : ""} ${state || ""}" style=${state === "inside" && fc(r.floor) ? `--fc:${fc(r.floor)}` : ""} title=${this._where(r, false)}>${state ? html`<span class="dot"></span>` : nothing}<span class="w">${where(r)}${fmtStay(r.stay, true) ? html` <span class="stay">· ${fmtStay(r.stay, true)}</span>` : nothing}${r.distance != null ? html` <span class="stay">· ${fmtDistance(r.distance)}</span>` : nothing}${who.length ? html` <span class="stay">· with ${joinNames(who.map((p) => p.name))}</span>` : nothing}</span></span>
+          ${day ? html`<span class="day" title="The last 24 hours: the floor's colour inside, amber outside, purple away"><span class="bar">${day.spans.map((s) => s.kind
+            ? html`<i class=${s.kind} style=${`left:${s.left}%;width:${s.width}%;${s.kind === "in" && fc(s.floor) ? `--fc:${fc(s.floor)}` : ""}`}></i>` : nothing)}</span>
+            <span class="marks">${day.marks.map((m) => html`<b style=${`left:${m.x}%`}>${m.label}</b>`)}<b class="now">now</b></span>
+            <span class="cap">${day.line}</span></span>` : nothing}
           </span></button>`;
     };
     return html`${dogs.map(dog)}${rest.length ? html`<div class="ptiles ${dogs.length ? "below" : ""}" style="--cols:${this._config.columns || 2}">${rest.map((r) => html`
@@ -341,8 +392,8 @@ class SextantWhereCard extends LitElement {
     .ring.lit::before { content: ""; position: absolute; inset: calc(var(--s) * -.04); border-radius: 50%; z-index: -1; }
     :host([ring="arc"]) .ring.lit::before, :host([ring="comet"]) .ring.lit::before {
       background: conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0); filter: blur(calc(var(--s) * .1));
-      will-change: opacity; } /* its own layer: WebKit, compositing a ring that overlaps a pulsing one, clipped the blur to this box */
-    :host([ring="comet"]) .ring.lit::before { opacity: .5; }
+      opacity: .6; will-change: opacity; } /* its own layer: WebKit, compositing a ring that overlaps a pulsing one, clipped the blur to this box */
+    :host([ring="comet"]) .ring.lit::before { opacity: .35; }
     :host([ring="comet"]) .ring.lit { background: conic-gradient(color-mix(in srgb, var(--c) 10%, transparent), var(--c) calc(var(--p) * 1%), color-mix(in srgb, var(--c) 14%, transparent) 0); }
     /* comet's tip: a lit dot on the middle of the ring at the confidence */
     :host([ring="comet"]) .ring.lit::after { content: ""; position: absolute; left: 50%; top: 50%; z-index: 1; pointer-events: none;
@@ -350,9 +401,9 @@ class SextantWhereCard extends LitElement {
       box-shadow: 0 0 4px 2px var(--c), 0 0 calc(var(--s) * .16) calc(var(--s) * .05) color-mix(in srgb, var(--c) 60%, transparent);
       transform: rotate(calc(var(--p) * 3.6deg)) translateY(calc((var(--s) + 4px + var(--pad)) / -2)); }
     :host([ring="scaled"]) .ring.lit::before { inset: 0;
-      box-shadow: 0 0 calc(var(--s) * var(--p) * .0026) calc(var(--s) * var(--p) * .0005) color-mix(in srgb, var(--c) calc(var(--p) * .7%), transparent); }
+      box-shadow: 0 0 calc(var(--s) * var(--p) * .0026) calc(var(--s) * var(--p) * .0005) color-mix(in srgb, var(--c) calc(var(--p) * .45%), transparent); }
     /* moved: a room change in the last pulse_minutes; the glow breathes */
-    @keyframes pulse { 50% { opacity: .25; scale: .94; } }
+    @keyframes pulse { 50% { opacity: .15; scale: .94; } }
     @keyframes tip { 50% { box-shadow: 0 0 6px 4px var(--c), 0 0 calc(var(--s) * .3) calc(var(--s) * .1) color-mix(in srgb, var(--c) 70%, transparent); } } /* not scale: it would scale the radius too */
     .ring.moved::before { animation: pulse 2.4s ease-in-out infinite; }
     :host([ring="comet"]) .ring.moved::after { animation: tip 2.4s ease-in-out infinite; }
@@ -420,11 +471,22 @@ class SextantWhereCard extends LitElement {
     .dog .txt, .ptile .txt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
     .dog .n { font-weight: 600; font-size: 17px; }
     .dog .head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-bottom: 2px; } .dog .head .n { min-width: 0; overflow-wrap: anywhere; }
-    .dog .room { font-size: 15px; }
+    .dog .room { font-size: 15px; display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .dog .room .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; align-self: center; background: var(--fc, var(--secondary-text-color)); }
+    .dog .room.outside { color: var(--amber-color, #ffc107); } .dog .room.outside .dot { background: var(--amber-color, #ffc107); }
+    .dog .room.away .dot { background: var(--purple-color, #926bc7); }
+    .dog .head { justify-content: space-between; flex-wrap: nowrap; }
+    .dog .steps { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 10px; line-height: 1.1; color: var(--secondary-text-color); }
+    .dog .steps b { font-size: 15px; font-weight: 500; color: var(--primary-text-color); }
+    .dog .day { display: block; margin-top: 8px; }
+    .dog .day .bar { display: block; position: relative; height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+    .dog .day i { position: absolute; top: 0; bottom: 0; }
+    .dog .day i.in { background: color-mix(in srgb, var(--fc, var(--secondary-text-color)) 60%, transparent); }
+    .dog .day i.out { background: var(--amber-color, #ffc107); } .dog .day i.away { background: var(--purple-color, #926bc7); }
+    .dog .day .marks { display: block; position: relative; height: 13px; font-size: 10px; color: var(--secondary-text-color); opacity: .8; }
+    .dog .day .marks b { position: absolute; top: 1px; font-weight: 400; transform: translateX(-50%); } .dog .day .marks b.now { right: 0; transform: none; }
+    .dog .day .cap { display: block; font-size: 12px; color: var(--secondary-text-color); }
     .ring.xl .badge { width: 22px; height: 22px; }
-    .st { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
-    .st.on { border-color: transparent; color: #fff; } .st.inside { background: var(--green-color, #4caf50); }
-    .st.outside { background: var(--amber-color, #ffc107); color: #000; } .st.away { background: var(--red-color, #f44336); }
     .ptiles { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px; } /* 12px across: a badge at 9 o'clock hangs 11px left of its ring */
     .ptiles.below { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
     .ptile { display: flex; gap: 10px; align-items: center; min-width: 0; container-type: inline-size; }
@@ -467,7 +529,7 @@ class SextantWhereCard extends LitElement {
       :host([bar="pastel"]) .gt .gf.bar { --bc: color-mix(in srgb, var(--c) 50%, white); } :host([bar="muted"]) .gt .gf.bar { --bc: color-mix(in srgb, var(--c) 60%, #9e9e9e); } } .gt.small .gf.bar { --bw: 4px; }
     .gf .gb { z-index: 2; }
     .gt .gf.bar.lit::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: var(--bw); width: 1px; z-index: 1; pointer-events: none;
-      background: var(--bc); box-shadow: 0 0 calc(var(--s) * .22) calc(var(--s) * .05) color-mix(in srgb, var(--bc) 75%, transparent); }
+      background: var(--bc); box-shadow: 0 0 calc(var(--s) * .18) calc(var(--s) * .04) color-mix(in srgb, var(--bc) 50%, transparent); }
     @keyframes bar { 50% { opacity: .3; } }
     .gt .gf.bar.moved::before { animation: bar 2.4s ease-in-out infinite; }
     @media (prefers-reduced-motion: reduce) { .gt .gf.bar.moved::before { animation: none; } }
@@ -582,7 +644,7 @@ class SextantWhereCardEditor extends LitElement {
     ];
     const data = { layout, entities: ids, columns: c.columns, rooms: c.rooms || [], show_floor: !!c.show_floor, precise: !!c.precise, mode_in_pill: !!c.mode_in_pill, hide_time: !!c.hide_time, height: c.height || "", ring_style: c.ring_style || "arc", pulse_minutes: c.pulse_minutes ?? 5, bar_color: c.bar_color || "full", mode_style: c.mode_style || "" };
     return html`<ha-form .hass=${this.hass} .data=${data} .schema=${schema} .computeLabel=${(s) => s.name === "columns" ? (layout === "faces" ? "Columns at most (blank: 3)" : `Columns (blank: ${layout === "rings" ? 4 : 2})`) : WHERE_LABELS[s.name] || s.name} @value-changed=${this._changed}></ha-form>
-      ${layout === "pets" ? html`<p class="hint">Pets layout: people listed here are not drawn; a pet placed confidently (green ring) in the same room as one shows their first letter in a badge on its ring.</p>` : nothing}
+      ${layout === "pets" ? html`<p class="hint">Pets layout: people listed here are not drawn; a dog's card names who is with her, and another pet placed confidently (green ring) in the same room as one shows their first letter in a badge on its ring. Give a dog a steps sensor in YAML (steps:) for today's steps.</p>` : nothing}
       <p class="hint">Names and photos come from each person; set <code>name</code> or <code>person</code> on an entry in YAML to change them.</p>`;
   }
 
