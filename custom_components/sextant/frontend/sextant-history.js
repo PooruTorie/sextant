@@ -1,10 +1,10 @@
 /** The history sheet: a person's, pet's, room's or floor's last 24 hours as a timeline, up from the bottom
  *  on a phone, a panel on the right when wide. The Occupancy tab and the Where card open it. Read only. */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName } from "./sextant-ui.js";
+import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName, mapUrlFor, subscribePositions } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
   clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName, occupancySensorOf } from "./sextant-occupancy-data.js";
-import { thingColor } from "./sextant-map.js";
+import { thingColor, SextantMap } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
 
@@ -107,9 +107,12 @@ const NOT_KNOWN = new Set(["unknown", "unavailable"]);
 
 const hourName = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric" });
 
+/** A lane's time: hours and minutes, or minutes ("8h 38m", "48m"); a day's lanes need no seconds. */
+export const laneTime = (secs) => (secs < 60 ? "<1m" : secs < 3600 ? `${Math.floor(secs / 60)}m` : fmtAge(secs));
+
 class SextantHistory extends LitElement {
   static properties = { hass: { attribute: false }, layout: { attribute: false }, _subject: { state: true }, _hist: { state: true },
-    _page: { state: true }, _who: { state: true } };
+    _page: { state: true }, _who: { state: true }, _positions: { state: true }, _mapBig: { state: true } };
 
   constructor() {
     super();
@@ -121,7 +124,8 @@ class SextantHistory extends LitElement {
   async open(subject, opener = null) {
     this._opener = opener;
     this._subject = subject;
-    this._hist = null; this._page = 0; this._who = null;
+    this._hist = null; this._page = 0; this._who = null; this._positions = null; this._mapBig = false;
+    if (subject.kind === "person") this._subscribe(); else this._unsubscribe();
     const token = (this._token = {});
     const all = trackedPeople(this.hass?.states);
     const people = subject.kind === "person" ? all.filter((p) => p.name === subject.name) : all;
@@ -193,10 +197,82 @@ class SextantHistory extends LitElement {
   close() {
     this.shadowRoot?.querySelector("dialog.sheet")?.close();   // while modal, the page behind it takes no focus
     this._subject = null; this._hist = null; this._token = null; this._data = null;
+    this._unsubscribe();
     if (this._opener?.isConnected) this._opener.focus();   // gone when its row changed while the sheet was open
   }
 
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._unsubscribe();
+    this._plan?.destroy(); this._plan = null;
+  }
+
+  /** The live positions, for the person's map: slim rows, or with each receiver's distance while the map is open. */
+  _subscribe() {
+    this._unsubscribe();
+    subscribePositions(this, (p) => { this._positions = p?.positions || []; }, undefined, { detail: !!this._mapBig });
+  }
+
+  _unsubscribe() {
+    if (this._unsub) { this._unsub.then((u) => u()).catch(() => {}); this._unsub = null; }
+  }
+
+  _toggleMap() {
+    this._mapBig = !this._mapBig;
+    this._subscribe();
+  }
+
+  /** What the person's map shows, or null for none: their floor from the layout, its plan, their room and their row. */
+  _mapView(s, d) {
+    const data = this._data, layout = data?.layout || this.layout;
+    if (!d || d.outside || !d.room || !d.floor) return null;
+    const floor = (layout?.floor || []).find((f) => f.name === d.floor);
+    if (!floor || !(floor.zones || []).some((z) => z.entity_id === d.room || z.zone_id === d.room)) return null;
+    // A Wi-Fi or GPS place has no thing, so no position: the room alone.
+    const row = d.thing ? (this._positions || []).find((p) => p.ent === d.thing && p.floor === d.floor && p.cords) : null;
+    const radii = this._mapBig && Array.isArray(row?.radii) ? row.radii : [];
+    return { floor, url: mapUrlFor(floor.name, data?.maps), room: d.room, row, radii, scale: floor.scale || null };
+  }
+
+  _mapBlock(s, v) {
+    if (!v) return nothing;
+    const who = s.label || s.name, big = this._mapBig;
+    const near = v.radii.length && v.scale ? Math.min(...v.radii.map((r) => Number(r[2]) || Infinity)) / v.scale : null;
+    return html`<div class=${big ? "mapblock big" : "mapblock"}><canvas class="plan" role="img" aria-label=${`${who} on the ${v.floor.name} plan, in ${v.room}`}></canvas>
+        ${v.row ? html`<button class="maptap" aria-expanded=${big ? "true" : "false"} aria-label=${big ? "Close the receivers" : `Receivers that heard ${who}`}
+          @click=${() => this._toggleMap()}><span class="pill"><ha-icon icon=${big ? "mdi:close" : "mdi:access-point"}></ha-icon>${big ? "Close" : "Receivers"}</span></button>` : nothing}
+      </div>
+      ${big && v.radii.length ? html`<div class="mapcap">${v.radii.length} ${v.radii.length === 1 ? "receiver" : "receivers"} heard ${who}${near != null && isFinite(near)
+        ? ` · nearest ${fmtLen(near, this.hass, 1)}` : ""}</div>` : nothing}`;
+  }
+
+  /** Draws the person's map on its canvas: a map per canvas, made when it appears and dropped when it goes. */
+  _drawPlan(s, v) {
+    const canvas = this.shadowRoot?.querySelector("canvas.plan");
+    if (canvas !== this._plan?.canvas) {
+      this._plan?.destroy();
+      this._plan = canvas ? new SextantMap(canvas, { fetch: (url) => this.hass.fetchWithAuth(url) }) : null;
+      this._planKey = null;
+    }
+    if (!this._plan || !v) return;
+    const big = this._mapBig, m = this._plan;
+    // Only the receivers that heard them, and while open: the lines end on them.
+    const heard = big ? (v.floor.receivers || []).filter((r) => r.cords && v.radii.some(([x, y]) => Math.abs(x - r.cords.x) < 1 && Math.abs(y - r.cords.y) < 1)) : [];
+    m.setFloor({ ...v.floor, receivers: heard, remarks: [] }, v.url);
+    m.setOptions({ labels: true, subzones: false, trails: false, cluster: false, receivers: big, links: big, focus: s.name });
+    // Their face for the dot, in their colour: keyed by name, so the map's colour is the lanes' one.
+    const pic = s.picture || this.hass?.states?.[this._hist?.pid]?.attributes?.entity_picture;
+    let src = null;
+    try { src = pic && this.hass.hassUrl(pic); } catch (e) { /* no photo: the initials */ }
+    if (src !== this._faceSrc) { this._faceSrc = src; this._face = src ? Object.assign(new Image(), { src, onload: () => this._plan?.invalidate() }) : null; }
+    m.setThings(v.row ? [{ ...v.row, ent: s.name, label: s.label || s.name, icon: this._face, radii: v.radii }] : []);
+    // Their room and its neighbours; opened, the room fills the taller view.
+    const key = `${v.floor.name}|${v.room}|${big}`;
+    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, big ? 0.15 : 0.3); }
+  }
+
   updated(changed) {
+    this._drawPlan(this._subject || {}, this._view);
     if (changed.get("_subject") === null && this._subject) {
       const dlg = this.shadowRoot?.querySelector("dialog.sheet");
       if (dlg && !dlg.open) dlg.showModal();
@@ -270,10 +346,22 @@ class SextantHistory extends LitElement {
     .key .away { position: relative; display: inline-block; width: 14px; height: 10px; border-radius: 2px; background-color: var(--secondary-background-color); }
     .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color); }
     .lanes + .axis { margin-left: 80px; }
-    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    .tiles div { padding: 10px; border-radius: 10px; background: var(--secondary-background-color); }
-    .tiles b { display: block; font-size: 17px; }
-    .tiles small { color: var(--secondary-text-color); font-size: 11px; }
+    .lane .v { flex: none; width: 48px; white-space: nowrap; text-align: end; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+    .lanes.timed + .axis { margin-right: 56px; }
+    .sum { margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
+    /* A person's plan: their room and its neighbours, their face on their position; a tap opens it taller, with lines to
+       the receivers that heard them. The canvas pans and zooms on its own, so a button over it takes the touch and the
+       sheet still scrolls under a finger. */
+    .mapblock { position: relative; margin: 12px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--divider-color); }
+    .mapblock canvas { display: block; width: 100%; height: 200px; --sextant-map-bg: var(--card-background-color, #fff); }
+    .mapblock.big canvas { height: 300px; }
+    .mapblock .maptap { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+    .mapblock .maptap:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: 12px; }
+    .maptap .pill { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 7px; border-radius: 999px;
+      font: inherit; font-size: 12px; color: var(--primary-text-color); border: 1px solid var(--divider-color);
+      background: color-mix(in srgb, var(--card-background-color, #fff) 85%, transparent); --mdc-icon-size: 14px; }
+    .maptap .pill ha-icon { color: var(--purple-color, #926bc7); }
+    .mapcap { margin: -6px 0 10px; font-size: 12px; color: var(--secondary-text-color); }
     .hours { display: flex; align-items: flex-end; gap: 2px; height: 64px; position: relative; }
     .hours span { flex: 1; height: 100%; display: flex; align-items: flex-end; outline: none; }
     .hours span:focus-visible i { outline: 2px solid var(--primary-color); outline-offset: 1px; }
@@ -330,10 +418,12 @@ class SextantHistory extends LitElement {
     away = recent(away);
     const anyAway = away.length || lanes.some((l) => recent(l.away).length);
     const ticks = [0, 1, 2, 3].map((i) => from + (i * span) / 4);
-    return html`<div class="lanes">${lanes.map((l) => { const spans = l.spans.filter(([a, b]) => b > a);
+    const timed = lanes.some((l) => l.secs != null);   // a person's lanes end in their time there; a room's do not
+    return html`<div class=${timed ? "lanes timed" : "lanes"}>${lanes.map((l) => { const spans = l.spans.filter(([a, b]) => b > a);
         return html`<div class="lane" style=${`--c: ${l.c}`}><span class="ln" title=${l.title || l.label}>${l.label}</span>
           <span class="track" role="img" aria-label=${`${l.title || l.label}: ${spans.map(([a, b]) => `${clockAt(a, now)} to ${clockAt(b, now)}`).join(", ")}${recent(l.away).length
-            ? `; away ${recent(l.away).map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}` : ""}`}>${(l.away ? recent(l.away) : away).map((s) => html`<b style=${pos(s)}></b>`)}${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span></div>`; })}</div>
+            ? `; away ${recent(l.away).map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}` : ""}`}>${(l.away ? recent(l.away) : away).map((s) => html`<b style=${pos(s)}></b>`)}${spans.map(([a, b]) => html`<i style=${`left: ${((a - from) / span) * 100}%; width: max(2px, ${((b - a) / span) * 100}%)`}></i>`)}</span>${timed
+          ? html`<span class="v">${l.secs != null ? laneTime(l.secs) : ""}</span>` : nothing}</div>`; })}</div>
       <div class="axis">${ticks.map((x) => html`<span>${hourName(x)}</span>`)}<span>now</span></div>
       ${anyAway ? html`<div class="key" role="img" aria-label=${!away.length ? "Cross-hatched: away" : `Away: ${away.map(([a, b]) => `${clockAt(Math.max(a, from), now)} to ${clockAt(b, now)}`).join(", ")}`}><span class="away"></span>away</div>` : nothing}`;
   }
@@ -353,7 +443,7 @@ class SextantHistory extends LitElement {
       <div class="pages" @scroll=${this._onPages}>${pages.map(([l, pg]) => html`<section class="page" aria-label=${l}>${pg}</section>`)}</div>`;
   }
 
-  /** A person's last hours as charts: a lane for each room they were in, their time by room, and who they were with. */
+  /** A person's last hours: a lane for each room they were in, ending in their time there, and a line of totals. */
   _person(s, h, now) {
     const end = h.end, from = end - HISTORY_HOURS * 3600, span = end - from;
     const t = personTime(h.people, s.name, from, end);
@@ -364,15 +454,8 @@ class SextantHistory extends LitElement {
     const minor = t.rooms.filter((r) => r.secs < 20 * 60), fold = minor.length > 1;
     const rows = [...(fold ? t.rooms.filter((r) => !minor.includes(r)) : t.rooms).map((r) => ({ label: label(r), c, spans: r.spans, secs: r.secs })),
       ...(fold ? [{ label: "Other", title: minor.map(label).join(", "), c, spans: minor.flatMap((r) => r.spans).sort((x, y) => x[0] - y[0]), secs: minor.reduce((n, r) => n + r.secs, 0) }] : [])];
-    const pages = [
-      ["Last 24 hours", this._lanes(rows, from, span, now, h.away)],
-      ["Time by room", html`<div class="tiles"><div><b>${t.rooms.length}</b><small>${t.rooms.length === 1 ? "room" : "rooms"}</small></div>
-          <div><b>${t.moves}</b><small>moves</small></div><div><b>${fmtAge(t.longest.secs)}</b><small>longest · ${t.longest.room}</small></div></div>
-        <div class="lbl">Time in each room</div>${this._bars(rows)}`],
-      ...(t.withs.length ? [["With", html`<div class="lbl">Time in the same room</div>
-        ${this._bars(t.withs.map((w) => ({ label: w.pet ? w.name : firstName(w.name), c: thingColor(w.name), secs: w.secs })))}`]] : []),
-    ];
-    return this._pages(pages);
+    return html`<div class="day">${this._lanes(rows, from, span, now, h.away)}
+      <div class="sum">${t.rooms.length} ${t.rooms.length === 1 ? "room" : "rooms"} · ${t.moves} ${t.moves === 1 ? "move" : "moves"} · longest ${laneTime(t.longest.secs)} in ${t.longest.room}</div></div>`;
   }
 
   /** A room's or floor's sheet over its timeline: who is here now and since when, then its last 24 hours as lanes (each one's
@@ -518,6 +601,7 @@ class SextantHistory extends LitElement {
         ${hidden ? html`<div class="hint">${hidden} short ${who === ":modes" ? (hidden === 1 ? "mode" : "modes") : hidden === 1 ? "visit" : "visits"} under ${SHORT_VISIT_SECS / 60} minutes not shown.</div>` : nothing}`;
     }
     const d = s.kind === "person" ? chipDetail(this.hass?.states, s.name, s.ids, this.layout?.thing_classes) : null;
+    this._view = s.kind === "person" ? this._mapView(s, d) : null;
     return html`<dialog class="sheet" aria-label=${`${title}: history`}
         @cancel=${(e) => { e.preventDefault(); this.close(); }}
         @click=${(e) => { if (e.target === e.currentTarget) this.close(); }}>
@@ -525,7 +609,7 @@ class SextantHistory extends LitElement {
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true, null, null,
-            (room, floor) => this._toRoom(room, floor))}${h?.pid ? this._things(s, h, d) : nothing}</div>` : nothing}
+            (room, floor) => this._toRoom(room, floor))}${h?.pid ? this._things(s, h, d) : nothing}</div>${this._mapBlock(s, this._view)}` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
           ${filters}
           ${place && h?.people ? this._room(s, h, now) : nothing}
