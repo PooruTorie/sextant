@@ -201,6 +201,11 @@ class SextantHistory extends LitElement {
     if (this._opener?.isConnected) this._opener.focus();   // gone when its row changed while the sheet was open
   }
 
+  connectedCallback() {
+    super.connectedCallback();
+    if (this._subject?.kind === "person" && !this._unsub) this._subscribe();
+  }
+
   disconnectedCallback() {
     super.disconnectedCallback();
     this._unsubscribe();
@@ -210,10 +215,12 @@ class SextantHistory extends LitElement {
   /** The live positions, for the person's map: slim rows, or with each receiver's distance while the map is open. */
   _subscribe() {
     this._unsubscribe();
-    subscribePositions(this, (p) => { this._positions = p?.positions || []; }, undefined, { detail: !!this._mapBig });
+    const sub = (this._sub = {});   // rows from a subscription being dropped (slim after detail) are not shown
+    subscribePositions(this, (p) => { if (this._sub === sub) this._positions = p?.positions || []; }, undefined, { detail: !!this._mapBig });
   }
 
   _unsubscribe() {
+    this._sub = null;
     if (this._unsub) { this._unsub.then((u) => u()).catch(() => {}); this._unsub = null; }
   }
 
@@ -240,7 +247,8 @@ class SextantHistory extends LitElement {
     const near = v.radii.length && v.scale ? Math.min(...v.radii.map((r) => Number(r[2]) || Infinity)) / v.scale : null;
     return html`<div class=${big ? "mapblock big" : "mapblock"}><canvas class="plan" role="img" aria-label=${`${who} on the ${v.floor.name} plan, in ${v.room}`}></canvas>
         ${v.row ? html`<button class="maptap" aria-expanded=${big ? "true" : "false"} aria-label=${big ? "Close the receivers" : `Receivers that heard ${who}`}
-          @click=${() => this._toggleMap()}><span class="pill"><ha-icon icon=${big ? "mdi:close" : "mdi:access-point"}></ha-icon>${big ? "Close" : "Receivers"}</span></button>` : nothing}
+          @click=${() => this._toggleMap()}><span class="pill"><ha-icon icon=${big ? "mdi:close" : "mdi:access-point"}></ha-icon>${big ? "Close" : "Receivers"}</span></button>`
+          : html`<div class="maptap" aria-hidden="true"></div>`}
       </div>
       ${big && v.radii.length ? html`<div class="mapcap">${v.radii.length} ${v.radii.length === 1 ? "receiver" : "receivers"} heard ${who}${near != null && isFinite(near)
         ? ` · nearest ${fmtLen(near, this.hass, 1)}` : ""}</div>` : nothing}`;
@@ -266,9 +274,9 @@ class SextantHistory extends LitElement {
     try { src = pic && this.hass.hassUrl(pic); } catch (e) { /* no photo: the initials */ }
     if (src !== this._faceSrc) { this._faceSrc = src; this._face = src ? Object.assign(new Image(), { src, onload: () => this._plan?.invalidate() }) : null; }
     m.setThings(v.row ? [{ ...v.row, ent: s.name, label: s.label || s.name, icon: this._face, radii: v.radii }] : []);
-    // Their room and its neighbours; opened, the room fills the taller view.
-    const key = `${v.floor.name}|${v.room}|${big}`;
-    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, big ? 0.15 : 0.3); }
+    // Their room and its neighbours; opened, the room and the receivers that heard them fill the taller view.
+    const key = `${v.floor.name}|${v.room}|${big}|${heard.length}`;
+    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, big ? 0.1 : 0.3, heard.map((r) => r.cords)); }
   }
 
   updated(changed) {
@@ -348,6 +356,10 @@ class SextantHistory extends LitElement {
     .lanes + .axis { margin-left: 80px; }
     .lane .v { flex: none; width: 48px; white-space: nowrap; text-align: end; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
     .lanes.timed + .axis { margin-right: 56px; }
+    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .tiles div { padding: 10px; border-radius: 10px; background: var(--secondary-background-color); }
+    .tiles b { display: block; font-size: 17px; }
+    .tiles small { color: var(--secondary-text-color); font-size: 11px; }
     .sum { margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
     /* A person's plan: their room and its neighbours, their face on their position; a tap opens it taller, with lines to
        the receivers that heard them. The canvas pans and zooms on its own, so a button over it takes the touch and the
@@ -355,7 +367,8 @@ class SextantHistory extends LitElement {
     .mapblock { position: relative; margin: 12px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--divider-color); }
     .mapblock canvas { display: block; width: 100%; height: 200px; --sextant-map-bg: var(--card-background-color, #fff); }
     .mapblock.big canvas { height: 300px; }
-    .mapblock .maptap { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+    .mapblock .maptap { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; }
+    .mapblock button.maptap { cursor: pointer; }
     .mapblock .maptap:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: 12px; }
     .maptap .pill { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 7px; border-radius: 999px;
       font: inherit; font-size: 12px; color: var(--primary-text-color); border: 1px solid var(--divider-color);

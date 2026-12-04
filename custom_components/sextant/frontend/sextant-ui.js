@@ -590,5 +590,6 @@ export function subscribePositions(host, onPayload, onError, { detail = true } =
   };
   // detail: false asks for slim rows (no solver circles or fingerprint marks), a few KB a cycle instead of tens.
   host._unsub = host.hass.connection.subscribeMessage(onEvent, detail ? { type: "sextant/subscribe" } : { type: "sextant/subscribe", detail: false });
-  host._unsub.then(() => { host._subFailedAt = 0; }, (e) => { host._unsub = null; host._subFailedAt = Date.now(); onError?.(e); });
+  const sub = host._unsub;   // a failure clears only its own subscription, not one that has replaced it since
+  sub.then(() => { host._subFailedAt = 0; }, (e) => { if (host._unsub === sub) host._unsub = null; host._subFailedAt = Date.now(); onError?.(e); });
 }
