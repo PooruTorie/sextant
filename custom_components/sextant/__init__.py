@@ -4022,7 +4022,11 @@ async def prune_stale_positions(hass):
     except Exception as e:
         _LOGGER.debug("Position history gap mark failed: %s", e)
     for ent in sorted(stale_ents):
+        # Went quiet inside the room it was shut in (a phone asleep by the bed): still inside (_elect_zone).
+        shut = _shut_in.get(ent) if _floor_held_by_door(ent, getattr(update_trilateration_and_zone, "last_floor", {}).get(ent)) else None
         _forget_thing_state(ent, keep_sighting=True)
+        if shut is not None:
+            _shut_in[ent] = shut
         _LOGGER.info("Thing %s not seen for %ss; clearing its position", ent, timeout)
         gone = _presence_attrs((_last_seen.get(ent) or {}).get("updated"), now, layout if isinstance(layout, dict) else {})
         _presence_published[ent] = gone["presence"]
@@ -7577,7 +7581,11 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # doors_shut, not closed: the entry grace must not leave a thing just shut in free to blip out.
     doors_shut = closed if doors_shut is None else doors_shut
     home = _shut_in.get(entity)
-    if home is not None and home[0] == floor_name and home[1] not in doors_shut:
+    at_of = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    now_at = at_of(doors_shut.get(home[1])) if home is not None and isinstance(doors_shut, dict) else None
+    shut_at = at_of(home[2]) if home is not None and len(home) > 2 else None
+    # The door opening forgets it, and so does an opening missed: it shut again since (another last_changed).
+    if home is not None and home[0] == floor_name and (home[1] not in doors_shut or None not in (shut_at, now_at) and shut_at != now_at):
         _shut_in.pop(entity, None)
         home = None
     # Out of that room (or off its floor) for DOOR_BACK_S: it left, and the room is shut to it too.
@@ -7599,6 +7607,9 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     fresh = (home is not None and home[0] == floor_name and isinstance(home[2], (int, float))
              and 0 <= now - home[2] <= _tuning(layout, "door_settle_secs")
              and not (_anchor_state.get(entity) or {}).get("away_since"))   # an anchor being let go is no evidence
+    # A shutting seen, and still the same one: an unseen one (False) cannot tell a reopening missed.
+    shut_at = at_of(home[2]) if home is not None and len(home) > 2 else None   # home may have been set anew above
+    same_shutting = shut_at is not None and shut_at == (at_of(doors_shut.get(home[1])) if isinstance(doors_shut, dict) else None)
     home = home[1] if home is not None and home[0] == floor_name else None
     closed = set(closed) - {home}
     kept = set(closed)   # shut past the entry grace: what being held at a door is counted against
@@ -7659,7 +7670,12 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             stay = False
             st["stay_left"] = (incumbent, now)   # the proxies through the wall may not claim it straight back
     if incumbent is None:
-        if st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
+        if home is not None and same_shutting and home in valid:
+            # Back from a silence or a floor blip behind the door it was shut in: it is still inside, and
+            # leaves only as one shut in does. David's phone, 2026-12-04 05:08: quiet 7 min by the bed, its
+            # first fix back (4 proxies, none in the room) put it on the Catwalk, kept out 37 min.
+            best = home
+        elif st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
             best = max((z for z in probs if z not in closed), key=probs.get, default=None)
             if home in probs:   # nor out of the one it was shut in: back from a floor blip, it is still there
                 best = home
