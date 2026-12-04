@@ -521,7 +521,7 @@ DOOR_BACK_S = 600.0
 # before the door next shut, was at the door: that shutting's entry grace (door_entry_grace_secs) does not let it in. Leela, 2026-12-04 06:35: at the
 # Master Bedroom door 2.7 min, let in 10 s after an 8 s opening, held "shut in" 8.5 min. Over a day of
 # closings, no thing that really went in had read inside while kept out.
-# shortcut: fixed, not tuning values; make them tuning if a house needs others.
+# shortcut: fixed, not tuning values, and readings over CROSS_GAP_S apart restart the count, so cycles of 30 s+ never qualify (the rule stays off); make them tuning if a house needs that.
 DOOR_HELD_MIN_S = 60.0
 DOOR_HELD_OUT_S = 120.0
 # A thing shut in a room is let out when another floor starts out-scoring its own within
