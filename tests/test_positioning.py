@@ -1525,6 +1525,29 @@ def test_class_floor_settings_switch_a_phone_sooner(monkeypatch):
     cat = cycles_to_switch({"e": "cat"}, fast)
     assert quick is not None and slow is not None and quick < slow, (quick, slow)
     assert cat == slow
+    # Each knob on its own is wired in.
+    for key, value in fast.items():
+        alone = cycles_to_switch({"e": "phone"}, {key: value})
+        assert alone is not None and alone < slow, (key, alone, slow)
+
+
+def test_floor_odds_keep_a_scored_floor_under_one_percent():
+    """A floor scored this cycle is never pruned, whatever the smoothing: at 0 a
+    solved incumbent would lose its standing (and skip the dwell), at 0.95 a
+    challenger's first small steps would be wiped every cycle."""
+    _reset_thing_state()
+    sextant._update_floor_probabilities("a", {"U": 1.0}, now=0.0, smoothing=0.0)
+    probs = sextant._update_floor_probabilities("a", {"U": 0.001, "F": 1.0}, now=4.0, smoothing=0.0)
+    assert "U" in probs
+    _reset_thing_state()
+    sextant._update_floor_probabilities("b", {"U": 1.0}, now=0.0, smoothing=0.95)
+    probs = sextant._update_floor_probabilities("b", {"U": 0.1, "F": 0.9}, now=1.0, smoothing=0.95)
+    assert 0 < probs["F"] < 0.01
+    probs = sextant._update_floor_probabilities("b", {"U": 0.1, "F": 0.9}, now=2.0, smoothing=0.95)
+    assert probs["F"] > 0.005
+    # A floor with no score still decays out.
+    probs = sextant._update_floor_probabilities("b", {"U": 1.0}, now=3.0, smoothing=0.95)
+    assert "F" not in probs
 
 
 def test_class_tuning_lookup():
