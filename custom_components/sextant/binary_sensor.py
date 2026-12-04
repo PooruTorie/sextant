@@ -18,6 +18,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .assist import expose
@@ -32,7 +33,7 @@ UNIQUE_PREFIX = "sextant_room_occupancy_"
 PEOPLE_PREFIX = "sextant_room_people_"
 SPOT_PREFIXES = ("sextant_spot_occupancy_", "sextant_spot_people_")
 RESTORE_GRACE_S = 600.0
-SCAN_INTERVAL = timedelta(seconds=5)   # polls only SextantCalibrating; the room sensors push
+CALIBRATING_CHECK = timedelta(seconds=5)
 CALIBRATING_ENTITY_ID = "binary_sensor.sextant_calibrating"
 
 
@@ -40,11 +41,12 @@ class SextantCalibrating(BinarySensorEntity):
     """On while a calibration run samples (manual or auto).
 
     Light proxies follow it to forward the fleet's probe beacons only then
-    (ble_advert_filter ibeacon_rules_enabled). Polled from the calibration
-    state, so no start or stop path can leave it stale.
+    (ble_advert_filter ibeacon_rules_enabled). Re-read from the calibration
+    state on its own timer, so no start or stop path can leave it stale, and
+    HA's "disable polling" option cannot freeze it.
     """
 
-    _attr_should_poll = True
+    _attr_should_poll = False
     _attr_icon = "mdi:tune-variant"
 
     def __init__(self, hass):
@@ -58,6 +60,18 @@ class SextantCalibrating(BinarySensorEntity):
     @property
     def is_on(self):
         return get_calibration_state(self.hass)["state"] == "sampling"
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.published = self.is_on
+
+        @callback
+        def check(_now):
+            if self.is_on != self.published:
+                self.published = self.is_on
+                self.async_write_ha_state()
+
+        self.async_on_remove(async_track_time_interval(self.hass, check, CALIBRATING_CHECK))
 
 
 
