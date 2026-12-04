@@ -3265,6 +3265,42 @@ def test_being_shut_in_outlives_a_floor_blip(monkeypatch):
     assert got == "Hall"
 
 
+def _door_cat(monkeypatch, plan):
+    """Elect a cat through ``plan``: (time, membership, closed rooms, doors_shut) per cycle; returns the rooms."""
+    for table in (sextant._zone_state, sextant._shut_in, sextant._away_since, sextant._held_out):
+        table.clear()
+    layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+    out = []
+    for t, shares, closed, shut in plan:
+        monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
+        out.append(sextant._elect_zone("leela", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
+                                       now=t, closed=closed, doors_shut=shut)[0])
+    return out
+
+
+def test_a_thing_held_at_a_shut_door_gets_no_entry_grace(monkeypatch):
+    """Leela, 2026-12-04 06:35: read inside the shut Master Bedroom from the landing for minutes; an
+    8 s opening, then the entry grace let her in and the shutting held her there."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    shut = ({"Hall"}, {"Hall": 5.0})
+    plan = [(0.0, office, set(), {})] + [(t, hall, *shut) for t in range(10, 140, 10)]
+    plan += [(140.0, hall, set(), {}), (148.0, hall, set(), {"Hall": 147.0}), (160.0, hall, set(), {"Hall": 147.0}),
+             (200.0, hall, set(), {"Hall": 147.0}), (400.0, hall, {"Hall"}, {"Hall": 147.0})]   # shut again at 147
+    assert "Hall" not in _door_cat(monkeypatch, plan)
+    sextant._held_out.clear()
+
+
+def test_the_entry_grace_still_lets_in_one_that_walked_in(monkeypatch):
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    brief = [(0.0, office, set(), {})] + [(t, office, set(), {}) for t in range(10, 140, 10)]
+    brief += [(140.0, hall, set(), {}), (148.0, hall, set(), {"Hall": 147.0}), (160.0, hall, set(), {"Hall": 147.0})]
+    assert _door_cat(monkeypatch, brief)[-1] == "Hall"
+    # Read inside the shut room only briefly (under DOOR_HELD_MIN_S): someone at the door who opens it.
+    brief[10:13] = [(t, hall, {"Hall"}, {"Hall": 5.0}) for t in (100, 110, 120)]
+    assert _door_cat(monkeypatch, brief)[-1] == "Hall"
+    sextant._held_out.clear()
+
+
 def _elect_meg(monkeypatch, t, shares, **kw):
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(shares))
     return sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
