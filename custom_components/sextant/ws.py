@@ -678,6 +678,10 @@ async def ws_truth_mark(hass, connection, msg):
     samples = core._truth_buffer.samples(msg["entity"], since=since, floor=msg["floor"])
     if len(samples) < truth_mod.MIN_SAMPLES:
         return _error(connection, msg, f"Only {len(samples)} recent cycle(s) placed this thing on {msg['floor']}; wait a minute with it in place and try again")
+    # Only the readings since it last moved: earlier ones describe another spot.
+    samples, moved_t = truth_mod.trailing_run(samples)
+    if len(samples) < truth_mod.MIN_SAMPLES:
+        return _error(connection, msg, f"You moved {round(time.time() - moved_t)}s ago - hold still a bit longer ({len(samples)} cycle(s) since, need {truth_mod.MIN_SAMPLES})")
     async with TRUTH_LOCK:
         store = await load_truth(hass)
         x, y = round(float(msg["x"]), 2), round(float(msg["y"]), 2)
@@ -693,7 +697,8 @@ async def ws_truth_mark(hass, connection, msg):
             and not m.get("refreshed")   # a kept pin's fresh window is not this submit
         ), None)
         if mark is None:
-            mark = {"id": int(store.get("next_id") or 1), "entity": msg["entity"], "floor": msg["floor"], "x": x, "y": y, "t": time.time(), "samples": samples}
+            mark = {"id": int(store.get("next_id") or 1), "entity": msg["entity"], "floor": msg["floor"], "x": x, "y": y, "t": time.time(), "samples": samples,
+                    "span_secs": round(samples[-1]["t"] - samples[0]["t"])}
             store["next_id"] = mark["id"] + 1
             store.setdefault("marks", []).append(mark)
             await save_truth(hass, store)

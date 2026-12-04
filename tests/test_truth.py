@@ -328,3 +328,25 @@ def test_refresh_kept_pins_saves_fresh_samples(monkeypatch):
     assert saved and store["marks"][0]["refreshed"] == 130.0 and len(store["marks"][0]["samples"]) == 3
     assert "refreshed" not in store["marks"][1]   # not kept
     assert sextant._truth_marks == store["marks"]
+
+
+def _run(vals, t0=0.0):
+    return [{"t": t0 + 15 * i, "thing_vec": v} for i, v in enumerate(vals)]
+
+
+def test_trailing_run_cuts_the_walk_and_keeps_the_stand():
+    walk = [{"k": 0.5, "h": 7.0, "a": 4.0}] * 4
+    stand = [{"k": 7.0, "h": 0.6, "a": 3.0}] * 5
+    kept, moved_t = truth.trailing_run(_run(walk + stand))
+    assert len(kept) == 5 and moved_t == 45.0
+
+
+def test_trailing_run_stand_only_keeps_everything():
+    v = [{"k": 3.0, "h": 4.0, "a": 5.0}, {"k": 3.2, "h": 3.9, "a": 5.1}, {"k": 2.9, "h": 4.1, "a": 4.9}, {"k": 3.1, "h": 4.0, "a": 5.0}]
+    kept, moved_t = truth.trailing_run(_run(v))
+    assert len(kept) == 4 and moved_t is None
+
+
+def test_trailing_run_leaves_too_few_after_a_fresh_move():
+    kept, moved_t = truth.trailing_run(_run([{"k": 0.5, "h": 7.0, "a": 4.0}] * 6 + [{"k": 7.0, "h": 0.6, "a": 3.0}] * 2))
+    assert len(kept) == 2 < truth.MIN_SAMPLES and moved_t == 75.0

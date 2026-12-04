@@ -321,6 +321,26 @@ def drift(old, new):
     return fingerprint._median([abs(math.log(a[rx] / b[rx])) for rx in shared])
 
 
+# One cycle is noisier than an hour's median, so a cycle counts as "from
+# somewhere else" only at this drift from the newest cycles.
+MOVE_DRIFT = 0.4
+
+
+def trailing_run(samples):
+    """``(kept, moved_t)``: the newest run of ``samples`` that look like the
+    newest three (``drift``), cut where the readings last jumped. ``moved_t`` is
+    the time of the last cycle left out, None when nothing was cut. A cycle
+    sharing too few readings to compare is kept (``drift`` is None)."""
+    if len(samples) < 2:
+        return list(samples), None
+    ref = samples[-3:]
+    for i in range(len(samples) - 1, -1, -1):
+        d = drift([samples[i]], ref)
+        if d is not None and d > MOVE_DRIFT:
+            return samples[i + 1:], samples[i]["t"]
+    return list(samples), None
+
+
 def refresh(mark, samples, now, max_drift=KEEP_MAX_DRIFT):
     """Give a kept pin fresh samples when they still look like its own.
     Readings that drifted too far mean the thing moved (or the spot changed):
