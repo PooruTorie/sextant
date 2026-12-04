@@ -7089,7 +7089,7 @@ def _update_floor_probabilities(entity, scores, valid_floors=None, now=None, smo
     # Only a floor with no score this cycle is dropped: a solved incumbent pruned at low smoothing
     # would lose its standing (and its dwell and holds), and a challenger gaining under 1% a cycle
     # at high smoothing would never get going.
-    for floor in [f for f, p in probs.items() if p < 0.01 and not scores.get(floor)]:
+    for floor in [f for f, p in probs.items() if p < 0.01 and not scores.get(f)]:
         del probs[floor]
     norm = sum(probs.values())
     if norm > 0:
