@@ -27,6 +27,11 @@ factors with the layout, or with `calibration_target: bermuda` writes them
 into Bermuda as per-scanner RSSI offsets so Bermuda's own sensors are
 corrected too. **Reset** removes them.
 
+`binary_sensor.sextant_calibrating` is on while a run samples, timed or
+auto. A proxy that should hear the fleet's beacons only then (a busy Wi-Fi
+light, say) can follow it from ESPHome with `ble_advert_filter`'s
+`ibeacon_rules_enabled`.
+
 ### Close range
 
 A correction is learned from proxies hearing each other, metres apart. A
