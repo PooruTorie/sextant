@@ -531,33 +531,45 @@ def _settle_placeholder_slugs(hass, tracked):
     carries Bermuda's placeholder name ``bermuda_<address>``, so its slug flips
     to that and back. Sextant keys a thing's sensors and settings by slug, so
     the flip deleted the real thing's sensors and revived a placeholder one.
-    Bermuda's own tracker entity keeps the real slug: read it from there.
+    The real slug is the last one Bermuda gave it while HA has run, else the
+    one its Bermuda tracker entity was created under (after a restart). A slug
+    another device reports stays unborrowed: one thing's sensors are not two's.
     """
     if not tracked:
         return tracked
-    placeholders = {
-        address: dev for address, dev in tracked.items()
-        if dev.get("slug") == "bermuda_" + "".join(c if c.isalnum() else "_" for c in str(address).lower())
-    }
+    data = getattr(hass, "data", None)
+    memo = data.setdefault("sextant_bermuda_real_slugs", {}) if isinstance(data, dict) else {}
+
+    def placeholder(address, dev):
+        return dev.get("slug") == "bermuda_" + "".join(c if c.isalnum() else "_" for c in str(address).lower())
+
+    placeholders = {}
+    for address, dev in tracked.items():
+        if placeholder(address, dev):
+            placeholders[address] = dev
+        elif dev.get("slug"):
+            memo[dev.get("unique_id") or address] = dev["slug"]
     if not placeholders:
         return tracked
+    head, tail = "device_tracker.", "_bermuda_tracker"
     try:
         from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
 
-        entries = er.async_get(hass).entities.values()
-    except Exception:  # noqa: BLE001 - no registry: keep Bermuda's answer
-        return tracked
-    head, tail = "device_tracker.", "_bermuda_tracker"
-    slug_of = {
-        e.unique_id: e.entity_id[len(head):-len(tail)]
-        for e in entries
-        if e.platform == "bermuda" and e.entity_id.startswith(head) and e.entity_id.endswith(tail)
-    }
+        registry = {
+            e.unique_id: e.entity_id[len(head):-len(tail)]
+            for e in er.async_get(hass).entities.values()
+            if e.platform == "bermuda" and e.entity_id.startswith(head) and e.entity_id.endswith(tail)
+        }
+    except Exception:  # noqa: BLE001 - no registry: the memo alone
+        registry = {}
+    taken = {dev.get("slug") for dev in tracked.values()}
     out = dict(tracked)
     for address, dev in placeholders.items():
-        slug = slug_of.get(dev.get("unique_id") or address)
-        if slug and slug != dev["slug"]:
+        uid = dev.get("unique_id") or address
+        slug = memo.get(uid) or registry.get(uid)
+        if slug and slug not in taken:
             out[address] = {**dev, "slug": slug}
+            taken.add(slug)
     return out
 
 

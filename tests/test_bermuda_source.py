@@ -796,3 +796,27 @@ def test_a_device_not_heard_since_a_reload_keeps_its_real_slug(monkeypatch):
     # No Bermuda tracker entity to read it from: Bermuda's answer stands.
     assert devices["aa:bb:cc:dd:ee:ff"]["slug"] == "bermuda_aa_bb_cc_dd_ee_ff"
     assert bermuda_source.async_get_tracked_device_prefixes(hass) == {"car_two", "bermuda_aa_bb_cc_dd_ee_ff", "car_one"}
+
+
+def test_an_unheard_device_takes_its_last_live_slug_and_never_another_devices(monkeypatch):
+    """The slug Bermuda last gave the device wins over a (renamed) tracker
+    entity id, and a slug another device reports is never borrowed."""
+    from homeassistant.helpers import entity_registry as er
+
+    api = _install_featureful_api(monkeypatch, _snapshot(), tracked={
+        "d8:b6:73:57:96:12": {"name": "Car Two", "slug": "car_two", "unique_id": "d8:b6:73:57:96:12"},
+    })
+    hass = _hass_with_data()
+    er.async_get(hass).add("device_tracker.old_name_bermuda_tracker", platform="bermuda", unique_id="d8:b6:73:57:96:12")
+    er.async_get(hass).add("device_tracker.phone_bermuda_tracker", platform="bermuda", unique_id="11:22:33:44:55:66")
+    bermuda_source.async_get_tracked_devices(hass)   # heard: car_two is remembered
+
+    api.async_get_tracked_devices = lambda _hass: {
+        "d8:b6:73:57:96:12": {"slug": "bermuda_d8_b6_73_57_96_12", "unique_id": "d8:b6:73:57:96:12"},
+        "11:22:33:44:55:66": {"slug": "bermuda_11_22_33_44_55_66", "unique_id": "11:22:33:44:55:66"},
+        "aa:aa:aa:aa:aa:aa": {"slug": "phone", "unique_id": "aa:aa:aa:aa:aa:aa"},
+    }
+    devices = bermuda_source.async_get_tracked_devices(hass)
+
+    assert devices["d8:b6:73:57:96:12"]["slug"] == "car_two"
+    assert devices["11:22:33:44:55:66"]["slug"] == "bermuda_11_22_33_44_55_66"
