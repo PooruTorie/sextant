@@ -3845,6 +3845,29 @@ def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
     assert "Kitchen" in [elect(200, t) for t in range(400, 520, 5)]          # no proxy of its room heard: the fix decides again
 
 
+def test_a_dot_well_out_of_its_room_for_long_enough_takes_the_dots_room():
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+
+    def run(secs):
+        lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_circle_exit_secs": secs}, "thing_classes": {"e": "phone"}}
+
+        def elect(px, t, **kw):
+            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=20.0),
+                                       rooms, 100.0, lay, now=float(t), proxied={"Den"}, **kw)[0]
+        sextant._zone_state.clear()
+        for t in range(0, 65, 5):
+            assert elect(600, t) == "Den"
+        for t in range(65, 110, 5):
+            assert elect(350, t) == "Den"                          # 0.5 m out: not clear of the wall
+        for t in range(110, 155, 5):
+            assert elect(150, t) == "Den"                          # 2.5 m out, the clock runs ...
+        return elect(150, 155), elect(150, 160, claim="Den")
+
+    assert run(45.0) == ("Kitchen", "Kitchen")                     # ... 45 s: out, and the Den proxy may not claim it back
+    assert run(0.0) == ("Den", "Den")                              # off: the proxies hold it
+
+
 def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
     """Sitting in A, whose only proxy has no floor vote (so is never passed in): B's steady proxy is no walk and no lead."""
     sextant._cross_state.clear()
