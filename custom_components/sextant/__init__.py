@@ -1054,6 +1054,10 @@ TUNING_SPEC = {
     # While the cross-over elector acts, a proxy in the room holds it against the fix; this
     # long (s) of the fix leading another room ends that hold. 0 = the proxies hold for good.
     "zone_cross_stay_secs": (120.0, float, 0.0, 3600.0),
+    # Phones and watches: the dot this far (m) clear of its room's walls for this long (s)
+    # takes the dot's room, past the proxies' hold. 0 s = off.
+    "zone_circle_exit_m": (1.0, float, 0.0, 10.0),
+    "zone_circle_exit_secs": (0.0, float, 0.0, 600.0),
     # A carried thing (a bag, a laptop, a case) with no person placed on its floor
     # was put down: it changes room only after another room leads for this long
     # without a break. No anchor or clear-move shortcut. 0 s = off.
@@ -7624,6 +7628,31 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     left = st.get("stay_left")
     if left and left[0] == claim and now - left[1] < _tuning(layout, "zone_cross_stay_secs"):
         claim = None   # the fix just won this thing out of that room after the proxies held it there
+    # A phone or watch whose dot has been zone_circle_exit_m clear of its room's walls for
+    # zone_circle_exit_secs is out: it takes the dot's room, whatever the proxies say. David's
+    # phone, 2026-12-04 16:58: two Great Room proxies held it there while the dot sat in the
+    # Morning Room. Replayed over a day (1 m, 45 s): 11.5% of fixes off the dot's room against
+    # 12.8%, 210 bounces against 137.
+    circle_secs = _tuning(layout, "zone_circle_exit_secs")
+    out_of = st.get("circle_left")
+    if out_of and out_of[0] == claim and claim != instant_zone and now - out_of[1] < circle_secs:
+        claim = None   # the proxies may not pull it straight back into the room it walked out of
+    own = next((p for zid, p, _b, _n in zone_polys if zid == incumbent), None)
+    if (circle_secs > 0 and own is not None and instant_zone in valid and instant_zone != incumbent
+            and (layout.get("thing_classes") or {}).get(entity) in ("phone", "watch")
+            and isinstance(scale, (int, float)) and scale > 0
+            and own.distance(point) > _tuning(layout, "zone_circle_exit_m") * scale):
+        was = st.get("circle_out")
+        if was is None or was[0] != incumbent or now - was[2] > CROSS_GAP_S:   # unheard meanwhile: start again
+            st["circle_out"] = (incumbent, now, now)
+        else:
+            st["circle_out"] = (incumbent, was[1], now)
+            # Only a move that will happen: a shut door, a held still or a shut-in keeps the proxies' claim.
+            if now - was[1] >= circle_secs and instant_zone not in closed and not still and home is None:
+                claim = instant_zone
+                st["circle_left"] = (incumbent, now)
+    else:
+        st.pop("circle_out", None)
     if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and home is None:
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,
