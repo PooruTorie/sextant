@@ -198,7 +198,7 @@ class SextantHistory extends LitElement {
 
   close() {
     this.shadowRoot?.querySelector("dialog.sheet")?.close();   // while modal, the page behind it takes no focus
-    this._subject = null; this._hist = null; this._token = null; this._data = null; this._awayFor = null; this._awayCard = null;
+    this._subject = null; this._hist = null; this._token = null; this._data = null; this._dropAwayMap();
     this._unsubscribe();
     if (this._opener?.isConnected) this._opener.focus();   // gone when its row changed while the sheet was open
   }
@@ -258,13 +258,17 @@ class SextantHistory extends LitElement {
 
   /** Home Assistant's own map card at someone's GPS position while they are away: built once per entity. */
   _awayMapBlock(entity) {
+    if (entity !== this._awayFor) this._dropAwayMap();
     if (!entity) return nothing;
-    if (this._awayFor !== entity) { this._awayFor = entity; this._awayCard = null; this._buildAwayMap(entity); }
+    if (!this._awayToken) this._buildAwayMap(entity, (this._awayFor = entity, this._awayToken = {}));
     if (this._awayCard) this._awayCard.hass = this.hass;
     return this._awayCard ? html`<div class="awaymap">${this._awayCard}</div>` : nothing;
   }
 
-  async _buildAwayMap(entity) {
+  /** Forgets the map card and any build still under way (the token is what a build checks before it lands). */
+  _dropAwayMap() { this._awayFor = null; this._awayCard = null; this._awayToken = null; }
+
+  async _buildAwayMap(entity, token) {
     const config = { type: "map", entities: [{ entity }], default_zoom: 13, hours_to_show: 0, aspect_ratio: "4:3" };
     let el;
     try {
@@ -274,10 +278,13 @@ class SextantHistory extends LitElement {
       } else {
         const helpers = await window.loadCardHelpers();
         el = helpers.createCardElement(config);
-        el.addEventListener("ll-rebuild", (e) => { e.stopPropagation(); if (this._awayFor === entity) { this._awayFor = null; this.requestUpdate(); } });
+        el.addEventListener("ll-rebuild", (e) => { e.stopPropagation(); if (this._awayToken === token) { this._dropAwayMap(); this.requestUpdate(); } });
       }
-    } catch (e) { return; }   // no map: the place line still says where
-    if (this._awayFor !== entity) return;
+    } catch (e) {
+      if (this._awayToken === token) this._dropAwayMap();   // no map now; the next update tries again, the place line still says where
+      return;
+    }
+    if (this._awayToken !== token) return;
     el.hass = this.hass;
     this._awayCard = el;
     this.requestUpdate();
