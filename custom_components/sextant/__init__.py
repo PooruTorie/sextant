@@ -517,6 +517,13 @@ PARK_FLOOR_LEAD_S = 900.0
 # been through the wall), but only this long: Willow left the Master Bedroom at 23:00, came up
 # to the Catwalk at 06:23 with the door still shut, and was put back in the bedroom and held.
 DOOR_BACK_S = 600.0
+# A thing read inside a shut room for DOOR_HELD_MIN_S while kept out of it, until at most DOOR_HELD_OUT_S
+# before the door next shut, was at the door: that shutting's entry grace (door_entry_grace_secs) does not let it in. Leela, 2026-12-04 06:35: at the
+# Master Bedroom door 2.7 min, let in 10 s after an 8 s opening, held "shut in" 8.5 min. Over a day of
+# closings, no thing that really went in had read inside while kept out.
+# shortcut: fixed, not tuning values; make them tuning if a house needs others.
+DOOR_HELD_MIN_S = 60.0
+DOOR_HELD_OUT_S = 120.0
 # A thing shut in a room is let out when another floor starts out-scoring its own within
 # DOOR_OUT_START_S of the door shutting and keeps it up, every cycle, for DOOR_OUT_LEAD_S:
 # it was on its way out when the door closed behind it (David's phone, 2026-11-29 05:23:
@@ -605,6 +612,7 @@ _cross_state = {}   # entity -> the cross-over elector's timers and distance ave
 _shut_in = {}   # entity -> (floor, room, door's last_changed or None) it was in when that room's door shut
 _away_since = {}   # entity -> when a thing shut in a room was first placed out of it (see DOOR_BACK_S)
 _let_out = {}   # entity -> the _shut_in entry _door_let_out ended: that shutting does not shut it in again
+_held_out = {}   # entity -> [floor, room, since, last]: read inside that shut room while kept out of it (DOOR_HELD_MIN_S)
 _behind_since = {}   # entity -> (floor, since): another floor's raw score has led this one every cycle since
 _habits = habits_mod.new_store()   # where each thing usually is, by day type and hour (habits.py)
 _habits_last = {}                   # entity -> when it was last counted into _habits
@@ -3935,7 +3943,7 @@ def _forget_thing_state(ent, keep_sighting=False):
     stale-position prune can still say "away since". For a thing forgotten on
     purpose (ws_thing_forget) that memory is the point, and its radar pin,
     robot and error bookkeeping go too."""
-    tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _away_since, _behind_since, _outside_state, _subzone_state, _anchor_state, _floor_probability,
+    tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _held_out, _away_since, _behind_since, _outside_state, _subzone_state, _anchor_state, _floor_probability,
               _floor_probability_at, _floor_challenge, _floor_dark_cycles, _floor_since, _arrivals]
     if not keep_sighting:
         tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _robot_state, _thing_error_counts]
@@ -7593,6 +7601,13 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
              and not (_anchor_state.get(entity) or {}).get("away_since"))   # an anchor being let go is no evidence
     home = home[1] if home is not None and home[0] == floor_name else None
     closed = set(closed) - {home}
+    kept = set(closed)   # shut past the entry grace: what being held at a door is counted against
+    held = _held_out.get(entity)
+    shut_at = doors_shut.get(held[1]) if held and isinstance(doors_shut, dict) else None
+    if (held and held[0] == floor_name and held[1] != home and held[3] - held[2] >= DOOR_HELD_MIN_S
+            and isinstance(shut_at, (int, float)) and not isinstance(shut_at, bool)
+            and 0 <= shut_at - held[3] <= DOOR_HELD_OUT_S):
+        closed.add(held[1])   # at the door until just before this shutting, not through it: no entry grace
     # Claimed: the cross-over elector (see _cross_over) names this room. No lock,
     # smoothing or dwell, and a thing just pulled onto this floor needs no first pick.
     left = st.get("stay_left")
@@ -7612,6 +7627,12 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     if not probs:
         return (incumbent if incumbent is not None else instant_zone), False, speed
     best = max(probs, key=probs.get)
+    if best != incumbent and best in kept:
+        held = _held_out.get(entity)
+        if held and held[:2] == [floor_name, best] and now - held[3] <= CROSS_GAP_S:
+            held[3] = now
+        else:
+            _held_out[entity] = [floor_name, best, now, now]
     # ... but not for good: a proxy just through a wall hears a phone on the couch behind it
     # (Office proxies 0.3 and 0.65 m in from the Great Room couch held David's phone in the
     # Office 13 minutes). Once the fix has led elsewhere by the margin this long, it decides again.
