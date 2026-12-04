@@ -365,7 +365,7 @@ A person's chip shows their first name (the full name is in the details), and a 
 
 **History.** Tap or click a person's or pet's chip, a room's name (empty ones too) or a floor's name to see the last 24 hours of it as a timeline, newest first. Each move reads like "Michelle Great Room → Master Bedroom": the room they came from, then the room they went to, with how long they stayed on the right.
 
-- a person or pet: their details as above, then each room they were in, when they arrived and how long they stayed ("Not placed" while Sextant had no room for them; a gap under two minutes, such as Sextant reloading, is left out and the stays either side are joined);
+- a person or pet: their details as above; the floor plan around their room, with their photo on their position (tap it for a taller view with a line to each receiver that heard them, its distance on the line, and how many heard them and how near the nearest is; tap again to close); a lane for each room they were in over the 24 hours, ending in their time there in all, with a line of totals under it (rooms, moves and the longest stay); then each room they were in, when they arrived and how long they stayed ("Not placed" while Sextant had no room for them; a gap under two minutes, such as Sextant reloading, is left out and the stays either side are joined). The plan shows only while they are placed in a room on a floor that has one; placed by Wi-Fi or GPS, it shows the room with no position;
 - a room: who was in it, when and for how long, and when its mode began and how long it lasted ("Eilee's Room → Sleep", from the mode its occupancy sensor recorded);
 - a floor: who was on it, in which room, when and for how long, and its rooms' modes.
 

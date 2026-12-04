@@ -869,17 +869,20 @@ export class SextantMap {
     return !!f && Math.abs(v.k - f.k) <= f.k * 1e-3 && Math.abs(v.tx - f.tx) < 1 && Math.abs(v.ty - f.ty) < 1;
   }
 
-  /** Show one room: zoom to it and fade the rest. null shows the whole floor again. */
-  setFocusZone(zoneId) {
+  /** Show one room: zoom to it and fade the rest. null shows the whole floor again. ``margin`` is the share of the
+   *  view left around the room (more shows its neighbours), kept for the re-fit after a resize or the plan loading. */
+  setFocusZone(zoneId, margin = 0.15, extra = null) {
     this.focusZone = zoneId || null;
+    this.focusMargin = margin;
+    this.focusExtra = extra?.length ? extra : null;   // more points to keep in view (view mode only: Edit's scrim is the room's outline)
     const c = this._focusCords();
-    if (c) this.zoomTo(c, 0.15); else this.fit();
+    if (c) this.zoomTo(c, margin); else this.fit();
   }
 
   _focusCords() {
     if (!this.focusZone) return null;
     const c = (this.floor?.zones || []).find((z) => z.zone_id === this.focusZone || z.entity_id === this.focusZone)?.cords;
-    return c?.length >= 3 ? c : null;
+    return c?.length >= 3 ? (this.focusExtra ? [...c, ...this.focusExtra] : c) : null;
   }
 
   /** Zoom so these map points fill the view, with a margin: a spot fills a phone screen. */
@@ -1361,7 +1364,7 @@ export class SextantMap {
   draw() {
     const ctx = this.ctx, dpr = window.devicePixelRatio || 1;
     const rect = this.canvas.getBoundingClientRect();
-    if (!this._fitted) { if (this._focusCords()) this.zoomTo(this._focusCords(), 0.15); else this.fit(); }
+    if (!this._fitted) { if (this._focusCords()) this.zoomTo(this._focusCords(), this.focusMargin ?? 0.15); else this.fit(); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
     const f = this.floor;
