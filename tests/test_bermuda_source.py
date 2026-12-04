@@ -769,3 +769,30 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
         {"entity_id": "Kitchen", "area_id": "kitchen", "cords": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}]}]}]}
     placed = core._wifi_access_points(Hass(), layout, ["aa:bb:cc:00:01:01"])
     assert placed["aa:bb:cc:00:01:01"]["room"] == "Kitchen" and placed["aa:bb:cc:00:01:01"]["name"] == "Kitchen E7"
+
+
+def test_a_device_not_heard_since_a_reload_keeps_its_real_slug(monkeypatch):
+    """After a Bermuda reload an away iBeacon car is tracked under the
+    placeholder name bermuda_<address> until it is heard. Its slug must stay
+    the one its Bermuda tracker entity has, or Sextant deletes the car's
+    sensors and revives a placeholder thing (2026-12-04, Tesla 30781)."""
+    from homeassistant.helpers import entity_registry as er
+
+    _install_featureful_api(monkeypatch, _snapshot(), tracked={
+        "d8:b6:73:57:96:12": {"name": "bermuda_d8_b6_73_57_96_12", "slug": "bermuda_d8_b6_73_57_96_12",
+                              "unique_id": "d8:b6:73:57:96:12", "last_seen_age": None},
+        "aa:bb:cc:dd:ee:ff": {"name": "bermuda_aa_bb_cc_dd_ee_ff", "slug": "bermuda_aa_bb_cc_dd_ee_ff",
+                              "unique_id": "aa:bb:cc:dd:ee:ff", "last_seen_age": None},
+        "a0:6c:65:a7:47:c0": {"name": "car_one", "slug": "car_one", "unique_id": "a0:6c:65:a7:47:c0"},
+    })
+    hass = _hass_with_data()
+    reg = er.async_get(hass)
+    reg.add("device_tracker.car_two_bermuda_tracker", platform="bermuda", unique_id="d8:b6:73:57:96:12")
+    reg.add("device_tracker.car_two_bermuda_tracker_x", platform="other", unique_id="aa:bb:cc:dd:ee:ff")
+
+    devices = bermuda_source.async_get_tracked_devices(hass)
+
+    assert devices["d8:b6:73:57:96:12"]["slug"] == "car_two"
+    # No Bermuda tracker entity to read it from: Bermuda's answer stands.
+    assert devices["aa:bb:cc:dd:ee:ff"]["slug"] == "bermuda_aa_bb_cc_dd_ee_ff"
+    assert bermuda_source.async_get_tracked_device_prefixes(hass) == {"car_two", "bermuda_aa_bb_cc_dd_ee_ff", "car_one"}

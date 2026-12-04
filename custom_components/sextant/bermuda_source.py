@@ -219,7 +219,7 @@ def async_get_tracked_device_prefixes(hass) -> set[str] | None:
     if api is None:
         return None
     if "tracked_devices" in _features(api):
-        tracked = api.async_get_tracked_devices(hass)
+        tracked = async_get_tracked_devices(hass)
         if tracked is None:
             return None
         prefixes = {device["slug"] for device in tracked.values() if device.get("slug")}
@@ -521,7 +521,44 @@ def async_get_tracked_devices(hass) -> dict | None:
     api = _bermuda_api()
     if api is None or "tracked_devices" not in _features(api):
         return None
-    return api.async_get_tracked_devices(hass)
+    return _settle_placeholder_slugs(hass, api.async_get_tracked_devices(hass))
+
+
+def _settle_placeholder_slugs(hass, tracked):
+    """Give a device Bermuda has not heard since a reload its real slug back.
+
+    Until its first advert a tracked device (an iBeacon car that is away, say)
+    carries Bermuda's placeholder name ``bermuda_<address>``, so its slug flips
+    to that and back. Sextant keys a thing's sensors and settings by slug, so
+    the flip deleted the real thing's sensors and revived a placeholder one.
+    Bermuda's own tracker entity keeps the real slug: read it from there.
+    """
+    if not tracked:
+        return tracked
+    placeholders = {
+        address: dev for address, dev in tracked.items()
+        if dev.get("slug") == "bermuda_" + "".join(c if c.isalnum() else "_" for c in str(address).lower())
+    }
+    if not placeholders:
+        return tracked
+    try:
+        from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+
+        entries = er.async_get(hass).entities.values()
+    except Exception:  # noqa: BLE001 - no registry: keep Bermuda's answer
+        return tracked
+    head, tail = "device_tracker.", "_bermuda_tracker"
+    slug_of = {
+        e.unique_id: e.entity_id[len(head):-len(tail)]
+        for e in entries
+        if e.platform == "bermuda" and e.entity_id.startswith(head) and e.entity_id.endswith(tail)
+    }
+    out = dict(tracked)
+    for address, dev in placeholders.items():
+        slug = slug_of.get(dev.get("unique_id") or address)
+        if slug and slug != dev["slug"]:
+            out[address] = {**dev, "slug": slug}
+    return out
 
 
 def async_get_tracked_unique_ids(hass, devices=None) -> dict[str, str] | None:

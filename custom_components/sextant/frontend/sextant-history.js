@@ -563,7 +563,7 @@ class SextantHistory extends LitElement {
     const hourMode = hourModes(all.hours, h.modes, all.peopled);
     // The hour still running shows the mode the room is in now, however little of the hour it has had.
     if (h.occ && hourMode.length && Date.now() / 1000 < all.hours[all.hours.length - 1].t + 3600) hourMode[hourMode.length - 1] = mode;
-    const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${x.min ? `people ${mins(x.people)} min · pets ${mins(x.pets)} min` : "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
+    const hourTip = (x, i) => `${hourName(x.t)}${x === t.hours[t.hours.length - 1] ? " so far" : ""} · ${[x.people > 0 && `people ${mins(x.people)} min`, x.pets > 0 && `pets ${mins(x.pets)} min`].filter(Boolean).join(" · ") || "empty"}${hourMode[i] ? ` · ${hourMode[i]}` : ""}`;
     // One tab stop (the current hour); the arrow keys walk the hours.
     const hourKey = (e) => { const to = { ArrowLeft: e.target.previousElementSibling, ArrowRight: e.target.nextElementSibling }[e.key]; if (to) { e.preventDefault(); to.focus(); } };
     const busiest = t.hours.reduce((b, x) => (x.min > b.min ? x : b), { min: 0 });
