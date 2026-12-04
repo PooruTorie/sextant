@@ -921,6 +921,13 @@ TUNING_SPEC = {
     # night in replay with the cats' moves untouched.
     "floor_switch_margin": (FLOOR_SWITCH_MARGIN, float, 0.0, 0.5),
     "floor_tenure_bonus": (0.05, float, 0.0, 0.5),      # extra margin at full tenure
+    # The same three for one class (or family) of thing, as maps like median_window_class_secs:
+    # a phone or watch carried upstairs took 60-70 s to change floor under the cats' settings,
+    # and a 25 h replay at margin 0.05 / 10 s for every thing doubled Willow's floor flips.
+    # floor_smoothing_class is the share of the old floor odds kept per 15 s (FLOOR_PROB_SMOOTHING).
+    "floor_switch_class_secs": ({}, dict, 0.0, 3600.0),
+    "floor_switch_class_margin": ({}, dict, 0.0, 0.5),
+    "floor_smoothing_class": ({}, dict, 0.0, 0.95),
     # A phone or watch still this long keeps its floor against a lead under the margin
     # while its owner's other phone or watch sits on that floor unchallenged
     # (_companion_holds_floor). 0 = off.
@@ -1561,17 +1568,23 @@ MEDIAN_SPREAD_REF_DB = 4.0  # robust RSSI spread (dB) above which a median's wei
 STALE_FLOOR_SECS = 10.0
 
 
-def _median_window(layout, entity):
-    """Seconds of samples the median uses for this thing: its class's own
-    window, else its family's, else median_window_secs."""
-    by_class = _tuning(layout, "median_window_class_secs")
+def _class_tuning(layout, entity, class_key, fallback):
+    """This thing's value from a per-class tuning map (``class_key``): its class's
+    own, else its family's, else ``fallback``."""
+    by_class = _tuning(layout, class_key)
     cls = thing_class(layout, entity)
     if cls in by_class:
         return by_class[cls]
     for family, members in CLASS_FAMILIES.items():
         if cls in members and family in by_class:
             return by_class[family]
-    return _tuning(layout, "median_window_secs")
+    return fallback
+
+
+def _median_window(layout, entity):
+    """Seconds of samples the median uses for this thing: its class's own
+    window, else its family's, else median_window_secs."""
+    return _class_tuning(layout, entity, "median_window_class_secs", _tuning(layout, "median_window_secs"))
 
 
 def _median_distance(reading, window_secs, min_samples):
@@ -3423,17 +3436,18 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         }
         for f in scores
     }
-    probs = _update_floor_probabilities(entity, scores, valid_floors)
+    probs = _update_floor_probabilities(
+        entity, scores, valid_floors, smoothing=_class_tuning(layout, entity, "floor_smoothing_class", FLOOR_PROB_SMOOTHING))
     now = time.time()
     # The incumbent's required lead grows with how long it has held the floor
     # (up to floor_tenure_bonus at floor_tenure_full_secs), so a floor that
     # has been right for ten minutes is not unseated by one geometry fluke.
     tenure = max(0.0, now - _floor_since.get(entity, now))
-    margin = _tuning(layout, "floor_switch_margin") + _tuning(layout, "floor_tenure_bonus") * min(
+    margin = _class_tuning(layout, entity, "floor_switch_class_margin", _tuning(layout, "floor_switch_margin")) + _tuning(layout, "floor_tenure_bonus") * min(
         1.0, tenure / _tuning(layout, "floor_tenure_full_secs")
     )
     zs = _zone_state.get(entity) or {}   # last cycle's room, on the incumbent floor
-    switch_secs = _tuning(layout, "floor_switch_secs")
+    switch_secs = _class_tuning(layout, entity, "floor_switch_class_secs", _tuning(layout, "floor_switch_secs"))
     # Shut in a room on this floor (_elect_zone forgets it when the door opens): no stairs
     # behind a shut door, so only a strong lead held for door_leave_secs moves it.
     # Only while still in that room: one let out into the hall may take the stairs.
@@ -7048,10 +7062,11 @@ def _proximity_weighted_scores(scores, nearest_by_floor, weight, blend="gated", 
     return out
 
 
-def _update_floor_probabilities(entity, scores, valid_floors=None, now=None):
+def _update_floor_probabilities(entity, scores, valid_floors=None, now=None, smoothing=FLOOR_PROB_SMOOTHING):
     """Fold this cycle's per-floor confidences into smoothed probabilities.
 
-    Each floor's probability moves 1-FLOOR_PROB_SMOOTHING of the way toward
+    Each floor's probability moves 1-``smoothing`` (FLOOR_PROB_SMOOTHING unless the
+    thing's class has its own floor_smoothing_class) of the way toward
     its share of this cycle's total confidence; floors with no data this
     cycle decay toward zero and are dropped once negligible, so the dict
     cannot grow unbounded. Floors no longer present in the data file
@@ -7062,7 +7077,7 @@ def _update_floor_probabilities(entity, scores, valid_floors=None, now=None):
     probs = _floor_probability.setdefault(entity, {})
     now = time.time() if now is None else now
     # No history (new, or just reset): the step is a whole one, as tuned.
-    keep = _step_weight(FLOOR_PROB_SMOOTHING, _floor_probability_at.get(entity) if probs else None, now)
+    keep = _step_weight(smoothing, _floor_probability_at.get(entity) if probs else None, now)
     _floor_probability_at[entity] = now
     if valid_floors is not None:
         for floor in [f for f in probs if f not in valid_floors]:

@@ -207,6 +207,7 @@ set_tuning:
     Change the positioning tuning live, without a restart or a code change.
     Values are stored with the floor plan and survive restarts. Keys:
     distance_estimator ("bermuda" or "median"), median_window_secs, median_window_class_secs (a map of class to seconds),
+    floor_switch_class_secs, floor_switch_class_margin, floor_smoothing_class (maps of class to value),
     median_min_samples, solver_max_receivers, solver_max_range,
     solver_near_always, zone_hysteresis, zone_prob_smoothing,
     zone_switch_margin, zone_switch_secs, stationary_speed, stationary_secs,

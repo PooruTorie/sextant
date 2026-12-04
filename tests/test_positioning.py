@@ -1478,6 +1478,65 @@ def test_full_cycle_floor_switches_on_proximity_when_fits_tie(monkeypatch):
     assert seen[-1] == "F", seen
 
 
+def test_class_floor_settings_switch_a_phone_sooner(monkeypatch):
+    """floor_switch_class_* and floor_smoothing_class reach the election: a phone
+    with fast floor settings leaves the floor above in fewer cycles than the same
+    thing on the global settings, and a cat (no entry) keeps the global ones."""
+    import copy
+
+    def cycles_to_switch(classes, tuning):
+        _reset_thing_state()
+        hass = make_hass()
+        hass.data["sextant_sensors"] = {f"sensor.e_sextant_{k}": _Sensor() for k in ("zone", "nearest_zone", "floor", "sub_zone")}
+        layout = _square_layout({"stationary_secs": 600.0, "floor_switch_secs": 60.0, **tuning})
+        layout["thing_classes"] = classes
+        up = copy.deepcopy(layout["floor"][0]); up["name"] = "U"
+        for z in up["zones"]:
+            z["entity_id"] += " Up"; z["zone_id"] += "u"
+        layout["floor"].append(up)
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(sextant.time, "time", lambda: clock["t"])
+
+        def cycle(near_floor):
+            data = copy.deepcopy(layout)
+            for fl in data["floor"]:
+                for rx in fl["receivers"]:
+                    d = math.hypot(rx["cords"]["x"] / 100.0 - 2.0, rx["cords"]["y"] / 100.0 - 5.0)
+                    if fl["name"] != near_floor:
+                        d = math.hypot(d, 3.0)
+                    rx["distance"] = d
+                    rx["cords"]["r"] = d * 100.0
+            run(sextant.update_trilateration_and_zone(hass, [{"entity": "e", "data": data}], "e"))
+            return next(i for i in sextant.apitricords if i["ent"] == "e")["floor"]
+
+        for _ in range(3):
+            clock["t"] += 15
+            assert cycle("U") == "U"
+        for n in range(1, 100):
+            clock["t"] += 4
+            if cycle("F") == "F":
+                return n
+        return None
+
+    fast = {"floor_switch_class_secs": {"phone": 0}, "floor_switch_class_margin": {"phone": 0.0},
+            "floor_smoothing_class": {"phone": 0.0}}
+    slow = cycles_to_switch({"e": "phone"}, {})
+    quick = cycles_to_switch({"e": "phone"}, fast)
+    cat = cycles_to_switch({"e": "cat"}, fast)
+    assert quick is not None and slow is not None and quick < slow, (quick, slow)
+    assert cat == slow
+
+
+def test_class_tuning_lookup():
+    layout = {"thing_classes": {"p": "phone", "c": "cat"},
+              "tuning": {"floor_switch_secs": 25, "floor_switch_class_secs": {"phone": 10, "paw": 40}}}
+    secs = lambda e: sextant._class_tuning(layout, e, "floor_switch_class_secs", sextant._tuning(layout, "floor_switch_secs"))
+    assert (secs("p"), secs("c"), secs("x")) == (10.0, 40.0, 25.0)
+    assert sextant._coerce_tuning("floor_switch_class_margin", {"phone": 0.6}, None) is None
+    assert sextant._coerce_tuning("floor_smoothing_class", {"phone": 1.0}, None) is None
+    assert sextant._coerce_tuning("floor_smoothing_class", {"phone": 0.5}, None) == {"phone": 0.5}
+
+
 def _void_election(monkeypatch, shape):
     """A thing beside a void: once settled on F, both floors hear it with the
     SAME distances (no slab between them), so fit and proximity tie exactly
