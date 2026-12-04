@@ -370,3 +370,40 @@ test("the cat board reads the activity sensor with each cat's picture", async ()
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity", "week"), []);
   assert.deepEqual(catBoard({}, "sensor.sextant_cat_activity"), []);
 });
+
+test("daySpans: a dog's day by place, a dash indoors between trips out is one trip", async () => {
+  const { daySpans, dayTrips, tripLine } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const T = 1_000_000, m = (x) => T + x * 60;
+  const loc = [{ s: "Great Room", lu: m(0) }, { s: "Outside", lu: m(60) }, { s: "Kitchen", lu: m(70) }, { s: "Outside", lu: m(71) },
+    { s: "unavailable", lu: m(80) }, { s: "Outside", lu: m(80.2) }, { s: "Foyer", lu: m(90) }, { s: "away", lu: m(120) }, { s: "Garage", lu: m(180) }];
+  const floor = [{ s: "Ground Floor", lu: m(0) }, { s: "unknown", lu: m(120) }, { s: "Ground Floor", lu: m(180.01) }];
+  const spans = daySpans(loc, floor, m(200), m(0));
+  assert.deepEqual(spans.map((s) => [s.kind, Math.round((s.start - T) / 60), Math.round((s.end - T) / 60), s.floor]), [
+    ["in", 0, 60, "Ground Floor"], ["out", 60, 90, null], ["in", 90, 120, "Ground Floor"], ["away", 120, 180, null], ["in", 180, 200, "Ground Floor"]]);
+  const t = dayTrips(spans, m(30));
+  assert.deepEqual([t.out.n, Math.round(t.out.secs / 60), t.away.n, Math.round(t.away.secs / 60)], [1, 30, 1, 60]);
+  assert.equal(tripLine(t), "Out 1× · away 1× today");
+  assert.equal(tripLine(dayTrips(spans.filter((s) => s.kind !== "away"), m(30))), "Out 1× today · 30m");
+  assert.equal(tripLine(dayTrips([], m(30))), "Home all day");
+  // A trip still under way runs to now; one that began before midnight counts its time from midnight.
+  const now = daySpans([{ s: "Kitchen", lu: m(0) }, { s: "Outside", lu: m(50) }], [{ s: "Ground Floor", lu: m(0) }], m(54), m(0));
+  assert.deepEqual(dayTrips(now, m(52)).out, { n: 1, secs: 120 });
+  // A unknown that is still the state shows as unknown, not as the place before it.
+  assert.equal(daySpans([{ s: "Kitchen", lu: m(0) }, { s: "unknown", lu: m(10) }], [{ s: "Ground Floor", lu: m(0) }], m(11), m(0)).at(-1).kind, null);
+});
+
+test("whereRows: a steps sensor's count, none when it is not a number", () => {
+  const st = { ...states, "sensor.primrose_daily_steps": loc("11612", {}), "sensor.bad_steps": loc("unavailable", {}) };
+  const [a, b] = whereRows(st, [{ entity: "sensor.meg_sextant_pet_location", steps: "sensor.primrose_daily_steps" }, { entity: "sensor.fry_sextant_pet_location", steps: "sensor.bad_steps" }], NOW);
+  assert.equal(a.steps, 11612); assert.equal(b.steps, null);
+});
+
+test("daySpans: a dash indoors across two floors between trips out is still one trip", async () => {
+  const { daySpans, dayTrips } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const T = 2_000_000, m = (x) => T + x * 60;
+  const loc = [{ s: "Kitchen", lu: m(0) }, { s: "Outside", lu: m(10) }, { s: "Kitchen", lu: m(20) }, { s: "Landing", lu: m(21) }, { s: "Outside", lu: m(22) }, { s: "Kitchen", lu: m(30) }];
+  const floor = [{ s: "Ground Floor", lu: m(0) }, { s: "Second Floor", lu: m(21) }, { s: "Ground Floor", lu: m(22) }];
+  const spans = daySpans(loc, floor, m(40), m(0));
+  assert.deepEqual(spans.map((s) => s.kind), ["in", "out", "in"]);
+  assert.equal(dayTrips(spans, m(0)).out.n, 1);
+});
