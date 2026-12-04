@@ -245,7 +245,7 @@ class SextantHistory extends LitElement {
     if (!v) return nothing;
     const who = s.label || s.name, big = this._mapBig;
     const near = v.radii.length && v.scale ? Math.min(...v.radii.map((r) => Number(r[2]) || Infinity)) / v.scale : null;
-    return html`<div class=${big ? "mapblock big" : "mapblock"}><canvas class="plan" role="img" aria-label=${`${who} on the ${v.floor.name} plan, in ${v.room}`}></canvas>
+    return html`<div class="mapblock"><canvas class="plan" role="img" aria-label=${`${who} on the ${v.floor.name} plan, in ${v.room}`}></canvas>
         ${v.row ? html`<button class="maptap" aria-expanded=${big ? "true" : "false"} aria-label=${big ? "Close the receivers" : `Receivers that heard ${who}`}
           @click=${() => this._toggleMap()}><span class="pill"><ha-icon icon=${big ? "mdi:close" : "mdi:access-point"}></ha-icon>${big ? "Close" : "Receivers"}</span></button>`
           : html`<div class="maptap" aria-hidden="true"></div>`}
@@ -275,7 +275,7 @@ class SextantHistory extends LitElement {
     if (src !== this._faceSrc) { this._faceSrc = src; this._face = src ? Object.assign(new Image(), { src, onload: () => this._plan?.invalidate() }) : null; }
     m.setThings(v.row ? [{ ...v.row, ent: s.name, label: s.label || s.name, icon: this._face, radii: v.radii }] : []);
     // Their room fills the view, the same size either way, so a tap only adds the lines (and widens it for a receiver outside the room).
-    const key = `${v.floor.name}|${v.room}|${big}|${heard.length}`;
+    const key = `${v.floor.name}|${v.room}|${big}|${heard.map((r) => r.entity_id).join(",")}`;
     if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, 0.1, heard.map((r) => r.cords)); }
   }
 
@@ -621,8 +621,9 @@ class SextantHistory extends LitElement {
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true, null, null,
-            (room, floor) => this._toRoom(room, floor))}${h?.pid ? this._things(s, h, d) : nothing}</div>${this._mapBlock(s, this._view)}` : nothing}
+            (room, floor) => this._toRoom(room, floor))}</div>${this._mapBlock(s, this._view)}` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
+          ${s.kind === "person" && h?.pid ? this._things(s, h, d) : nothing}
           ${filters}
           ${place && h?.people ? this._room(s, h, now) : nothing}
           ${body}
