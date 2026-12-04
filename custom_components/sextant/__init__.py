@@ -7647,7 +7647,8 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
             st["circle_out"] = (incumbent, now, now)
         else:
             st["circle_out"] = (incumbent, was[1], now)
-            if now - was[1] >= circle_secs:
+            # Only a move that will happen: a shut door, a held still or a shut-in keeps the proxies' claim.
+            if now - was[1] >= circle_secs and instant_zone not in closed and not still and home is None:
                 claim = instant_zone
                 st["circle_left"] = (incumbent, now)
     else:
