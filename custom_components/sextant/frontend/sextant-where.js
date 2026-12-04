@@ -309,7 +309,19 @@ export function daySpans(locRows, floorRows, now, from = now - 86400) {
   };
   // The location and floor sensors change a moment apart, and a restart reads unknown for seconds.
   let spans = merge(raw, (s) => s.end < now && (s.end - s.start < 5 || (s.kind === null && s.end - s.start < 120)));
-  spans = merge(spans, (s, last, next) => s.kind === "in" && last.kind === "out" && next?.kind === "out" && s.end - s.start < 180);
+  // A dash indoors between two trips out, on one floor or several, under 3 minutes in all: part of the trip.
+  const kept = [];
+  for (let i = 0; i < spans.length; i++) {
+    const last = kept[kept.length - 1];
+    let j = i;
+    while (spans[j]?.kind === "in") j++;
+    if (j > i && last?.kind === "out" && spans[j]?.kind === "out" && spans[j - 1].end - spans[i].start < 180) {
+      last.end = spans[j].end; i = j; continue;
+    }
+    if (last && last.kind === spans[i].kind && last.floor === spans[i].floor) last.end = spans[i].end;
+    else kept.push({ ...spans[i] });
+  }
+  spans = kept;
   return spans.map((s) => ({ ...s, start: Math.max(s.start, from), end: Math.min(s.end, now) })).filter((s) => s.end > s.start);
 }
 

@@ -397,3 +397,13 @@ test("whereRows: a steps sensor's count, none when it is not a number", () => {
   const [a, b] = whereRows(st, [{ entity: "sensor.meg_sextant_pet_location", steps: "sensor.primrose_daily_steps" }, { entity: "sensor.fry_sextant_pet_location", steps: "sensor.bad_steps" }], NOW);
   assert.equal(a.steps, 11612); assert.equal(b.steps, null);
 });
+
+test("daySpans: a dash indoors across two floors between trips out is still one trip", async () => {
+  const { daySpans, dayTrips } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const T = 2_000_000, m = (x) => T + x * 60;
+  const loc = [{ s: "Kitchen", lu: m(0) }, { s: "Outside", lu: m(10) }, { s: "Kitchen", lu: m(20) }, { s: "Landing", lu: m(21) }, { s: "Outside", lu: m(22) }, { s: "Kitchen", lu: m(30) }];
+  const floor = [{ s: "Ground Floor", lu: m(0) }, { s: "Second Floor", lu: m(21) }, { s: "Ground Floor", lu: m(22) }];
+  const spans = daySpans(loc, floor, m(40), m(0));
+  assert.deepEqual(spans.map((s) => s.kind), ["in", "out", "in"]);
+  assert.equal(dayTrips(spans, m(0)).out.n, 1);
+});

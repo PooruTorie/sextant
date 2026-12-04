@@ -137,16 +137,17 @@ class SextantWhereCard extends LitElement {
     }
   }
 
-  // The strip and its line for a dog card, or null before the first read. The live state is added to what the
-  // recorder gave, so a trip out shows at once rather than at the next read.
+  // The strip and its line for a dog card, or null before the first read. Each state the card sees is added to
+  // what the recorder gave, so a trip out shows at once, and stays once she is back in, before the next read.
   _day(r) {
     const d = this._days?.get(r.id);
     if (!d?.loc || !d.floor.length) return null;   // no floor sensor: nothing tells in from away
-    const now = Date.now() / 1000, live = (id) => {
-      const st = this.hass.states[id];
-      return st?.last_changed ? [{ s: st.state, lu: Date.parse(st.last_changed) / 1000 }] : [];
-    };
-    const spans = daySpans([...d.loc, ...live(r.id)], [...d.floor, ...live(d.floorId)], now);
+    const now = Date.now() / 1000;
+    for (const [id, rows] of [[r.id, d.loc], [d.floorId, d.floor]]) {
+      const st = this.hass.states[id], t = st?.last_changed ? Date.parse(st.last_changed) / 1000 : NaN;
+      if (t > (rows.at(-1)?.lu ?? -Infinity)) rows.push({ s: st.state, lu: t });
+    }
+    const spans = daySpans(d.loc, d.floor, now);
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
     const marks = [];
     for (let t = new Date(midnight); t.getTime() / 1000 > now - 86400; t.setHours(t.getHours() - 6)) marks.push(new Date(t));
