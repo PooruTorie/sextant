@@ -274,9 +274,9 @@ class SextantHistory extends LitElement {
     try { src = pic && this.hass.hassUrl(pic); } catch (e) { /* no photo: the initials */ }
     if (src !== this._faceSrc) { this._faceSrc = src; this._face = src ? Object.assign(new Image(), { src, onload: () => this._plan?.invalidate() }) : null; }
     m.setThings(v.row ? [{ ...v.row, ent: s.name, label: s.label || s.name, icon: this._face, radii: v.radii }] : []);
-    // Their room and its neighbours; opened, the room and the receivers that heard them fill the taller view.
+    // Their room fills the view, the same size either way, so a tap only adds the lines (and widens it for a receiver outside the room).
     const key = `${v.floor.name}|${v.room}|${big}|${heard.length}`;
-    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, big ? 0.1 : 0.3, heard.map((r) => r.cords)); }
+    if (key !== this._planKey) { this._planKey = key; m.setFocusZone(v.room, 0.1, heard.map((r) => r.cords)); }
   }
 
   updated(changed) {
@@ -361,12 +361,11 @@ class SextantHistory extends LitElement {
     .tiles b { display: block; font-size: 17px; }
     .tiles small { color: var(--secondary-text-color); font-size: 11px; }
     .sum { margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
-    /* A person's plan: their room and its neighbours, their face on their position; a tap opens it taller, with lines to
+    /* A person's plan: their room, their face on their position; a tap adds lines to
        the receivers that heard them. The canvas pans and zooms on its own, so a button over it takes the touch and the
        sheet still scrolls under a finger. */
     .mapblock { position: relative; margin: 12px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--divider-color); }
-    .mapblock canvas { display: block; width: 100%; height: 200px; --sextant-map-bg: var(--card-background-color, #fff); }
-    .mapblock.big canvas { height: 300px; }
+    .mapblock canvas { display: block; width: 100%; height: 300px; --sextant-map-bg: var(--card-background-color, #fff); }
     .mapblock .maptap { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; }
     .mapblock button.maptap { cursor: pointer; }
     .mapblock .maptap:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: 12px; }
