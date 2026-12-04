@@ -1,9 +1,9 @@
 /** The history sheet: a person's, pet's, room's or floor's last 24 hours as a timeline, up from the bottom
  *  on a phone, a panel on the right when wide. The Occupancy tab and the Where card open it. Read only. */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { sharedStyles, fmtAge, fmtLen, classIcon, THING_CLASSES, thingName, mapUrlFor, subscribePositions } from "./sextant-ui.js";
+import { sharedStyles, fmtAge, fmtLen, fmtDistance, classIcon, THING_CLASSES, thingName, mapUrlFor, subscribePositions } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName, occupancySensorOf } from "./sextant-occupancy-data.js";
+  awayPlace, clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName, occupancySensorOf } from "./sextant-occupancy-data.js";
 import { thingColor, SextantMap } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -58,8 +58,10 @@ function head(hass, pet, name, icon, body, picture = null, big = false) {
 export function details(hass, d, pet = false, full = false, name = null, icon = null, onRoom = null) {
   if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`, null, full);
 
-  const room = d.outside ? "Outside" : d.room && d.room !== "unknown" ? d.room : "Somewhere unknown";
-  const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor : null;
+  const away = awayPlace(d);
+  const room = d.outside ? "Outside" : d.room && d.room !== "unknown" ? d.room : away || "Somewhere unknown";
+  const floor = !d.outside && d.floor && d.floor !== "unknown" ? d.floor
+    : away && away !== "Home" && d.homeDistance != null ? `${fmtDistance(d.homeDistance, hass)} from home` : null;
   // A pet is its own tag: "Tracked by Cat" says nothing.
   const device = pet ? null : d.thing ? (THING_CLASSES.find(([k]) => k && k === d.thingClass) || [])[1] || d.thing : d.tracker;
   // A locked phone says so with its icon; a locked laptop or tablet keeps "(locked)", there is no icon for each.
@@ -196,7 +198,7 @@ class SextantHistory extends LitElement {
 
   close() {
     this.shadowRoot?.querySelector("dialog.sheet")?.close();   // while modal, the page behind it takes no focus
-    this._subject = null; this._hist = null; this._token = null; this._data = null;
+    this._subject = null; this._hist = null; this._token = null; this._data = null; this._dropAwayMap();
     this._unsubscribe();
     if (this._opener?.isConnected) this._opener.focus();   // gone when its row changed while the sheet was open
   }
@@ -252,6 +254,40 @@ class SextantHistory extends LitElement {
       </div>
       ${big && v.radii.length ? html`<div class="mapcap">${v.radii.length} ${v.radii.length === 1 ? "receiver" : "receivers"} heard ${who}${near != null && isFinite(near)
         ? ` · nearest ${fmtLen(near, this.hass, 1)}` : ""}</div>` : nothing}`;
+  }
+
+  /** Home Assistant's own map card at someone's GPS position while they are away: built once per entity. */
+  _awayMapBlock(entity) {
+    if (entity !== this._awayFor) this._dropAwayMap();
+    if (!entity) return nothing;
+    if (!this._awayToken) this._buildAwayMap(entity, (this._awayFor = entity, this._awayToken = {}));
+    if (this._awayCard) this._awayCard.hass = this.hass;
+    return this._awayCard ? html`<div class="awaymap">${this._awayCard}</div>` : nothing;
+  }
+
+  /** Forgets the map card and any build still under way (the token is what a build checks before it lands). */
+  _dropAwayMap() { this._awayFor = null; this._awayCard = null; this._awayToken = null; }
+
+  async _buildAwayMap(entity, token) {
+    const config = { type: "map", entities: [{ entity }], default_zoom: 13, hours_to_show: 0, aspect_ratio: "4:3" };
+    let el;
+    try {
+      if (customElements.get("hui-card")) {   // HA's card wrapper: it loads the map card itself
+        el = document.createElement("hui-card");
+        el.hass = this.hass; el.config = config; el.load?.();
+      } else {
+        const helpers = await window.loadCardHelpers();
+        el = helpers.createCardElement(config);
+        el.addEventListener("ll-rebuild", (e) => { e.stopPropagation(); if (this._awayToken === token) { this._dropAwayMap(); this.requestUpdate(); } });
+      }
+    } catch (e) {
+      if (this._awayToken === token) this._dropAwayMap();   // no map now; the next update tries again, the place line still says where
+      return;
+    }
+    if (this._awayToken !== token) return;
+    el.hass = this.hass;
+    this._awayCard = el;
+    this.requestUpdate();
   }
 
   /** Draws the person's map on its canvas: a map per canvas, made when it appears and dropped when it goes. */
@@ -374,6 +410,7 @@ class SextantHistory extends LitElement {
        the receivers that heard them. The canvas pans and zooms on its own, so a button over it takes the touch and the
        sheet still scrolls under a finger. */
     .mapblock { position: relative; margin: 12px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--divider-color); }
+    .awaymap { margin: 4px 0 8px; }
     .mapblock canvas { display: block; width: 100%; height: 300px; --sextant-map-bg: var(--card-background-color, #fff); }
     .mapblock .maptap { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; }
     .mapblock button.maptap { cursor: pointer; }
@@ -640,7 +677,7 @@ class SextantHistory extends LitElement {
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true, null, null,
-            (room, floor) => this._toRoom(room, floor))}</div>${this._mapBlock(s, this._view)}` : nothing}
+            (room, floor) => this._toRoom(room, floor))}</div>${this._mapBlock(s, this._view)}${this._awayMapBlock(d?.mapEntity)}` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
           ${s.kind === "person" && h?.pid ? this._things(s, h, d) : nothing}
           ${filters}

@@ -110,10 +110,31 @@ export function chipDetail(states, name, ids, classes) {
     // conf lifted by the stay; only while heard, a quiet thing's last word is no fresh evidence.
     settled: a.presence === "here" && !outside ? a.settled_conf ?? null : null,
     accessPoint: a.access_point || null, gpsAccuracy: a.gps_accuracy ?? null,
+    // Away (kind "zone"): the GPS zone, how far from home, and what to put on a map: an entity at Sextant's own fix
+    // (the person for their face, else Sextant's tracker or the GPS source), none when there is no fix or none matches.
+    away: a.kind === "zone", zone: a.zone || null, homeDistance: a.distance_m ?? null,
+    mapEntity: a.kind === "zone" && a.zone !== "home" ? atFix(states, a, [person, slug && `device_tracker.${slug}_sextant`, a.tracker]) : null,
     heardAt: heard ? Date.parse(heard) : null,
     activity: activityOf(a),   // a motion collar's resting / moving / zoomies
     ...boardPlace(states, slug),
   };
+}
+
+/** The first of ``ids`` whose position is the location sensor's GPS fix (``a``), or null. */
+function atFix(states, a, ids) {
+  const lat = Number(a.latitude), lon = Number(a.longitude);
+  if (a.latitude == null || a.longitude == null || !isFinite(lat) || !isFinite(lon)) return null;
+  return ids.find((e) => {
+    const s = e && states[e]?.attributes;
+    return s && Math.abs(Number(s.latitude) - lat) < 1e-5 && Math.abs(Number(s.longitude) - lon) < 1e-5;
+  }) || null;
+}
+
+/** Where someone away is, from chipDetail's ``d``: their GPS zone ("Home" when GPS says home but no receiver
+ *  hears them), else "Away"; null when they are not away. */
+export function awayPlace(d) {
+  if (!d?.away || d.outside) return null;
+  return d.zone === "home" ? "Home" : d.zone && d.zone !== "not_home" ? d.zone : "Away";
 }
 
 /** The people and pets with Sextant room sensors: {id, name, pet, room, floor} (entity ids), by name. */
