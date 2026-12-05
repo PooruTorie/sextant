@@ -218,7 +218,7 @@ export function slugLabel(slug) {
 import { html, nothing } from "./lit.js";
 import { distanceColour } from "./sextant-map.js";
 import { scaleBar } from "./sextant-geo.js";
-import { optionMatches } from "./sextant-find.js";
+import { optionMatcher } from "./sextant-find.js";
 
 let _haReady = null;
 export function ensureHaComponents() {
@@ -265,11 +265,12 @@ export function uiField({ label, value, type = "text", step, min, max, placehold
 
 /** Dropdown. options: [{value, label, disabled?, find?}]. With `onSearch` it
  *  gets a Find box in front that narrows the list to options matching `search`
- *  (see optionMatches); the empty choice and the current one always stay. */
+ *  (see optionMatcher); the empty choice and the current one always stay. */
 export function uiSelect({ label, value, options, onChange, disabled = false, style = "", search, onSearch }) {
   const v = value == null ? "" : String(value);
   if (onSearch) {
-    const shown = options.filter((o) => String(o.value) === "" || String(o.value) === v || optionMatches(o, search));
+    const hit = optionMatcher(search);
+    const shown = options.filter((o) => String(o.value) === "" || String(o.value) === v || hit(o));
     return html`${uiField({ label: "Find", type: "search", value: search, placeholder: "name or MAC", onInput: onSearch, disabled, style: "width: 130px" })}${uiSelect({ label, value, options: shown, onChange, disabled, style })}`;
   }
   const Sel = customElements.get("ha-select");

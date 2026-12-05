@@ -506,6 +506,19 @@ def test_radar_discovery_names_an_unnamed_device_by_id(tmp_path, monkeypatch):
     monkeypatch.setattr(sextant.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
     specs = sextant._radar_specs(hass, now=sextant._radar_specs_cache["at"] + sextant.RADAR_SPECS_TTL_S + 1)
     assert specs["dev1"]["name"] == "dev1"
+    assert specs["dev1"]["macs"] == []
+
+
+def test_radar_discovery_lists_every_mac_for_the_find_box(tmp_path, monkeypatch):
+    hass = make_hass(tmp_path)
+    entries = [types.SimpleNamespace(device_id="dev1", disabled_by=None, entity_id=e)
+               for e in ("sensor.test_target_1_x", "sensor.test_target_1_y")]
+    monkeypatch.setattr(sextant.er, "async_get", lambda h: types.SimpleNamespace(entities=dict(enumerate(entries))))
+    device = types.SimpleNamespace(name_by_user=None, name="R_PRO-1", model=None, area_id=None, connections={
+        ("mac", "aa:bb:cc:dd:ee:02"), ("bluetooth", "aa:bb:cc:dd:ee:01"), ("zigbee", "00:11")})
+    monkeypatch.setattr(sextant.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
+    specs = sextant._radar_specs(hass, now=sextant._radar_specs_cache["at"] + sextant.RADAR_SPECS_TTL_S + 1)
+    assert specs["dev1"]["macs"] == ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]
 
 
 @pytest.mark.parametrize("z_state", [None, "unavailable", "unknown"])

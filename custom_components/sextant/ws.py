@@ -249,7 +249,8 @@ async def ws_layout_get(hass, connection, msg):
         "restart_needed": RUNNING_CODE is not None and await hass.async_add_executor_job(code_signature) != RUNNING_CODE,
         "scanners": {
             addr: {"slug": info.get("slug"), "name": info.get("name"), "area": info.get("area_name"),
-                   "is_remote": info.get("is_remote"), "last_seen_age": info.get("last_seen_age")}
+                   "is_remote": info.get("is_remote"), "last_seen_age": info.get("last_seen_age"),
+                   "wifi_mac": info.get("address_wifi_mac")}
             for addr, info in directory.items()
         },
         "offline_receivers": list(dom.get("rl_offline") or []),
@@ -2262,7 +2263,7 @@ async def ws_radar_devices(hass, connection, msg):
                 angle = float(st.state) if st else None
             except (TypeError, ValueError):
                 angle = None
-        out.append({"device_id": device_id, "name": spec.get("name"), "model": spec.get("model"), "mac": spec.get("mac"),
+        out.append({"device_id": device_id, "name": spec.get("name"), "model": spec.get("model"), "macs": spec.get("macs") or [],
                     "area_id": spec.get("area_id"), "targets": len(spec.get("targets") or []),
                     "has_z": bool(spec.get("has_z")),
                     "range_m": core.radars_mod.radar_range_m(spec, hass.states.get),

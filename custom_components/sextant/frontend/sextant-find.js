@@ -1,11 +1,15 @@
 // Type-to-find for dropdowns, with no DOM, so the tests can import it.
 /** Text for type-to-find: lower case, with the : and - of a MAC dropped, so
- *  "EE:EC:00", "ee-ec-00" and "eeec00" all read the same. */
-const findKey = (s) => String(s ?? "").toLowerCase().replace(/[:\-\s]/g, "");
+ *  "EE:EC:00", "ee-ec-00" and "eeec00" all read the same. NFKC and one sigma
+ *  so "ΚΟΣ" finds "ΚΟΣΜΟΣ" (lower case gives a final ς to the first only). */
+const findKey = (s) => String(s ?? "").normalize("NFKC").toLowerCase().replace(/ς/g, "σ").replace(/[:\-\s]/g, "");
 
-/** Whether a dropdown option matches what was typed: its label, or its `find`
- *  text (a MAC or address the label does not show). An empty query matches all. */
-export function optionMatches(option, query) {
+/** A test for options against what was typed, the query read once: an option
+ *  matches on its label or any of its `find` texts (a MAC, or a list of them,
+ *  that the label may not show). An empty query matches all. */
+export function optionMatcher(query) {
   const q = findKey(query);
-  return !q || findKey(option.label).includes(q) || findKey(option.find).includes(q);
+  return (option) => !q || [option.label, ...[option.find ?? []].flat()].some((t) => findKey(t).includes(q));
 }
+
+export const optionMatches = (option, query) => optionMatcher(query)(option);
