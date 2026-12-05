@@ -112,6 +112,7 @@ class SextantEdit extends LitElement {
     this._tool = "select";
     this._selection = null;
     this._placing = null; // scanner address chosen for the next receiver click
+    this._finds = new WeakMap(); // item -> what was typed in its device picker's Find box
     this._proxyFilter = "";
     this._proxyShow = "unplaced"; // proxy picker: unplaced = not placed and heard in the last 15 min; all
     this._placingAp = null; // access point MAC chosen for the next Wi-Fi click
@@ -631,6 +632,11 @@ class SextantEdit extends LitElement {
       <div class="muted small">Applied changes go into the plan; Save keeps them. One spot is a rough answer - do it again from somewhere else to check.</div></div>`;
   }
 
+  /** uiSelect's Find box for this item's device picker; each item keeps its own text. */
+  _find(item) {
+    return { search: this._finds.get(item) || "", onSearch: (q) => { this._finds.set(item, q); this.requestUpdate(); } };
+  }
+
   _renderRadar(item) {
     const devices = this._radarDevices || [];
     const dev = devices.find((d) => d.device_id === item.device_id);
@@ -644,7 +650,7 @@ class SextantEdit extends LitElement {
     const zRef = item.z_ref || (ceiling ? "down" : "up");
     return html`<div class="card">
       <h4>mmWave sensor</h4>
-      <div class="row">${uiSelect({ label: "Device", value: item.device_id || "", options: [{ value: "", label: devices.length ? "pick one" : "no mmWave sensors found" }, ...devices.map((d) => ({ value: d.device_id, label: `${d.name}${d.model ? ` · ${d.model}` : ""}${placed.has(d.device_id) ? " (placed elsewhere)" : ""}` }))], onChange: (v) => { this._edit("device_id", v || null); this._pollRadar(); }, style: "flex: 1" })}</div>
+      <div class="row">${uiSelect({ label: "Device", value: item.device_id || "", options: [{ value: "", label: devices.length ? "pick one" : "no mmWave sensors found" }, ...devices.map((d) => ({ value: d.device_id, find: d.mac, label: `${d.name}${d.model ? ` · ${d.model}` : ""}${placed.has(d.device_id) ? " (placed elsewhere)" : ""}` }))], onChange: (v) => { this._edit("device_id", v || null); this._pollRadar(); }, style: "flex: 1", ...this._find(item) })}</div>
       <div class="row">
         ${uiSelect({ label: "Mounted", value: ceiling ? "ceiling" : "wall", style: "width: 180px",
           options: [{ value: "wall", label: "On the wall" }, { value: "ceiling", label: "On the ceiling" }],
@@ -746,7 +752,7 @@ class SextantEdit extends LitElement {
       <h4>Wi-Fi access point</h4>
       <div class="row">${uiSelect({ label: "Access point", value: item.mac || "", style: "flex: 1",
         options: [...(info || !item.mac ? [] : [{ value: item.mac, label: `${item.name || item.mac} (not found in UniFi)` }]),
-          ...aps.map((a) => ({ value: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))],
+          ...aps.map((a) => ({ value: a.mac, find: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))], ...this._find(item),
         onChange: (v) => { const a = aps.find((x) => x.mac === v); if (!a || others.has(v)) return toast(this, "That access point is already on the plan"); this._snapshot(); item.mac = a.mac; item.name = a.name; this._dirty = true; this._map.invalidate(); this.requestUpdate(); } })}</div>
       <div class="small">${info
         ? html`${info.online ? "Online" : html`<span class="warn">Offline</span>`}${info.clients != null ? html` · ${info.clients} client${info.clients === 1 ? "" : "s"} on it now` : nothing}${area ? html` · Home Assistant area ${area.name}` : nothing}`
@@ -1577,7 +1583,7 @@ class SextantEdit extends LitElement {
       ${sel.kind !== "receiver" && sameName(list, item) ? html`<div class="warn small">Another ${sel.kind === "zone" ? "room" : "spot"} on this floor is named ${item.entity_id}: the two act as one.</div>` : nothing}
       ${sel.kind === "receiver" ? html`
         <div class="row">
-          ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1" })}
+          ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1", ...this._find(item) })}
         </div>
         <div class="row">
           ${uiField({ label: `Mount height (${lenUnit(this.hass)})`, type: "number", step: 0.05, min: 0, max: isImperial(this.hass) ? 33 : 10, value: toDisplayLen(item.height, this.hass), onChange: (v) => this._edit("height", v === "" ? "" : fromDisplayLen(v, this.hass)), style: "width: 150px" })}

@@ -2262,7 +2262,7 @@ async def ws_radar_devices(hass, connection, msg):
                 angle = float(st.state) if st else None
             except (TypeError, ValueError):
                 angle = None
-        out.append({"device_id": device_id, "name": spec.get("name"), "model": spec.get("model"),
+        out.append({"device_id": device_id, "name": spec.get("name"), "model": spec.get("model"), "mac": spec.get("mac"),
                     "area_id": spec.get("area_id"), "targets": len(spec.get("targets") or []),
                     "has_z": bool(spec.get("has_z")),
                     "range_m": core.radars_mod.radar_range_m(spec, hass.states.get),

@@ -218,6 +218,7 @@ export function slugLabel(slug) {
 import { html, nothing } from "./lit.js";
 import { distanceColour } from "./sextant-map.js";
 import { scaleBar } from "./sextant-geo.js";
+import { optionMatches } from "./sextant-find.js";
 
 let _haReady = null;
 export function ensureHaComponents() {
@@ -245,25 +246,32 @@ const has = (tag) => !!customElements.get(tag);
 
 /** Text or number field. HA 2026.3+ ships ha-input (a Web Awesome input);
  *  older frontends ship ha-textfield; both emit a composed change event. */
-export function uiField({ label, value, type = "text", step, min, max, placeholder, onChange, disabled = false, style = "", suffix }) {
+export function uiField({ label, value, type = "text", step, min, max, placeholder, onChange, onInput, disabled = false, style = "", suffix }) {
   const v = value == null ? "" : String(value);
+  const typed = (e) => onInput?.(e.target.value);
   if (has("ha-input")) {
     return html`<ha-input .label=${label ?? ""} .value=${v} .type=${type} .step=${step ?? nothing} .min=${min ?? nothing} .max=${max ?? nothing}
         .placeholder=${placeholder ?? ""} ?disabled=${disabled} style=${style} withoutSpinButtons
-        @change=${(e) => onChange?.(e.target.value)}></ha-input>`;
+        @change=${(e) => onChange?.(e.target.value)} @input=${typed}></ha-input>`;
   }
   if (has("ha-textfield")) {
     return html`<ha-textfield .label=${label ?? ""} .value=${v} .type=${type} .step=${step ?? nothing} .min=${min ?? nothing} .max=${max ?? nothing}
         .placeholder=${placeholder ?? ""} .suffix=${suffix ?? nothing} ?disabled=${disabled} style=${style}
-        @change=${(e) => onChange?.(e.target.value)}></ha-textfield>`;
+        @change=${(e) => onChange?.(e.target.value)} @input=${typed}></ha-textfield>`;
   }
   return html`<label class="field" style=${style}>${label ?? ""}<input type=${type} step=${step ?? nothing} min=${min ?? nothing} max=${max ?? nothing}
-        placeholder=${placeholder ?? ""} .value=${v} ?disabled=${disabled} @change=${(e) => onChange?.(e.target.value)}></label>`;
+        placeholder=${placeholder ?? ""} .value=${v} ?disabled=${disabled} @change=${(e) => onChange?.(e.target.value)} @input=${typed}></label>`;
 }
 
-/** Dropdown. options: [{value, label, disabled?}] */
-export function uiSelect({ label, value, options, onChange, disabled = false, style = "" }) {
+/** Dropdown. options: [{value, label, disabled?, find?}]. With `onSearch` it
+ *  gets a Find box in front that narrows the list to options matching `search`
+ *  (see optionMatches); the empty choice and the current one always stay. */
+export function uiSelect({ label, value, options, onChange, disabled = false, style = "", search, onSearch }) {
   const v = value == null ? "" : String(value);
+  if (onSearch) {
+    const shown = options.filter((o) => String(o.value) === "" || String(o.value) === v || optionMatches(o, search));
+    return html`${uiField({ label: "Find", type: "search", value: search, placeholder: "name or MAC", onInput: onSearch, disabled, style: "width: 130px" })}${uiSelect({ label, value, options: shown, onChange, disabled, style })}`;
+  }
   const Sel = customElements.get("ha-select");
   const opts = options.map((o) => ({ value: String(o.value), label: o.label, disabled: !!o.disabled }));
   const fire = (e) => { const nv = e.detail?.value ?? e.target?.value; if (nv != null && String(nv) !== v) onChange?.(String(nv)); };
