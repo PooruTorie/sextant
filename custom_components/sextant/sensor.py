@@ -9,7 +9,7 @@ import logging
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, FIT_ATTRIBUTES, GLOBAL_ENTITY_IDS, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID  # single source of truth (shared with __init__)
+from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, FIT_ATTRIBUTES, GLOBAL_ENTITY_IDS, HABIT_PAUSES_ENTITY_ID, HOLIDAY_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID  # single source of truth (shared with __init__)
 from . import bermuda_source
 
 _LOGGER = logging.getLogger(__name__)
@@ -526,6 +526,21 @@ class SextantCatActivitySensor(SextantPeopleHomeSensor):
         self._attrs = {"day": [], "week": []}
 
 
+class SextantHolidaySensor(SextantPeopleHomeSensor):
+    """new_year (31 December, 1 January), christmas (24-26 December) or none, by the house's day: the
+    cards show their holiday pictures by it."""
+
+    _attr_state_class = None
+    _attr_icon = "mdi:party-popper"
+
+    def __init__(self):
+        super().__init__()
+        self._attr_name = "Holiday"
+        self._attr_unique_id = "sextant_holiday"
+        self.entity_id = HOLIDAY_ENTITY_ID
+        self._attrs = {}
+
+
 class SextantAccuracySensor(SensorEntity):
     # Pushed by the positioning cycle; there is nothing for Home Assistant to poll.
     _attr_should_poll = False
@@ -805,6 +820,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         cats = SextantCatActivitySensor()
         hass.data["sextant_sensors"][CAT_ACTIVITY_ENTITY_ID] = cats
         new_sensors.append(cats)
+    if HOLIDAY_ENTITY_ID not in hass.data["sextant_sensors"]:
+        holiday = SextantHolidaySensor()
+        hass.data["sextant_sensors"][HOLIDAY_ENTITY_ID] = holiday
+        new_sensors.append(holiday)
     for entity in entities:
         ensure_sensors_for_entity(hass, entity, hass.data["sextant_sensors"], new_sensors)
     # A battery sensor already made comes back now, with its last level, not at the tag's next advert:

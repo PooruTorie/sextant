@@ -87,7 +87,7 @@ from .storage import (
     migrate_legacy,
     save_layout,
 )
-from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID
+from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, HABIT_PAUSES_ENTITY_ID, HOLIDAY_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID
 from . import history as history_mod
 from . import habits as habits_mod
 from . import bermuda_source
@@ -6594,6 +6594,8 @@ def _maintain_rooms(hass):
 def _update_room_sensors(hass):
     """Who is in each room (rooms.py), and how many people are home, after the
     things and the people have been placed this cycle."""
+    # First, so a failure below cannot hold the cards' holiday pictures back.
+    update_sextant_sensor_state(hass, HOLIDAY_ENTITY_ID, holiday(datetime.fromtimestamp(time.time(), _local_tz)))
     layout = get_layout(hass)
     layout = layout if isinstance(layout, dict) else {}
     from . import binary_sensor as rooms_platform  # noqa: PLC0415 - the platform imports this module
@@ -6677,9 +6679,15 @@ def _update_room_sensors(hass):
     update_sextant_sensor_state(hass, CAT_ACTIVITY_ENTITY_ID, *_cat_board(hass, layout, now))
 
 
+def holiday(day):
+    """sensor.sextant_holiday's state for a date: new_year on 31 December and 1 January, christmas on 24-26 December, else none."""
+    md = (day.month, day.day)
+    return "new_year" if md in ((12, 31), (1, 1)) else "christmas" if (12, 24) <= md <= (12, 26) else "none"
+
+
 def _cat_board(hass, layout, now):
     """The leaderboard: (the day's leader or "none", {"day", "week": ranked rows}). Cats only, by the
-    name of the person each stands for; one whose collar sends no motion slots shows 0."""
+    name of the person each stands for (each row's person); one whose collar sends no motion slots shows 0."""
     owners = layout.get("thing_owners") or {}
     cats = {}
     for ent, cls in (layout.get("thing_classes") or {}).items():
@@ -6690,6 +6698,7 @@ def _cat_board(hass, layout, now):
     leader = day[0]["name"] if day and day[0].pop("raw") > 0 else "none"
     for row in (*day, *week):
         row.pop("raw", None)
+        row["person"] = owners.get(row["entity"])
     return leader, {"day": day, "week": week, "fast_weight": activity_mod.FAST_WEIGHT}
 
 

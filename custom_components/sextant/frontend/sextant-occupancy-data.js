@@ -473,11 +473,12 @@ export function spotInRoom(spot, room, who) {
 // only forwards what dashboards name would hide them. Ask it for them on each connection; without
 // Strimmer, Home Assistant answers unknown_command, which is ignored.
 export const STRIMMER_WANT = ["*_sextant_*", "person.*"];
-const askedConns = new WeakSet();
-export function askStrimmer(conn) {
-  if (!conn?.sendMessagePromise || askedConns.has(conn)) return;
-  askedConns.add(conn);
-  const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: STRIMMER_WANT }).catch(() => {});
+const asked = new WeakMap();   // connection -> the id lists already asked for on it
+export function askStrimmer(conn, ids = STRIMMER_WANT) {
+  const key = ids.join(","), done = conn && (asked.get(conn) || new Set());
+  if (!conn?.sendMessagePromise || done.has(key)) return;
+  asked.set(conn, done.add(key));
+  const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: ids }).catch(() => {});
   ask();
   conn.addEventListener?.("ready", ask);
 }

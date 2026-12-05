@@ -18,6 +18,8 @@
  *       battery: sensor.meg_sextant_battery               # optional (glance, faces): a badge when 20% or less
  *       steps: sensor.davids_iphone_steps                 # optional (pets: a dog's card): today's steps, top right
  *       pronouns: she                                     # optional (glance, faces): he | she | they; "Eilee's Room" is "Her Room" on her own tile
+ *       christmas_picture: /local/leela-christmas-1.jpg   # optional: the photo on 24-26 December, or in a spot named "...Christmas..."
+ *       new_year_picture: /local/leela-newyear-1.jpg      # optional: the photo on 31 December and 1 January; beats all the others
  *       moving_picture: /local/leela-fast.jpg             # optional: the photo while a motion collar says fast
  *       resting_picture: /local/leela-sleepy.jpg          # optional: the photo while a motion collar says resting
  *       # either key may instead name a Life360 tracker (device_tracker.*): its driving flag, its place or address
@@ -48,9 +50,9 @@
  */
 import { LitElement, html, css, nothing } from "./lit.js";
 import { classIcon } from "./sextant-ui.js";
-import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor, daySpans, dayTrips, tripLine } from "./sextant-where.js";
+import { HOLIDAY, whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor, daySpans, dayTrips, tripLine } from "./sextant-where.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
-import { spotInRoom, trackedPeople, firstName, modeIcon } from "./sextant-occupancy-data.js";
+import { spotInRoom, trackedPeople, firstName, modeIcon, askStrimmer } from "./sextant-occupancy-data.js";
 import "./sextant-history.js";
 
 const SOURCE_ICONS = { ble: "mdi:bluetooth", wifi: "mdi:wifi", gps: "mdi:map-marker-radius" };
@@ -110,6 +112,8 @@ class SextantWhereCard extends LitElement {
   // to 10px, before it ends in "…".
   // shortcut: refits on the next render (a state change or the minute tick), not on a resize.
   updated() {
+    // sensor.sextant_holiday, which dashboards do not name, only for a card with holiday pictures.
+    if (this._config.entities?.some((e) => e?.christmas_picture || e?.new_year_picture)) askStrimmer(this.hass?.connection, [HOLIDAY]);
     if (this._config.layout === "pets") this._fetchDays();
     for (const el of this.renderRoot.querySelectorAll(".cell .room, .fcell .room")) {
       if (!el.clientWidth) continue;  // hidden (another tab, a closed popup): the minute tick fits it once shown
