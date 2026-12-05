@@ -693,7 +693,7 @@ def test_a_room_turns_on_for_a_track_and_off_after_the_hold(tmp_path):
 
 
 def test_a_track_a_pets_tag_claims_keeps_the_people_sensor_off(tmp_path):
-    hass, _ = _hass(tmp_path)
+    hass, states = _hass(tmp_path)
     layout = st.get_layout(hass)
     layout["thing_classes"] = {"willow": "cat", "phone": "phone"}
     run(st.save_layout(hass, layout))
@@ -701,12 +701,18 @@ def test_a_track_a_pets_tag_claims_keeps_the_people_sensor_off(tmp_path):
     office = _rooms(hass)[key]
     people = _RoomSensor()
     hass.data["sextant_room_people"] = {key: people}
+    at = time.time()
     sextant.apitricords = [_thing("willow", (500, 810))]          # the cat on the track
-    _written(hass)
+    _written(hass, at=at)
     assert office.calls[-1][0] is True and office.calls[-1][1]["radar"] == 1, "the room sensor counts the cat"
     assert people.calls[-1][0] is False and "radar" not in people.calls[-1][1]["sources"]
+    states["binary_sensor.t1a"] = state("off")                     # the radar loses her and her fix moves off
+    sextant.apitricords = []
+    _written(hass, at=at + 1.0)
+    assert office.calls[-1][1]["held"] is True and people.calls[-1][0] is False, "a held track keeps its pet claim"
+    states["binary_sensor.t1a"] = state("on")
     sextant.apitricords = [_thing("phone", (500, 810))]           # a person on the track
-    _written(hass)
+    _written(hass, at=at + 2.0)
     assert people.calls[-1][0] is True and "radar" in people.calls[-1][1]["sources"]
 
 
@@ -798,6 +804,14 @@ def test_a_presence_sensor_never_changes_a_count_the_tracks_made_or_a_room_never
     assert radars.presence_rooms({}, {key: False}, {}, 100.0) == {}
     gone = {key: 95.0}
     assert radars.presence_rooms({}, {}, gone, 100.0) == {} and gone == {}   # the room no longer has a sensor
+
+
+def test_a_presence_sensor_beside_only_pets_tracks_adds_a_person():
+    key = ("Office Floor", "Office")
+    cat = {key: {"count": 1, "held": 0, "unknown": 0, "pets": 1}}
+    assert radars.presence_rooms(cat, {key: True}, {}, 100.0)[key] == {"count": 2, "held": 0, "unknown": 0, "pets": 1}
+    both = {key: {"count": 2, "held": 0, "unknown": 1, "pets": 1}}
+    assert radars.presence_rooms(both, {key: True}, {}, 100.0) == both    # a person's track already fills it
 
 
 def test_an_auto_pin_takes_only_the_cycles_since_the_still_period_began(tmp_path):

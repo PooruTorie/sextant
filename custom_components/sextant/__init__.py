@@ -4852,6 +4852,9 @@ def _radar_push(hass, tracks):
 
 # (floor, room) -> when the room's presence sensor last read on (radars.presence_rooms).
 _room_presence_on = {}
+# Track id -> the pet tag that claimed it: a held track keeps it, so a cat walking out of
+# reach does not leave a person behind for the hold.
+_radar_pet_claims = {}
 
 
 async def _radar_cycle(hass, layout, now=None):
@@ -4931,6 +4934,11 @@ async def _radar_cycle(hass, layout, now=None):
                      **({"posture": t["posture"]} if t.get("posture") else {}),
                      **({"held": True} if t["state"] == "held" else {})} for t in untracked],
     })
+    pets = {t["id"]: t["thing"] for t in tracks if t["thing"] and thing_class(layout, t["thing"]) in rooms_mod.PET_CLASSES}
+    pets.update({t["id"]: _radar_pet_claims[t["id"]] for t in tracks
+                 if t["state"] == "held" and not t["thing"] and t["id"] in _radar_pet_claims})
+    _radar_pet_claims.clear()
+    _radar_pet_claims.update(pets)
     by_room = {}
     if _tuning(layout, "mmwave_rooms"):
         for t in counted:
@@ -4939,7 +4947,7 @@ async def _radar_cycle(hass, layout, now=None):
                 seen["count"] += 1
                 seen["held"] += t["state"] == "held"
                 seen["unknown"] += not t["thing"]   # no phone, watch, pet tag or robot accounts for it
-                seen["pets"] += bool(t["thing"]) and thing_class(layout, t["thing"]) in rooms_mod.PET_CLASSES
+                seen["pets"] += t["id"] in pets
         # shortcut: read on the radar's clock, so a room's presence sensor counts only while some radar is placed; give it its own tick if one is wanted without.
         sensors = {(f.get("name"), z.get("entity_id")): getattr(hass.states.get(z["presence_entity"]), "state", None) == "on"
                    for f in layout["floor"] for z in (f.get("zones") or [])
