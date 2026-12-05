@@ -122,7 +122,9 @@ export function whereRows(states, entries, now) {
       id: e.entity, name, pronouns: e.pronouns || null, pet, away, outside, zone: !!zone, moving, place: zone ? null : place,
       // The entry's resting_picture while the collar says still, its moving_picture while fast (or plain moving from a
       // collar that cannot tell fast), else the person's photo: a pet walking about keeps her own face (David, 2026-12-01).
-      picture: (activity && (activity.key === "still" ? e.resting_picture : activity.key === "shake" ? null : e.moving_picture))
+      // Its christmas_picture beats them all while isChristmas.
+      picture: (e.christmas_picture && isChristmas(away ? null : a.spot, now) && e.christmas_picture)
+        || (activity &&(activity.key === "still" ? e.resting_picture : activity.key === "shake" ? null : e.moving_picture))
         || person?.attributes?.entity_picture || null,
       where, room: away || !st || st.state === "unavailable" ? null : outside ? "Outside" : room, spot: away || !st || st.state === "unavailable" ? null : (a.spot || null),
       floor: away ? null : floor,
@@ -265,16 +267,28 @@ export function floorColor(floor, colors = {}) {
   return FLOOR_PALETTE[h % FLOOR_PALETTE.length];
 }
 
-/** The cat leaderboard's rows from sensor.sextant_cat_activity: [{slug, name, points, picture, person}], most first.
- *  span: "day" or "week". A cat's picture is its person.<slug>'s. Empty when the sensor is missing. */
-export function catBoard(states, entity, span = "day") {
+/** The cat leaderboard's rows from sensor.sextant_cat_activity: [{slug, name, points, picture, person, location}], most
+ *  first. span: "day" or "week". A cat's picture is its person.<slug>'s, or christmas[slug] while isChristmas for the
+ *  spot its location sensor names. Empty when the sensor is missing. now is in seconds. */
+export function catBoard(states, entity, span = "day", christmas = {}, now = Date.now() / 1000) {
   const rows = states?.[entity]?.attributes?.[span];
-  return (Array.isArray(rows) ? rows : []).map((r) => ({
-    slug: r.entity, name: r.name || r.entity,
-    points: Number(r.points) || 0,
-    person: `person.${r.entity}`,
-    picture: states?.[`person.${r.entity}`]?.attributes?.entity_picture || null,
-  }));
+  return (Array.isArray(rows) ? rows : []).map((r) => {
+    const location = `sensor.${r.entity}_sextant_pet_location`;
+    return {
+      slug: r.entity, name: r.name || r.entity,
+      points: Number(r.points) || 0,
+      person: `person.${r.entity}`, location,
+      picture: (christmas?.[r.entity] && isChristmas(states?.[location]?.attributes?.spot, now) && christmas[r.entity])
+        || states?.[`person.${r.entity}`]?.attributes?.entity_picture || null,
+    };
+  });
+}
+
+/** Christmas pictures show on 24-26 December (the browser's day) and while the pet is in a spot named for it,
+ *  such as "Morning Room Christmas Tree". now is in seconds. */
+export function isChristmas(spot, now) {
+  const d = new Date(now * 1000);
+  return /christmas/i.test(spot || "") || (d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26);
 }
 
 // What a location sensor reads while Sextant does not know (a restart, a reload).

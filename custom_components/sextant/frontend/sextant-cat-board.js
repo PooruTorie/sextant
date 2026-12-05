@@ -5,6 +5,8 @@
  *   style: podium        # podium: the top three on steps, the rest under them; meter: a level meter per cat
  *   span: day            # day (last 24 hours) or week (last 7 days)
  *   entity: sensor.sextant_cat_activity   # optional
+ *   christmas_pictures:  # optional: a cat's photo on 24-26 December and while it is in a spot named "...Christmas..."
+ *     leela: /local/leela-christmas-1.jpg
  *
  * Resource: /sextant/v/<version>/sextant-cat-board.js (module); see docs/recipes.md.
  * A cat's photo is its person.<slug>'s picture; a cat with no points sleeps.
@@ -31,11 +33,12 @@ class SextantCatBoard extends LitElement {
 
   getCardSize() { return 4; }
 
-  // Only the board's sensor and its cats' person entities (their pictures) change what is drawn.
+  // Only the board's sensor and its cats' person and location entities (their pictures) change what is drawn.
   shouldUpdate(changed) {
     if (!changed.has("hass") || changed.size > 1) return true;
     const was = changed.get("hass")?.states, now = this.hass?.states, e = this._config?.entity;
-    return was?.[e] !== now?.[e] || catBoard(now, e, this._config.span).some((r) => was?.[r.person] !== now?.[r.person]);
+    return was?.[e] !== now?.[e] || this._rows(now).some((r) => was?.[r.person] !== now?.[r.person]
+      || (this._config.christmas_pictures && was?.[r.location] !== now?.[r.location]));
   }
 
   // Strimmer forwards only what dashboards name: ask for the sensor too, since the card's config may leave it out.
@@ -50,6 +53,8 @@ class SextantCatBoard extends LitElement {
       conn.addEventListener?.("ready", ask);
     }
   }
+
+  _rows(states) { return catBoard(states, this._config.entity, this._config.span, this._config.christmas_pictures); }
 
   _more() { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true })); }
 
@@ -84,7 +89,7 @@ class SextantCatBoard extends LitElement {
 
   render() {
     if (!this._config || !this.hass) return nothing;
-    const rows = catBoard(this.hass.states, this._config.entity, this._config.span);
+    const rows = this._rows(this.hass.states);
     const title = this._config.title ?? (this._config.span === "week" ? "Last 7 days" : "Last 24 hours");
     return html`<ha-card tabindex="0" role="button" aria-label="Cat activity" @click=${this._more} @keydown=${this._key}>
       ${title ? html`<div class="title">${title}</div>` : nothing}

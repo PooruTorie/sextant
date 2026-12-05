@@ -364,11 +364,44 @@ test("the cat board reads the activity sensor with each cat's picture", async ()
     "person.leela": { attributes: { entity_picture: "/l.jpg" } },
   };
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity"), [
-    { slug: "leela", name: "Leela", points: 17.6, person: "person.leela", picture: "/l.jpg" },
-    { slug: "fry", name: "Fry", points: 0, person: "person.fry", picture: null },
+    { slug: "leela", name: "Leela", points: 17.6, person: "person.leela", location: "sensor.leela_sextant_pet_location", picture: "/l.jpg" },
+    { slug: "fry", name: "Fry", points: 0, person: "person.fry", location: "sensor.fry_sextant_pet_location", picture: null },
   ]);
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity", "week"), []);
   assert.deepEqual(catBoard({}, "sensor.sextant_cat_activity"), []);
+});
+
+test("Christmas pictures show on 24-26 December and in a spot named for Christmas", async () => {
+  const { catBoard, isChristmas } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const day = (m, d, h = 12) => new Date(2026, m - 1, d, h).getTime() / 1000;   // the browser's own day
+  assert.equal(isChristmas(null, day(12, 23, 23)), false);
+  assert.equal(isChristmas(null, day(12, 24, 0)), true);
+  assert.equal(isChristmas(null, day(12, 26, 23)), true);
+  assert.equal(isChristmas(null, day(12, 27, 0)), false);
+  assert.equal(isChristmas("Morning Room Christmas Tree", day(7, 1)), true);
+  assert.equal(isChristmas("CHRISTMAS corner", day(7, 1)), true);
+  assert.equal(isChristmas("Couch", day(12, 5)), false);
+
+  const states = {
+    "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "leela", points: 3 }, { entity: "fry", points: 1 }] } },
+    "person.leela": { attributes: { entity_picture: "/l.jpg" } },
+    "person.fry": { attributes: { entity_picture: "/f.jpg" } },
+    "sensor.leela_sextant_pet_location": { state: "Morning Room Christmas Tree", attributes: { spot: "Morning Room Christmas Tree" } },
+    "sensor.fry_sextant_pet_location": { state: "Couch", attributes: { spot: "Couch" } },
+  };
+  const xmas = { leela: "/local/leela-christmas-1.jpg", fry: "/local/fry-christmas-1.jpg" };
+  const pics = (now, c = xmas) => catBoard(states, "sensor.sextant_cat_activity", "day", c, now).map((r) => r.picture);
+  assert.deepEqual(pics(day(12, 5)), ["/local/leela-christmas-1.jpg", "/f.jpg"]);   // only Leela is at the tree
+  assert.deepEqual(pics(day(12, 25)), ["/local/leela-christmas-1.jpg", "/local/fry-christmas-1.jpg"]);
+  assert.deepEqual(pics(day(12, 25), {}), ["/l.jpg", "/f.jpg"]);   // no Christmas picture: her own photo
+
+  // The where card: an entry's christmas_picture beats its resting_picture, and not while away.
+  const pet = (attrs) => ({ "sensor.p_sextant_pet_location": { state: "x", attributes: { kind: "spot", activity: "still", ...attrs } } });
+  const entry = [{ entity: "sensor.p_sextant_pet_location", christmas_picture: "/local/p-xmas.jpg", resting_picture: "/local/p-sleepy.jpg" }];
+  assert.equal(whereRows(pet({ spot: "Morning Room Christmas Tree" }), entry, day(12, 5))[0].picture, "/local/p-xmas.jpg");
+  assert.equal(whereRows(pet({ spot: "Couch" }), entry, day(12, 5))[0].picture, "/local/p-sleepy.jpg");
+  assert.equal(whereRows(pet({ spot: "Couch" }), entry, day(12, 24))[0].picture, "/local/p-xmas.jpg");
+  assert.equal(whereRows(pet({ kind: "zone", presence: "away", spot: "Morning Room Christmas Tree" }), entry, day(12, 5))[0].picture, null);
 });
 
 test("daySpans: a dog's day by place, a dash indoors between trips out is one trip", async () => {

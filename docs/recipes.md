@@ -375,6 +375,7 @@ entities:
     pronouns: she                           # optional, glance and faces: he, she or they; a room named after them ("Eilee's Room") reads "Her Room" on their own tile (not with precise: true)
     moving_picture: /local/socks-fast.jpg   # optional: her photo while her motion collar says she is fast (fall, or moving from a collar that cannot tell fast); walking about keeps her own photo
     resting_picture: /local/socks-sleepy.jpg   # optional: her photo while her motion collar says she is resting (the moon)
+    christmas_picture: /local/socks-christmas.jpg   # optional: her photo on 24-26 December (the browser's day) and while she is in a spot whose name has "christmas" in it; beats the two above
 rooms:                 # optional, rooms, rings and glance layouts: shows each room's mode
   - binary_sensor.great_room_sextant_occupancy
 mode_in_pill: true     # optional, rings: the mode icon in the time pill, not a badge
@@ -663,15 +664,22 @@ The cat board card draws it with each cat's photo (its `person.<slug>`
 picture): `style: podium` puts the top three on steps with a crown on the
 winner and the rest under them; `style: meter` gives each cat a level meter
 that runs green, amber, then red, scaled to the leader. A cat with no points
-sleeps. Add the resource `/sextant/v/<version>/sextant-cat-board.js`
-(JavaScript module) and change the version after each update, as for the
-where card. A tap opens the sensor.
+sleeps. Give a cat a `christmas_pictures` photo and the board shows it
+instead on 24, 25 and 26 December (the browser's day) and while that cat is
+in a spot whose name has "christmas" in it, any case, such as a "Morning Room
+Christmas Tree" spot. Put the photos in `www/` beside its others. Add the
+resource `/sextant/v/<version>/sextant-cat-board.js` (JavaScript module) and
+change the version after each update, as for the where card. A tap opens the
+sensor.
 
 ```yaml
 type: custom:sextant-cat-board
 entity: sensor.sextant_cat_activity
 style: podium   # or meter
 span: day       # or week
+christmas_pictures:   # optional: by the cat's slug, as in sensor.<slug>_sextant_pet_location
+  leela: /local/leela-christmas.jpg
+  fry: /local/fry-christmas.jpg
 ```
 
 Or as a markdown table:
