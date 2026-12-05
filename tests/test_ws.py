@@ -61,6 +61,16 @@ def test_layout_get_reports_layout_maps_and_tuning_spec(tmp_path):
     assert result["running_version"] == ws.RUNNING_VERSION
 
 
+def test_layout_get_gives_each_proxy_its_wifi_mac(tmp_path, monkeypatch):
+    """The Edit page's Find box matches a proxy by its Wi-Fi MAC as well as its Bluetooth address."""
+    hass = _hass_with_layout(tmp_path, _layout())
+    monkeypatch.setattr(ws.bermuda_source, "async_get_scanner_directory", lambda h: {
+        "aa:bb:cc:dd:ee:01": {"slug": "hall", "name": "Hall", "address_wifi_mac": "aa:bb:cc:dd:ee:00"}})
+    conn = _Conn()
+    run(ws.ws_layout_get(hass, conn, {"id": 1, "type": "sextant/layout/get"}))
+    assert conn.results[0][1]["scanners"]["aa:bb:cc:dd:ee:01"]["wifi_mac"] == "aa:bb:cc:dd:ee:00"
+
+
 def test_layout_save_validates_then_persists(tmp_path):
     hass = _hass_with_layout(tmp_path)
     conn = _Conn()

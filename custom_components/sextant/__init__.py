@@ -4559,6 +4559,8 @@ def _radar_specs(hass, now=None):
         spec["name"] = (dev.name_by_user or dev.name or device_id) if dev else device_id
         spec["model"] = dev.model if dev else None
         spec["area_id"] = dev.area_id if dev else None
+        # For the Edit page's Find box: names often carry only the MAC's tail.
+        spec["macs"] = sorted(v for kind, v in getattr(dev, "connections", ()) if kind in ("mac", "bluetooth")) if dev else []
         specs[device_id] = spec
     _radar_specs_cache.update(at=now, specs=specs)
     return specs

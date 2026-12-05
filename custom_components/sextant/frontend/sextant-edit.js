@@ -9,6 +9,7 @@
  */
 import { LitElement, html, css, nothing } from "./lit.js";
 import { SextantMap, polygonCentroid, snapToVertex, squareUp, thingHue, radarCalibration } from "./sextant-map.js";
+import { optionMatcher } from "./sextant-find.js";
 import { sharedStyles, widgetStyles, toast, callWS, confirmAsync, fmtNum, fmtLen, uiField, uiSelect, uiSwitch, uiButton, uiIconButton, uiMenu, uiSegmented, proxyName, lenUnit, toDisplayLen, fromDisplayLen, fmtScale, isImperial, THING_CLASSES, CLASS_FAMILIES, mapOverlayStyles, renderScaleBar, uiColour, mapUrlFor } from "./sextant-ui.js";
 import { lostShapes, planKey, freeName, sameName } from "./sextant-shapes.js";
 import { ROOM_STEPS, areaEntities, suggestions, picked, toggled } from "./sextant-room-setup.js";
@@ -100,7 +101,8 @@ class SextantEdit extends LitElement {
     _radarDevices: { state: true },   // devices reporting mmWave target coordinates
     _radarLive: { state: true },      // the selected radar's targets right now
     _calib: { state: true },          // lining the selected radar up: {stage: "freeze" | "place" | "done", ...}
-    _placingAp: { state: true },      // the Wi-Fi tool's access point, waiting for a click
+    _placingAp: { state: true },
+    _apFilter: { state: true },       // the Wi-Fi tool's search box      // the Wi-Fi tool's access point, waiting for a click
     _snapMode: { state: true },       // SNAP_MODES key, kept in localStorage
     _autosave: { state: true },       // save a moment after each change, kept in localStorage
   };
@@ -112,7 +114,9 @@ class SextantEdit extends LitElement {
     this._tool = "select";
     this._selection = null;
     this._placing = null; // scanner address chosen for the next receiver click
+    this._finds = new WeakMap(); // item -> what was typed in its device picker's Find box
     this._proxyFilter = "";
+    this._apFilter = "";
     this._proxyShow = "unplaced"; // proxy picker: unplaced = not placed and heard in the last 15 min; all
     this._placingAp = null; // access point MAC chosen for the next Wi-Fi click
     let snap = "all", autosave = false;
@@ -631,6 +635,11 @@ class SextantEdit extends LitElement {
       <div class="muted small">Applied changes go into the plan; Save keeps them. One spot is a rough answer - do it again from somewhere else to check.</div></div>`;
   }
 
+  /** uiSelect's Find box for this item's device picker; each item keeps its own text. */
+  _find(item) {
+    return { search: this._finds.get(item) || "", onSearch: (q) => { this._finds.set(item, q); this.requestUpdate(); } };
+  }
+
   _renderRadar(item) {
     const devices = this._radarDevices || [];
     const dev = devices.find((d) => d.device_id === item.device_id);
@@ -644,7 +653,7 @@ class SextantEdit extends LitElement {
     const zRef = item.z_ref || (ceiling ? "down" : "up");
     return html`<div class="card">
       <h4>mmWave sensor</h4>
-      <div class="row">${uiSelect({ label: "Device", value: item.device_id || "", options: [{ value: "", label: devices.length ? "pick one" : "no mmWave sensors found" }, ...devices.map((d) => ({ value: d.device_id, label: `${d.name}${d.model ? ` · ${d.model}` : ""}${placed.has(d.device_id) ? " (placed elsewhere)" : ""}` }))], onChange: (v) => { this._edit("device_id", v || null); this._pollRadar(); }, style: "flex: 1" })}</div>
+      <div class="row">${uiSelect({ label: "Device", value: item.device_id || "", options: [{ value: "", label: devices.length ? "pick one" : "no mmWave sensors found" }, ...devices.map((d) => ({ value: d.device_id, find: d.macs, label: `${d.name}${d.model ? ` · ${d.model}` : ""}${placed.has(d.device_id) ? " (placed elsewhere)" : ""}` }))], onChange: (v) => { this._edit("device_id", v || null); this._pollRadar(); }, style: "flex: 1", ...this._find(item) })}</div>
       <div class="row">
         ${uiSelect({ label: "Mounted", value: ceiling ? "ceiling" : "wall", style: "width: 180px",
           options: [{ value: "wall", label: "On the wall" }, { value: "ceiling", label: "On the ceiling" }],
@@ -704,10 +713,12 @@ class SextantEdit extends LitElement {
       ? "The UniFi controller lists no access points."
       : "No access points to place yet. They come from Home Assistant's UniFi Network integration: add it (or wait for it to finish starting), then reload this page."}</div>`;
     const left = aps.filter((a) => !placed.has(a.mac)).length;
+    const hit = optionMatcher(this._apFilter);
     return html`<div class="hint">
+      <input type="search" placeholder="Search access points…" aria-label="Search access points" .value=${this._apFilter || ""} @input=${(e) => { this._apFilter = e.target.value; }}>
       <select aria-label="Access point to place" @change=${(e) => { this._placingAp = e.target.value || null; }}>
         <option value="" ?selected=${!this._placingAp}>Pick an access point, then click the map…</option>
-        ${aps.map((a) => html`<option value=${a.mac} ?selected=${this._placingAp === a.mac} ?disabled=${placed.has(a.mac)}>${a.name}${placed.has(a.mac) ? ` (placed${placed.get(a.mac) !== this.floor ? ` on ${placed.get(a.mac)}` : ""})` : ""}${a.area_id && this.hass?.areas?.[a.area_id] ? ` · ${this.hass.areas[a.area_id].name}` : ""}</option>`)}
+        ${aps.filter((a) => a.mac === this._placingAp || hit({ label: a.name, find: a.mac })).map((a) => html`<option value=${a.mac} ?selected=${this._placingAp === a.mac} ?disabled=${placed.has(a.mac)}>${a.name}${placed.has(a.mac) ? ` (placed${placed.get(a.mac) !== this.floor ? ` on ${placed.get(a.mac)}` : ""})` : ""}${a.area_id && this.hass?.areas?.[a.area_id] ? ` · ${this.hass.areas[a.area_id].name}` : ""}</option>`)}
       </select>
       <span class="muted small">${left ? `${left} of ${aps.length} not placed yet` : `All ${aps.length} placed`}</span></div>`;
   }
@@ -746,7 +757,7 @@ class SextantEdit extends LitElement {
       <h4>Wi-Fi access point</h4>
       <div class="row">${uiSelect({ label: "Access point", value: item.mac || "", style: "flex: 1",
         options: [...(info || !item.mac ? [] : [{ value: item.mac, label: `${item.name || item.mac} (not found in UniFi)` }]),
-          ...aps.map((a) => ({ value: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))],
+          ...aps.map((a) => ({ value: a.mac, find: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))], ...this._find(item),
         onChange: (v) => { const a = aps.find((x) => x.mac === v); if (!a || others.has(v)) return toast(this, "That access point is already on the plan"); this._snapshot(); item.mac = a.mac; item.name = a.name; this._dirty = true; this._map.invalidate(); this.requestUpdate(); } })}</div>
       <div class="small">${info
         ? html`${info.online ? "Online" : html`<span class="warn">Offline</span>`}${info.clients != null ? html` · ${info.clients} client${info.clients === 1 ? "" : "s"} on it now` : nothing}${area ? html` · Home Assistant area ${area.name}` : nothing}`
@@ -1367,6 +1378,7 @@ class SextantEdit extends LitElement {
     this.toggleAttribute("list", listing);
     const scanners = Object.entries(this.data?.scanners || {}).sort((a, b) => (a[1].name || "").localeCompare(b[1].name || ""));
     const placedAddr = new Set((this._draft?.floor || []).flatMap((fl) => (fl.receivers || []).map((r) => r.address)));
+    const proxyHit = optionMatcher(this._proxyFilter);
     return html`
       <div class="modebar">
         ${uiSegmented({ value: listing ? "list" : "map", onChange: (v) => this._setList(v === "list"), options: [{ value: "list", label: "Rooms" }, { value: "map", label: "Map" }] })}
@@ -1415,7 +1427,7 @@ class SextantEdit extends LitElement {
             ${scanners
               .filter(([addr, s]) => addr === this._placing || this._proxyShow === "all"
                 || (!placedAddr.has(addr) && (s.last_seen_age ?? Infinity) < 900))
-              .filter(([addr, s]) => addr === this._placing || `${s.name || ""} ${s.slug || ""} ${s.area || ""} ${addr}`.toLowerCase().includes(this._proxyFilter.trim().toLowerCase()))
+              .filter(([addr, s]) => addr === this._placing || proxyHit({ label: `${s.name || ""} ${s.slug || ""} ${s.area || ""}`, find: [addr, s.wifi_mac] }))
               .sort((a, b) => placedAddr.has(a[0]) - placedAddr.has(b[0])) /* unplaced first; stable, so still by name */
               .map(([addr, s]) => html`<option value=${addr} ?selected=${addr === this._placing} ?disabled=${placedAddr.has(addr)}>${s.name || s.slug}${placedAddr.has(addr) ? " (placed)" : ""}${s.area ? ` · ${s.area}` : ""}</option>`)}
           </select></div>` : nothing}
@@ -1577,7 +1589,7 @@ class SextantEdit extends LitElement {
       ${sel.kind !== "receiver" && sameName(list, item) ? html`<div class="warn small">Another ${sel.kind === "zone" ? "room" : "spot"} on this floor is named ${item.entity_id}: the two act as one.</div>` : nothing}
       ${sel.kind === "receiver" ? html`
         <div class="row">
-          ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1" })}
+          ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, find: s.wifi_mac, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1", ...this._find(item) })}
         </div>
         <div class="row">
           ${uiField({ label: `Mount height (${lenUnit(this.hass)})`, type: "number", step: 0.05, min: 0, max: isImperial(this.hass) ? 33 : 10, value: toDisplayLen(item.height, this.hass), onChange: (v) => this._edit("height", v === "" ? "" : fromDisplayLen(v, this.hass)), style: "width: 150px" })}
