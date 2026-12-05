@@ -498,8 +498,15 @@ def test_a_watch_holds_the_room_while_its_phone_reads_the_next_one():
     pick = lambda things, held, near=near: persons.pick(things, NOW, 120, together_m=5.0, together={}, held=held, near=near)
     room = ("Ground Floor", "Great Room")
     held = pick([phone, watch], room)
-    assert (held["ent"], held["hold_over"], held["zone_raw"]) == ("watch", "phone", "Foyer")   # the exit rules still see the Foyer
-    assert "with" not in held
+    assert (held["ent"], held["hold_over"]) == ("watch", "phone") and "with" not in held
+    # The exit rules still see the phone's rooms, raw fix included.
+    layout = {"floor": [{"name": "Ground Floor", "zones": [{"entity_id": "Foyer", "exit": True}, {"entity_id": "Great Room"}]}]}
+    over = pick([dict(phone, zone="Hall", zone_raw="Foyer"), watch], room, lambda floor, a, b: True)
+    assert over["ent"] == "watch" and persons.held_by_exit(layout, over) and not persons.held_by_exit(layout, watch)
+    # The next cycle holds only a room the two placed them in together, indoors.
+    assert persons.pair_room(held) == room and persons.pair_room(pick([phone, watch], None)) == ("Ground Floor", "Foyer")
+    assert persons.pair_room(watch) is None and persons.pair_room(None) is None
+    assert persons.pair_room({**pick([phone, watch], None), "outside": True}) is None
     assert pick([phone, dict(watch, outside=True)], room)["ent"] == "phone"            # a watch outside holds nothing
     assert pick([phone, watch], room, None)["with"] == "watch"                         # the tuning off
     assert pick([phone, watch], None)["ent"] == "phone"                                # nowhere yet

@@ -5165,6 +5165,8 @@ def _graced(updated, now):
 _presence_published = {}
 # person -> (thing, considered) that last placed them, held through a quiet spell.
 _person_last = {}
+# person -> (floor, room) the phone and watch placed them in last cycle, for together_hold.
+_pair_room = {}
 # When each worn watch and its owner's phone were last together, for persons.pick:
 # {(watch, phone): epoch s}.
 _together = {}
@@ -6385,13 +6387,12 @@ def _update_person_sensors(hass):
                 last_heard = max((t for e, t in heard.items() if e not in gone), default=None)
         why = persons_mod.considered(candidates, now)
         presence = persons_mod.presence_of_things(presences)
-        # together_hold holds only a room the phone and watch placed them in last, and lately: not
-        # one a watch alone named for a cycle, nor one from before a quiet or away spell.
-        last = (_person_last.get(person) or (None,))[0] or {}
-        paired = (last.get("with") or last.get("hold_over")) and isinstance(last.get("updated"), (int, float)) and now - last["updated"] <= stale
+        # together_hold holds only the room the phone and watch placed them in last cycle: not one a
+        # watch alone named, nor one from before a cycle with no pick, or Outside (persons.pair_room).
         best = persons_mod.pick(candidates, now, stale, _tuning(layout, "watch_still_secs"),
                                 _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together,
-                                (last.get("floor"), last.get("zone")) if paired else None, near)
+                                _pair_room.get(person), near)
+        _pair_room[person] = persons_mod.pair_room(best)
         if best is not None:
             _person_last[person] = (best, why)
         elif left_behind:
