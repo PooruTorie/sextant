@@ -299,8 +299,9 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
     ``watch_still`` is the watch_still_secs tuning. ``together_m`` and ``together_wait``
     are the together_m and together_wait_secs tunings, read against each thing's ``at``
     ((x, y) in metres on its floor) with ``together`` as the memory (_phones_beside).
-    ``held`` is (floor, room) where the owner was last placed and ``near(a, b)`` says
-    whether two rooms on one floor are neighbours; both None: the together_hold tuning is off.
+    ``held`` is (floor, room) where the phone and watch last placed the owner, lately, and
+    ``near(floor, a, b)`` says whether two rooms on that floor are neighbours; None: the
+    together_hold tuning is off, or there is no such room to hold.
     """
     fresh = [
         t for t in things
@@ -333,9 +334,12 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
         watch = max(worn, key=seen)
         # The two in neighbouring rooms, the watch where they already were: the phone's fix
         # sits over the wall (together_hold). The watch holds the room until the two agree.
+        # hold_over marks the pick for the next cycle's held; zone_raw keeps the phone's room
+        # for the outside-door rules, which would have seen it without the hold.
         if (held and near and watch.get("zone") != phone.get("zone") and watch.get("floor") == phone.get("floor")
-                and (watch.get("floor"), watch.get("zone")) == tuple(held) and near(watch.get("zone"), phone.get("zone"))):
-            return watch
+                and not watch.get("outside") and not phone.get("outside")
+                and (watch.get("floor"), watch.get("zone")) == tuple(held) and near(watch.get("floor"), watch.get("zone"), phone.get("zone"))):
+            return {**watch, "hold_over": phone["ent"], "zone_raw": phone.get("zone")}
         return {**phone, "with": watch["ent"]}
     # Then a phone in use, in their hand. After the watch: its lock shows up to a minute late.
     if using := [t for t in fresh if t.get("in_use")]:

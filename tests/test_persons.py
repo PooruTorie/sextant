@@ -494,11 +494,13 @@ def test_a_watch_holds_the_room_while_its_phone_reads_the_next_one():
     room the person was in: the watch speaks until the two agree."""
     watch = dict(thing("watch", "watch", zone="Great Room", floor="Ground Floor"), worn=True, at=(3.0, 0.0))
     phone = dict(thing("phone", "phone", still_for=3600, zone="Foyer", floor="Ground Floor"), at=(0.0, 0.0))
-    near = lambda a, b: {a, b} <= {"Great Room", "Foyer"}
+    near = lambda floor, a, b: floor == "Ground Floor" and {a, b} <= {"Great Room", "Foyer"}
     pick = lambda things, held, near=near: persons.pick(things, NOW, 120, together_m=5.0, together={}, held=held, near=near)
     room = ("Ground Floor", "Great Room")
-    assert pick([phone, watch], room)["ent"] == "watch"
-    assert "with" not in pick([phone, watch], room)
+    held = pick([phone, watch], room)
+    assert (held["ent"], held["hold_over"], held["zone_raw"]) == ("watch", "phone", "Foyer")   # the exit rules still see the Foyer
+    assert "with" not in held
+    assert pick([phone, dict(watch, outside=True)], room)["ent"] == "phone"            # a watch outside holds nothing
     assert pick([phone, watch], room, None)["with"] == "watch"                         # the tuning off
     assert pick([phone, watch], None)["ent"] == "phone"                                # nowhere yet
     assert pick([phone, watch], ("Ground Floor", "Foyer"))["ent"] == "phone"           # they were in the phone's room

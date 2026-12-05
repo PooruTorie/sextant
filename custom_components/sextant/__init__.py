@@ -2,7 +2,7 @@ import aiofiles
 import aiofiles.os
 import collections
 import contextlib
-import functools
+import itertools
 import importlib
 import importlib.util
 import sys
@@ -6302,9 +6302,7 @@ def _update_person_sensors(hass):
     home_ssids = {c["ssid"] for c in (view.get("candidates") or {}).values() if c.get("ssid")}
     if _event_visits is None:
         _event_visits, _events_from = dict(_person_visits), now + EVENTS_SETTLE_S
-    # Room neighbours for together_hold, worked out at most once a cycle and only when asked.
-    pairs = functools.cache(lambda: kpi.room_neighbours(layout)["pairs"])
-    near = (lambda a, b: frozenset((a, b)) in pairs()) if _tuning(layout, "together_hold") else None
+    near = (lambda floor, a, b: frozenset((a, b)) in _room_pairs(hass, layout, floor)) if _tuning(layout, "together_hold") else None
     for person, things in by_person.items():
         candidates, heard, presence_by_ent, locked = [], {}, {}, set()
         for ent in things:
@@ -6387,10 +6385,13 @@ def _update_person_sensors(hass):
                 last_heard = max((t for e, t in heard.items() if e not in gone), default=None)
         why = persons_mod.considered(candidates, now)
         presence = persons_mod.presence_of_things(presences)
+        # together_hold holds only a room the phone and watch placed them in last, and lately: not
+        # one a watch alone named for a cycle, nor one from before a quiet or away spell.
         last = (_person_last.get(person) or (None,))[0] or {}
+        paired = (last.get("with") or last.get("hold_over")) and isinstance(last.get("updated"), (int, float)) and now - last["updated"] <= stale
         best = persons_mod.pick(candidates, now, stale, _tuning(layout, "watch_still_secs"),
                                 _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together,
-                                (last.get("floor"), last.get("zone")) if last.get("zone") else None, near)
+                                (last.get("floor"), last.get("zone")) if paired else None, near)
         if best is not None:
             _person_last[person] = (best, why)
         elif left_behind:
@@ -6530,7 +6531,7 @@ def _update_person_sensors(hass):
                     person, now, logged[1], presence, logged[0], _person_visits[person].get("arrived") is not None, wifi_raw, wifi_home,
                     None if last_heard is None else now - last_heard, (gps or {}).get("zone"),
                     (wifi_raw or {}).get("ap_name") or (wifi_raw or {}).get("ap"),
-                    best=(best or {}).get("ent"), held=bool(held), left_behind=sorted(c["ent"] for c in left_behind),
+                    best=(best or {}).get("ent"), hold_over=(best or {}).get("hold_over"), held=bool(held), left_behind=sorted(c["ent"] for c in left_behind),
                     place=_person_places.get(person), gps_src=(gps or {}).get("entity"),
                     # How far GPS strays while they are home: what gps_leave_m can safely be.
                     gps_m=persons_mod.gps_from_home_m(gps, home), gps_acc=(gps or {}).get("accuracy"),
@@ -8160,6 +8161,26 @@ def _inset_m(zone_polys, zone, point, scale):
         return 0.0
     pt = point if isinstance(point, Point) else Point(point[0], point[1])
     return poly.boundary.distance(pt) / scale if poly.covers(pt) else 0.0
+
+
+def _room_pairs(hass, layout, floor_name):
+    """Neighbouring rooms on a floor ({frozenset((a, b))}: outlines within
+    kpi.NEIGHBOUR_REACH_M, drawn as positioning draws them), kept until the layout changes."""
+    cache, version = _zone_poly_cache(hass), get_layout_version(hass)
+    hit = cache.get(("pairs", floor_name))
+    if hit is not None and hit[0] == version:
+        return hit[1]
+    pairs = set()
+    for floor in (layout or {}).get("floor") or []:
+        scale = floor.get("scale")
+        if floor.get("name") != floor_name or not isinstance(scale, (int, float)) or scale <= 0:
+            continue
+        polys = [(z["entity_id"], poly) for z in floor.get("zones") or []
+                 if z.get("entity_id") and not z.get("no_go") and (poly := _zone_polygon(z)) is not None]
+        pairs |= {frozenset((a, b)) for (a, pa), (b, pb) in itertools.combinations(polys, 2)
+                  if pa.distance(pb) <= kpi.NEIGHBOUR_REACH_M * scale}
+    cache[("pairs", floor_name)] = (version, pairs)
+    return pairs
 
 
 def _far_move(zone_polys, a, b, scale):
