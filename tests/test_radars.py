@@ -710,6 +710,7 @@ def test_a_track_a_pets_tag_claims_keeps_the_people_sensor_off(tmp_path):
     sextant.apitricords = []
     _written(hass, at=at + 1.0)
     assert office.calls[-1][1]["held"] is True and people.calls[-1][0] is False, "a held track keeps its pet claim"
+    assert office.calls[-1][1]["unknown"] == 0, "and is not a stranger"
     states["binary_sensor.t1a"] = state("on")
     sextant.apitricords = [_thing("phone", (500, 810))]           # a person on the track
     _written(hass, at=at + 2.0)

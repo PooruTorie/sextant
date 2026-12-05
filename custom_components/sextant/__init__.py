@@ -4926,19 +4926,19 @@ async def _radar_cycle(hass, layout, now=None):
     _radar_frame = {"t": now, "targets": tracks, "claims": claims}
     # Counted: the verified tracks, held ones included. A new one may yet be
     # a reflection, so it is drawn but not counted.
+    pets = {t["id"]: t["thing"] for t in tracks if t["thing"] and thing_class(layout, t["thing"]) in rooms_mod.PET_CLASSES}
+    pets.update({t["id"]: _radar_pet_claims[t["id"]] for t in tracks
+                 if t["state"] == "held" and not t["thing"] and t["id"] in _radar_pet_claims})
+    _radar_pet_claims.clear()
+    _radar_pet_claims.update(pets)
     counted = [t for t in tracks if t["state"] != "new"]
-    untracked = [t for t in counted if not t["thing"]]
+    untracked = [t for t in counted if not t["thing"] and t["id"] not in pets]
     update_sextant_sensor_state(hass, UNTRACKED_ENTITY_ID, len(untracked), {
         "rooms": sorted(set(t["room"] for t in untracked if t.get("room") and t["room"] != "unknown")),
         "targets": [{"room": t.get("room"), "floor": t["floor"], "radar": ", ".join(_radar_names(t)),
                      **({"posture": t["posture"]} if t.get("posture") else {}),
                      **({"held": True} if t["state"] == "held" else {})} for t in untracked],
     })
-    pets = {t["id"]: t["thing"] for t in tracks if t["thing"] and thing_class(layout, t["thing"]) in rooms_mod.PET_CLASSES}
-    pets.update({t["id"]: _radar_pet_claims[t["id"]] for t in tracks
-                 if t["state"] == "held" and not t["thing"] and t["id"] in _radar_pet_claims})
-    _radar_pet_claims.clear()
-    _radar_pet_claims.update(pets)
     by_room = {}
     if _tuning(layout, "mmwave_rooms"):
         for t in counted:
@@ -4946,7 +4946,7 @@ async def _radar_cycle(hass, layout, now=None):
                 seen = by_room.setdefault((t["floor"], t["room"]), {"count": 0, "held": 0, "unknown": 0, "pets": 0})
                 seen["count"] += 1
                 seen["held"] += t["state"] == "held"
-                seen["unknown"] += not t["thing"]   # no phone, watch, pet tag or robot accounts for it
+                seen["unknown"] += not t["thing"] and t["id"] not in pets   # no phone, watch, pet tag or robot accounts for it
                 seen["pets"] += t["id"] in pets
         # shortcut: read on the radar's clock, so a room's presence sensor counts only while some radar is placed; give it its own tick if one is wanted without.
         sensors = {(f.get("name"), z.get("entity_id")): getattr(hass.states.get(z["presence_entity"]), "state", None) == "on"
