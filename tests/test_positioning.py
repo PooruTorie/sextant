@@ -3541,23 +3541,24 @@ def test_a_phone_claimed_away_by_the_proxies_just_after_the_door_shut_was_not_sh
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
     tables = (sextant._shut_in, sextant._let_out, sextant._zone_state)
 
-    def walk(claim_at, heard_until=10.0, dot="Office"):
+    def walk(claim_at, heard_until=10.0, dot="Office", inside_until=0.0):
         for table in tables:
             table.clear()
-        elect = lambda t, **kw: sextant._elect_zone("w", "F", dot, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
-                                                    now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
+        elect = lambda t, z=dot, **kw: sextant._elect_zone("w", "F", z, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
+                                                           now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
         elect(0.0, proxied={"Hall"})
         assert elect(10.0, proxied={"Hall"}) == "Hall" and "w" in sextant._shut_in
         t = 14.0
-        while t < claim_at:   # a cycle every 4 s, heard in the Hall until heard_until
-            assert elect(t, proxied={"Hall"} if t <= heard_until else set()) == "Hall"
+        while t < claim_at:   # a cycle every 4 s: heard in the Hall until heard_until, its dot in it until inside_until
+            assert elect(t, "Hall" if t <= inside_until else dot, proxied={"Hall"} if t <= heard_until else set()) == "Hall"
             t += 4.0
         return elect(claim_at, claim="Office", proxied=set()), elect(claim_at + 4.0)
 
     assert walk(42.0) == ("Office", "Office")                    # just shut, unheard in the Hall for 20 s+: let out
-    assert sextant._let_out["w"] == ("F", "Hall", 5.0)
-    assert walk(42.0, heard_until=30.0) == ("Hall", "Hall")      # one missed cycle is a dropout, not a walk
+    assert sextant._let_out["w"] == ("F", "Hall", 5.0) and "unheard" not in sextant._zone_state["w"]
+    assert walk(42.0, heard_until=30.0) == ("Hall", "Hall")      # a few missed cycles are a dropout, not a walk
     assert walk(42.0, dot="Hall") == ("Hall", "Hall")            # its dot is still in the room
+    assert walk(42.0, inside_until=38.0) == ("Hall", "Hall")     # one noisy fix outside is not a walk
     assert walk(200.0) == ("Hall", "Hall")                       # long after the shutting: a read through the wall
     for table in tables:
         table.clear()

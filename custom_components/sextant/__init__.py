@@ -7894,17 +7894,18 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # Out as the door shut: just shut, the proxies claim an open room and none in its own room hears it.
     # David's watch, 2026-12-05 23:36: walked to the Office, shut its door from the hall and went back
     # to the Kitchen; only Kitchen proxies heard it, and it was held in the Office for 8 minutes.
-    # One missed cycle is a dropout, not a walk: the room's proxies must miss it for DOOR_WALK_UNHEARD_S.
+    # A dropout or one noisy fix is not a walk: every cycle for DOOR_WALK_UNHEARD_S of this shutting,
+    # the room's proxies missed it and its dot was outside.
     unheard = st.get("unheard")
-    if home is None or incumbent != home or home in proxied:
+    if home is None or incumbent != home or home in proxied or instant_zone == home:
         st.pop("unheard", None)
     else:
-        st["unheard"] = (unheard[0] if unheard and now - unheard[1] <= CROSS_GAP_S else now, now)
-    walked_out = (fresh and st.get("unheard") is not None and now - st["unheard"][0] >= DOOR_WALK_UNHEARD_S
-                  and instant_zone != home)
+        st["unheard"] = (unheard[0] if unheard and now - unheard[1] <= CROSS_GAP_S and unheard[2] == shut_at else now, now, shut_at)
+    walked_out = fresh and st.get("unheard") is not None and now - st["unheard"][0] >= DOOR_WALK_UNHEARD_S
     if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and (home is None or walked_out):
         if home is not None:
             _let_out[entity] = _shut_in.pop(entity)   # this shutting does not hold it again
+            st.pop("unheard", None)
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,
                   still_since=None, away_since=None, outvoted_since=None)
