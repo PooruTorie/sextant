@@ -767,3 +767,24 @@ def test_a_presence_sensor_never_changes_a_count_the_tracks_made_or_a_room_never
     assert radars.presence_rooms({}, {key: False}, {}, 100.0) == {}
     gone = {key: 95.0}
     assert radars.presence_rooms({}, {}, gone, 100.0) == {} and gone == {}   # the room no longer has a sensor
+
+
+def test_an_auto_pin_takes_only_the_cycles_since_the_still_period_began(tmp_path):
+    from sextant import truth
+    hass, _ = _hass(tmp_path)
+    now = time.time()
+    buf = truth.Buffer()
+    jobs = [{"floor": "Office Floor", "weighted": ((0.0, 0.0, 5.0, 1.0, 5.0),), "bounds": None, "min_wr": 50.0, "scale": 100.0}]
+    for i in range(12):        # old spot, then five cycles at the new one
+        buf.remember("phone", jobs, {"a": 2.0, "b": 4.0, "c": 2.0}, 1.0, "fused", now=now - 150 + i * 5)
+    for i in range(5):
+        buf.remember("phone", jobs, {"a": 4.0, "b": 2.0, "c": 4.0}, 1.0, "fused", now=now - 80 + i * 15)
+    old, sextant._truth_buffer = sextant._truth_buffer, buf
+    try:
+        sextant._radar_still["phone"] = {"radar": ("r1",), "cords": (500.0, 500.0), "since": now - 90}
+        assert run(sextant._add_auto_pin(hass, "phone", {"floor": "Office Floor", "cords": (500.0, 500.0), "radars": ["r1"], "radar": "r1"}, 100.0, now))
+        mark = run(st.load_truth(hass))["marks"][0]
+        assert len(mark["samples"]) == 5 and all(s["thing_vec"]["a"] == 4.0 for s in mark["samples"])
+    finally:
+        sextant._truth_buffer = old
+        sextant._radar_still.clear()

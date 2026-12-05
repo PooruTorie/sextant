@@ -4844,7 +4844,9 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
 async def _add_auto_pin(hass, ent, target, scale, now):
     """Record an automatic location pin at a radar target. False when there
     are too few recent cycles to pin, or a recent pin is already that close."""
-    samples = _truth_buffer.samples(ent, since=now - truth_mod.DEFAULT_WINDOW_SECS, floor=target["floor"])
+    # Nothing from before the radar saw them settle here, nor from before they moved.
+    since = max(now - truth_mod.DEFAULT_WINDOW_SECS, (_radar_still.get(ent) or {}).get("since", 0.0))
+    samples, _moved = truth_mod.pin_samples(_truth_buffer, ent, target["floor"], since)
     if len(samples) < truth_mod.MIN_SAMPLES:
         return False
     x, y = target["cords"]
