@@ -3243,6 +3243,11 @@ def test_a_thing_shut_in_moves_into_another_shut_room_on_a_long_clear_lead(monke
     sextant._zone_state.clear(), sextant._shut_in.clear()
     got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both, {"Hall"} if i % 2 else set()) for i in range(1, 60)]
     assert got[-1] == "Office" and got[40] == "Hall"   # 120 s of the proxies' hold, then door_leave_secs
+    # Misses bridged for the shut Office give an open room's lead no head start (Codex review, PR 367).
+    sextant._zone_state.clear(), sextant._shut_in.clear()
+    got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both, {"Hall"} if i % 2 else set()) for i in range(1, 13)]
+    got += [proxied(10.0 * i, {"Kitchen": 1.0}, both) for i in range(13, 51)]
+    assert got[-1] == "Hall"
     cat = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0},
            "thing_classes": {"meg": "cat"}}
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"})] + [(10.0 * i, office, both) for i in range(1, 60)], cat)

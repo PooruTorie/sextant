@@ -7857,17 +7857,21 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # fix 100% there, shut in Jack's Room, whose proxy heard it most cycles; each miss restarted this
     # clock and each return cancelled the door's challenge, 104 minutes. Not for an open room: David's
     # watch, shut in the Office 2026-12-04 22:40, read Kitchen through the wall and would leave in 9 min.
+    # (room, since, last cycle, the shut room led for over a miss or None). A run of misses goes on
+    # too: unheard by its own room's proxies while the fix holds the other shut room is no evidence for it.
     behind = out and incumbent == home and lead in closed
     was = st.get("stay_out")
+    if was is not None and (was[0] != incumbent or was[1] < st["since"] or was[3] not in (None, lead)):
+        was = None   # another stay in the room, or misses bridged for another lead
     if not (out and (stay or behind)):
         st.pop("stay_out", None)
     elif not stay:
-        if was is not None and was[0] == incumbent and now - was[2] <= CROSS_GAP_S:
-            st["stay_out"] = (incumbent, was[1], now)
-    elif was is None or was[0] != incumbent or now - was[2] > CROSS_GAP_S:   # unheard meanwhile: a lead from before is not a lead held
-        st["stay_out"] = (incumbent, now, now)
+        if was is not None and now - was[2] <= CROSS_GAP_S:
+            st["stay_out"] = (incumbent, was[1], now, lead)
+    elif was is None or now - was[2] > CROSS_GAP_S:   # unheard meanwhile: a lead from before is not a lead held
+        st["stay_out"] = (incumbent, now, now, None)
     else:
-        st["stay_out"] = (incumbent, was[1], now)
+        st["stay_out"] = (incumbent, was[1], now, was[3])
         if stay_secs > 0 and now - was[1] >= stay_secs:
             stay = False
             st["stay_left"] = (incumbent, now)   # the proxies through the wall may not claim it straight back
