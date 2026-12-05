@@ -5,7 +5,7 @@
  *   style: podium        # podium: the top three on steps, the rest under them; meter: a level meter per cat
  *   span: day            # day (last 24 hours) or week (last 7 days)
  *   entity: sensor.sextant_cat_activity   # optional
- *   christmas_pictures:  # optional: a cat's photo on 24-26 December and while it is in a spot named "...Christmas..."
+ *   christmas_pictures:  # optional, by the cat's person slug: its photo on 24-26 December, or while it is in a spot named "...Christmas..."
  *     leela: /local/leela-christmas-1.jpg
  *
  * Resource: /sextant/v/<version>/sextant-cat-board.js (module); see docs/recipes.md.
@@ -32,6 +32,18 @@ class SextantCatBoard extends LitElement {
   }
 
   getCardSize() { return 4; }
+
+  // shouldUpdate ignores the clock, so look each minute for a new day: Christmas pictures start and stop at midnight.
+  connectedCallback() {
+    super.connectedCallback();
+    this._day = new Date().toDateString();
+    this._tick = setInterval(() => {
+      const day = new Date().toDateString();
+      if (day !== this._day) { this._day = day; if (this._config?.christmas_pictures) this.requestUpdate(); }
+    }, 60_000);
+  }
+
+  disconnectedCallback() { clearInterval(this._tick); super.disconnectedCallback(); }
 
   // Only the board's sensor and its cats' person and location entities (their pictures) change what is drawn.
   shouldUpdate(changed) {

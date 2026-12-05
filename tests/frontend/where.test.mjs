@@ -394,6 +394,15 @@ test("Christmas pictures show on 24-26 December and in a spot named for Christma
   assert.deepEqual(pics(day(12, 5)), ["/local/leela-christmas-1.jpg", "/f.jpg"]);   // only Leela is at the tree
   assert.deepEqual(pics(day(12, 25)), ["/local/leela-christmas-1.jpg", "/local/fry-christmas-1.jpg"]);
   assert.deepEqual(pics(day(12, 25), {}), ["/l.jpg", "/f.jpg"]);   // no Christmas picture: her own photo
+  // The map goes by the person's slug when the collar has another name; an inherited key is no picture.
+  const tagged = { ...states, "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "leela_tag", person: "person.leela", points: 3 }] } } };
+  assert.deepEqual(catBoard(tagged, "sensor.sextant_cat_activity", "day", xmas, day(12, 5)).map((r) => [r.slug, r.picture]),
+    [["leela", "/local/leela-christmas-1.jpg"]]);
+  assert.deepEqual(catBoard({ ...states, "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "constructor" }] } } },
+    "sensor.sextant_cat_activity", "day", {}, day(12, 25)).map((r) => r.picture), [null]);
+  // An unavailable sensor that kept the tree spot is no Christmas, the date still is.
+  const gone = { ...states, "sensor.leela_sextant_pet_location": { state: "unavailable", attributes: { spot: "Morning Room Christmas Tree" } } };
+  assert.deepEqual(catBoard(gone, "sensor.sextant_cat_activity", "day", xmas, day(12, 5)).map((r) => r.picture), ["/l.jpg", "/f.jpg"]);
 
   // The where card: an entry's christmas_picture beats its resting_picture, and not while away.
   const pet = (attrs) => ({ "sensor.p_sextant_pet_location": { state: "x", attributes: { kind: "spot", activity: "still", ...attrs } } });
@@ -402,6 +411,9 @@ test("Christmas pictures show on 24-26 December and in a spot named for Christma
   assert.equal(whereRows(pet({ spot: "Couch" }), entry, day(12, 5))[0].picture, "/local/p-sleepy.jpg");
   assert.equal(whereRows(pet({ spot: "Couch" }), entry, day(12, 24))[0].picture, "/local/p-xmas.jpg");
   assert.equal(whereRows(pet({ kind: "zone", presence: "away", spot: "Morning Room Christmas Tree" }), entry, day(12, 5))[0].picture, null);
+  assert.equal(whereRows(pet({ kind: "zone", presence: "away" }), entry, day(12, 25))[0].picture, "/local/p-xmas.jpg");   // the date: away too
+  const stale = { "sensor.p_sextant_pet_location": { state: "unavailable", attributes: { spot: "Morning Room Christmas Tree" } } };
+  assert.notEqual(whereRows(stale, entry, day(12, 5))[0].picture, "/local/p-xmas.jpg");
 });
 
 test("daySpans: a dog's day by place, a dash indoors between trips out is one trip", async () => {

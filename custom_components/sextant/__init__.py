@@ -6679,7 +6679,7 @@ def _update_room_sensors(hass):
 
 def _cat_board(hass, layout, now):
     """The leaderboard: (the day's leader or "none", {"day", "week": ranked rows}). Cats only, by the
-    name of the person each stands for; one whose collar sends no motion slots shows 0."""
+    name of the person each stands for (each row's person); one whose collar sends no motion slots shows 0."""
     owners = layout.get("thing_owners") or {}
     cats = {}
     for ent, cls in (layout.get("thing_classes") or {}).items():
@@ -6690,6 +6690,7 @@ def _cat_board(hass, layout, now):
     leader = day[0]["name"] if day and day[0].pop("raw") > 0 else "none"
     for row in (*day, *week):
         row.pop("raw", None)
+        row["person"] = owners.get(row["entity"])
     return leader, {"day": day, "week": week, "fast_weight": activity_mod.FAST_WEIGHT}
 
 

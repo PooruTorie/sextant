@@ -123,7 +123,7 @@ export function whereRows(states, entries, now) {
       // The entry's resting_picture while the collar says still, its moving_picture while fast (or plain moving from a
       // collar that cannot tell fast), else the person's photo: a pet walking about keeps her own face (David, 2026-12-01).
       // Its christmas_picture beats them all while isChristmas.
-      picture: (e.christmas_picture && isChristmas(away ? null : a.spot, now) && e.christmas_picture)
+      picture: (e.christmas_picture && isChristmas(away ? null : heardSpot(st), now) && e.christmas_picture)
         || (activity &&(activity.key === "still" ? e.resting_picture : activity.key === "shake" ? null : e.moving_picture))
         || person?.attributes?.entity_picture || null,
       where, room: away || !st || st.state === "unavailable" ? null : outside ? "Outside" : room, spot: away || !st || st.state === "unavailable" ? null : (a.spot || null),
@@ -268,28 +268,34 @@ export function floorColor(floor, colors = {}) {
 }
 
 /** The cat leaderboard's rows from sensor.sextant_cat_activity: [{slug, name, points, picture, person, location}], most
- *  first. span: "day" or "week". A cat's picture is its person.<slug>'s, or christmas[slug] while isChristmas for the
- *  spot its location sensor names. Empty when the sensor is missing. now is in seconds. */
+ *  first. span: "day" or "week". A row names its collar (entity) and the person the cat is (person); slug is the
+ *  person's. A cat's picture is its person's, or christmas[slug] while isChristmas for the spot its location sensor
+ *  names. Empty when the sensor is missing. now is in seconds. */
 export function catBoard(states, entity, span = "day", christmas = {}, now = Date.now() / 1000) {
   const rows = states?.[entity]?.attributes?.[span];
   return (Array.isArray(rows) ? rows : []).map((r) => {
-    const location = `sensor.${r.entity}_sextant_pet_location`;
+    const person = r.person || `person.${r.entity}`, slug = person.split(".")[1];
+    const location = `sensor.${slug}_sextant_pet_location`;
+    const xmas = christmas && Object.hasOwn(christmas, slug) && typeof christmas[slug] === "string" ? christmas[slug] : null;
     return {
-      slug: r.entity, name: r.name || r.entity,
+      slug, name: r.name || r.entity,
       points: Number(r.points) || 0,
-      person: `person.${r.entity}`, location,
-      picture: (christmas?.[r.entity] && isChristmas(states?.[location]?.attributes?.spot, now) && christmas[r.entity])
-        || states?.[`person.${r.entity}`]?.attributes?.entity_picture || null,
+      person, location,
+      picture: (xmas && isChristmas(heardSpot(states?.[location]), now) && xmas)
+        || states?.[person]?.attributes?.entity_picture || null,
     };
   });
 }
 
-/** Christmas pictures show on 24-26 December (the browser's day) and while the pet is in a spot named for it,
- *  such as "Morning Room Christmas Tree". now is in seconds. */
+/** Christmas pictures show on 24-26 December (the browser's day), or whenever the pet is in a spot named for it,
+ *  such as "Morning Room Christmas Tree" (a held last-known spot counts). now is in seconds. */
 export function isChristmas(spot, now) {
   const d = new Date(now * 1000);
   return /christmas/i.test(spot || "") || (d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26);
 }
+
+// A location sensor's spot while it places the pet at home: none while unknown, unavailable or away (it may keep the last one).
+const heardSpot = (st) => (st && !UNSURE.has(st.state) && st.state !== "away" && st.attributes?.presence !== "away" ? st.attributes?.spot : null);
 
 // What a location sensor reads while Sextant does not know (a restart, a reload).
 const UNSURE = new Set(["unknown", "unavailable", ""]);
