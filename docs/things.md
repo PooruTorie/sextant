@@ -121,7 +121,10 @@ proxies hear a phone, so its room holds steadier than the watch's. Once the two
 have been further apart for 15 seconds (`together_wait_secs`) the phone was left
 behind and the watch places you. A phone left within 5 m of where you sit in
 the next room still places you in its own room; set `together_m` to 0 if that
-happens to you often. While the two place you together, both have a
+happens to you often. When the phone and the watch name rooms next to each
+other and the watch's is the room you were already in, the watch keeps you
+there until the two agree (`together_hold`): a phone fix just over the wall
+would otherwise move you to and fro. While the two place you together, both have a
 combined-shapes badge on the [Live](live.md) page and your `with` attribute
 names the watch. The rules above, and the charger sensor below,
 decide only while the lock state is unknown: no Private BLE tracker for the

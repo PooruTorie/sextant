@@ -2,6 +2,7 @@ import aiofiles
 import aiofiles.os
 import collections
 import contextlib
+import itertools
 import importlib
 import importlib.util
 import sys
@@ -1114,6 +1115,10 @@ TUNING_SPEC = {
     # ...until the two have been further apart for this long: the phone was
     # left behind, and the watch speaks.
     "together_wait_secs": (15.0, float, 0.0, 600.0),
+    # ...but while the phone and that watch name neighbouring rooms and the watch's
+    # is the room they were in, the watch speaks: a phone fix just over the wall
+    # moved people sitting near it to and fro. They move once the two agree.
+    "together_hold": (True, bool),
     # A Wi-Fi tracker reading home must stand this long before it starts a
     # visit for someone BLE has lost (persons.wifi_gate): a router holds a
     # client minutes after it left, which made false arrivals. 0 = off.
@@ -5160,6 +5165,8 @@ def _graced(updated, now):
 _presence_published = {}
 # person -> (thing, considered) that last placed them, held through a quiet spell.
 _person_last = {}
+# person -> (floor, room) the phone and watch placed them in last cycle, for together_hold.
+_pair_room = {}
 # When each worn watch and its owner's phone were last together, for persons.pick:
 # {(watch, phone): epoch s}.
 _together = {}
@@ -6297,6 +6304,7 @@ def _update_person_sensors(hass):
     home_ssids = {c["ssid"] for c in (view.get("candidates") or {}).values() if c.get("ssid")}
     if _event_visits is None:
         _event_visits, _events_from = dict(_person_visits), now + EVENTS_SETTLE_S
+    near = (lambda floor, a, b: frozenset((a, b)) in _room_pairs(hass, layout, floor)) if _tuning(layout, "together_hold") else None
     for person, things in by_person.items():
         candidates, heard, presence_by_ent, locked = [], {}, {}, set()
         for ent in things:
@@ -6379,8 +6387,12 @@ def _update_person_sensors(hass):
                 last_heard = max((t for e, t in heard.items() if e not in gone), default=None)
         why = persons_mod.considered(candidates, now)
         presence = persons_mod.presence_of_things(presences)
+        # together_hold holds only the room the phone and watch placed them in last cycle: not one a
+        # watch alone named, nor one from before a cycle with no pick, or Outside (persons.pair_room).
         best = persons_mod.pick(candidates, now, stale, _tuning(layout, "watch_still_secs"),
-                                _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together)
+                                _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together,
+                                _pair_room.get(person), near)
+        _pair_room[person] = persons_mod.pair_room(best)
         if best is not None:
             _person_last[person] = (best, why)
         elif left_behind:
@@ -6520,7 +6532,7 @@ def _update_person_sensors(hass):
                     person, now, logged[1], presence, logged[0], _person_visits[person].get("arrived") is not None, wifi_raw, wifi_home,
                     None if last_heard is None else now - last_heard, (gps or {}).get("zone"),
                     (wifi_raw or {}).get("ap_name") or (wifi_raw or {}).get("ap"),
-                    best=(best or {}).get("ent"), held=bool(held), left_behind=sorted(c["ent"] for c in left_behind),
+                    best=(best or {}).get("ent"), hold_over=(best or {}).get("hold_over"), held=bool(held), left_behind=sorted(c["ent"] for c in left_behind),
                     place=_person_places.get(person), gps_src=(gps or {}).get("entity"),
                     # How far GPS strays while they are home: what gps_leave_m can safely be.
                     gps_m=persons_mod.gps_from_home_m(gps, home), gps_acc=(gps or {}).get("accuracy"),
@@ -8150,6 +8162,26 @@ def _inset_m(zone_polys, zone, point, scale):
         return 0.0
     pt = point if isinstance(point, Point) else Point(point[0], point[1])
     return poly.boundary.distance(pt) / scale if poly.covers(pt) else 0.0
+
+
+def _room_pairs(hass, layout, floor_name):
+    """Neighbouring rooms on a floor ({frozenset((a, b))}: outlines within
+    kpi.NEIGHBOUR_REACH_M, drawn as positioning draws them), kept until the layout changes."""
+    cache, version = _zone_poly_cache(hass), get_layout_version(hass)
+    hit = cache.get(("pairs", floor_name))
+    if hit is not None and hit[0] == version:
+        return hit[1]
+    pairs = set()
+    for floor in (layout or {}).get("floor") or []:
+        scale = floor.get("scale")
+        if floor.get("name") != floor_name or not isinstance(scale, (int, float)) or scale <= 0:
+            continue
+        polys = [(z["entity_id"], poly) for z in floor.get("zones") or []
+                 if z.get("entity_id") and not z.get("no_go") and (poly := _zone_polygon(z)) is not None]
+        pairs |= {frozenset((a, b)) for (a, pa), (b, pb) in itertools.combinations(polys, 2)
+                  if pa.distance(pb) <= kpi.NEIGHBOUR_REACH_M * scale}
+    cache[("pairs", floor_name)] = (version, pairs)
+    return pairs
 
 
 def _far_move(zone_polys, a, b, scale):

@@ -14,7 +14,8 @@ hour does not; the watch that just crossed the room does. So:
    A watch that says it is worn and unlocked beats all of this, and one that
    says it is locked takes no part (watch_adverts.worn_now); the rules here
    and below guess only for a watch whose lock state is unknown. Their phone
-   speaks in its place while the two are together (_phones_beside). Next, an
+   speaks in its place while the two are together (_phones_beside), unless the
+   two name neighbouring rooms and the watch's is the one they were in. Next, an
    iPhone that says it is in use is in its owner's hand (watch_adverts.in_use_now).
 3. When nothing is on the move, the thing that arrived where it is most
    recently wins: the phone that came downstairs this morning, not the
@@ -287,7 +288,8 @@ def _phones_beside(watches, things, now, radius_m, wait, together):
 
 
 def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
-         together_m: float = 0.0, together_wait: float = 0.0, together: dict | None = None):
+         together_m: float = 0.0, together_wait: float = 0.0, together: dict | None = None,
+         held=None, near=None):
     """The thing that speaks for its owner now, or None.
 
     ``things`` are dicts: ent, cls, updated (epoch s),
@@ -297,6 +299,9 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
     ``watch_still`` is the watch_still_secs tuning. ``together_m`` and ``together_wait``
     are the together_m and together_wait_secs tunings, read against each thing's ``at``
     ((x, y) in metres on its floor) with ``together`` as the memory (_phones_beside).
+    ``held`` is pair_room of the last cycle's pick, and
+    ``near(floor, a, b)`` says whether two rooms on that floor are neighbours; None: the
+    together_hold tuning is off, or there is no such room to hold.
     """
     fresh = [
         t for t in things
@@ -326,7 +331,16 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
         # The watch proves they are here, the phone says where: name the watch it was last beside ("with").
         # A time ahead of now (the clock was set back) is no sighting, as in _phones_beside.
         seen = lambda w: s if (s := together.get((w.get("ent"), phone.get("ent")), 0)) <= now else 0
-        return {**phone, "with": max(worn, key=seen)["ent"]}
+        watch = max(worn, key=seen)
+        # The two in neighbouring rooms, the watch where they already were: the phone's fix
+        # sits over the wall (together_hold). The watch holds the room until the two agree.
+        # hold_over marks the pick for the next cycle (pair_room); over_rooms keeps the phone's
+        # rooms for the outside-door rules, which would have seen them without the hold.
+        if (held and near and watch.get("zone") != phone.get("zone") and watch.get("floor") == phone.get("floor")
+                and not watch.get("outside") and not phone.get("outside")
+                and (watch.get("floor"), watch.get("zone")) == tuple(held) and near(watch.get("floor"), watch.get("zone"), phone.get("zone"))):
+            return {**watch, "hold_over": phone["ent"], "over_rooms": (phone.get("zone"), phone.get("zone_raw"))}
+        return {**phone, "with": watch["ent"]}
     # Then a phone in use, in their hand. After the watch: its lock shows up to a minute late.
     if using := [t for t in fresh if t.get("in_use")]:
         return min(using, key=key)
@@ -575,6 +589,19 @@ def exit_doors(layout) -> set[str]:
     return {z["exit_door"] for _, z in _exit_zones(layout) if isinstance(z.get("exit_door"), str) and z["exit_door"]}
 
 
+def pair_room(best):
+    """(floor, room) that together_hold may hold next cycle: where the phone and watch
+    placed them together this cycle, indoors. None for any other pick, or none."""
+    if best and (best.get("with") or best.get("hold_over")) and not best.get("outside") and best.get("zone"):
+        return best.get("floor"), best.get("zone")
+    return None
+
+
+def _held_rooms(held):
+    """A held place's room, the room its last fix fell in, and the phone's rooms a watch held against."""
+    return (held.get("zone"), held.get("zone_raw"), *(held.get("over_rooms") or ()))
+
+
 def door_backs_exit(layout, held, opened, last_heard, window) -> bool:
     """Whether the doors allow that someone quiet at an outside door went out:
     an outside door was open within ``window`` seconds of when they were last
@@ -582,15 +609,16 @@ def door_backs_exit(layout, held, opened, last_heard, window) -> bool:
     the held room's: they are held in the Foyer and out by the laundry door.
     True when it cannot be told: the room's own door has no sensor, or window is 0."""
     rooms = [z for floor, z in _exit_zones(layout)
-             if floor == held.get("floor") and z.get("entity_id") in (held.get("zone"), held.get("zone_raw"))]
+             if floor == held.get("floor") and z.get("entity_id") in _held_rooms(held)]
     if window <= 0 or any(not z.get("exit_door") for z in rooms):
         return True
     return any(abs(opened[d] - last_heard) <= window for d in exit_doors(layout) if d in opened)
 
 
 def held_by_exit(layout, held) -> bool:
-    """Whether a held place is at an outside door: its room, or the room its last fix fell in."""
-    return any(has_exit(layout, held.get("floor"), z) for z in (held.get("zone"), held.get("zone_raw")))
+    """Whether a held place is at an outside door: its room, the room its last fix fell in,
+    or the phone's room its watch held against (together_hold)."""
+    return any(has_exit(layout, held.get("floor"), z) for z in _held_rooms(held))
 
 
 def presence_of_things(presences) -> str:

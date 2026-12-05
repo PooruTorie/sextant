@@ -255,3 +255,24 @@ def test_floor_zones_know_each_rooms_door(tmp_path):
     layout["floor"][0]["zones"][0]["door"] = "binary_sensor.kitchen_door"
     zones = sextant._floor_zone_polygons(make_hass(tmp_path), _new_global_data(layout), "pet", "Ground Floor")
     assert zones.doors == {"Kitchen": "binary_sensor.kitchen_door"}
+
+
+def test_room_pairs_are_per_floor_drawn_as_positioning_draws_them_and_follow_a_save(tmp_path):
+    """together_hold's neighbour test: a legacy rectangle in scan order is a room, not a bow
+    tie; the same names on another floor count only there; a saved edit is read again."""
+    hass = make_hass(tmp_path)
+    room = lambda name, x0, order=(0, 1, 2, 3): {"entity_id": name, "cords": [
+        [{"x": x0, "y": 0}, {"x": x0 + 400, "y": 0}, {"x": x0 + 400, "y": 400}, {"x": x0, "y": 400}][i] for i in order]}
+    # The Hall is 2.1 m above the Kitchen's top edge: 2.76 m from either corner of a bow tie.
+    hall = {"entity_id": "Hall", "poly": True, "cords": [{"x": 180, "y": -400}, {"x": 220, "y": -400}, {"x": 220, "y": -210}, {"x": 180, "y": -210}]}
+    layout = lambda gap: {"floor": [
+        {"name": "Ground Floor", "scale": 100.0, "zones": [room("Kitchen", 0, (0, 2, 1, 3)), hall]},
+        {"name": "Second Floor", "scale": 100.0, "zones": [room("Kitchen", 0), room("Hall", 400 + gap)]}]}
+    run = __import__("asyncio").new_event_loop().run_until_complete
+    run(st.save_layout(hass, layout(1000)))
+    ground = sextant._room_pairs(hass, layout(1000), "Ground Floor")
+    assert ground == {frozenset(("Kitchen", "Hall"))}            # 2.1 m apart
+    assert sextant._room_pairs(hass, layout(1000), "Ground Floor") is ground
+    assert sextant._room_pairs(hass, layout(1000), "Second Floor") == set()   # 10 m apart there
+    run(st.save_layout(hass, layout(100)))
+    assert sextant._room_pairs(hass, layout(100), "Second Floor") == {frozenset(("Kitchen", "Hall"))}
