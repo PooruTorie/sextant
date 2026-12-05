@@ -7817,6 +7817,13 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                 st["circle_left"] = (incumbent, now)
     else:
         st.pop("circle_out", None)
+    # Anchored on a proxy in its own room: no claim takes it out, at any inset (the inset guards moving
+    # in through a wall, not staying). While anchored that proxy is the nearest, so a claim elsewhere means
+    # it missed a few adverts: Michelle's watch, 2026-12-05 12:25, 0.7 m from a Great Room light that
+    # went unheard 15 s, was claimed into the Kitchen by a proxy 1.9 m off.
+    if (claim is not None and anchor_point is not None and incumbent is not None
+            and any(zid == incumbent and p.covers(anchor_point) for zid, p, _b, no_go in zone_polys if not no_go)):
+        claim = None
     if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and home is None:
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,

@@ -3830,6 +3830,7 @@ def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
     for t in range(0, 65, 5):
         assert elect(200, t) == "Kitchen"                                    # locked by now
     assert elect(200, 70, claim="Den", closed={"Den"}) == "Kitchen"          # not through a shut door
+    assert elect(200, 72, claim="Den", anchor_point=Point(390, 200)) == "Kitchen"   # anchored on a Kitchen proxy, 0.1 m in: it missed a few adverts
     assert elect(200, 75, claim="Den") == "Den"                              # the fix is still mid-Kitchen
     for t in range(80, 195, 5):
         assert elect(200, t, proxied={"Den"}) == "Den"                       # a Den proxy hears it: the fix alone moves nothing ...
