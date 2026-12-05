@@ -87,7 +87,7 @@ from .storage import (
     migrate_legacy,
     save_layout,
 )
-from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID
+from .const import ACCURACY_ENTITY_ID, CAT_ACTIVITY_ENTITY_ID, HABIT_PAUSES_ENTITY_ID, HOLIDAY_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, UNTRACKED_ENTITY_ID
 from . import history as history_mod
 from . import habits as habits_mod
 from . import bermuda_source
@@ -6675,6 +6675,13 @@ def _update_room_sensors(hass):
     update_sextant_sensor_state(hass, HABIT_PAUSES_ENTITY_ID, len(pauses),
                                 {"pauses": pauses, "until": pauses[-1]["until"] if pauses else None})
     update_sextant_sensor_state(hass, CAT_ACTIVITY_ENTITY_ID, *_cat_board(hass, layout, now))
+    update_sextant_sensor_state(hass, HOLIDAY_ENTITY_ID, holiday(datetime.fromtimestamp(now, _local_tz)))
+
+
+def holiday(day):
+    """sensor.sextant_holiday's state for a date: new_year on 31 December and 1 January, christmas on 24-26 December, else none."""
+    md = (day.month, day.day)
+    return "new_year" if md in ((12, 31), (1, 1)) else "christmas" if (12, 24) <= md <= (12, 26) else "none"
 
 
 def _cat_board(hass, layout, now):

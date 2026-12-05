@@ -54,3 +54,10 @@ def test_the_board_ranks_cats_by_their_persons_names(monkeypatch):
     assert [r["person"] for r in attrs["week"]] == ["person.leela", "person.willow", None]
     monkeypatch.setattr(sextant, "_cat_activity", {})
     assert sextant._cat_board(hass, layout, 1000.0)[0] == "none"
+
+
+def test_the_holiday_sensor_names_new_year_and_christmas():
+    from datetime import date
+    assert [sextant.holiday(date(y, m, d)) for y, m, d in ((2026, 12, 23), (2026, 12, 24), (2026, 12, 26), (2026, 12, 27),
+                                                            (2026, 12, 31), (2027, 1, 1), (2027, 1, 2))] == \
+        ["none", "christmas", "christmas", "none", "new_year", "new_year", "none"]

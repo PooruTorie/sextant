@@ -7,12 +7,14 @@
  *   entity: sensor.sextant_cat_activity   # optional
  *   christmas_pictures:  # optional, by the cat's person slug: its photo on 24-26 December, or while it is in a spot named "...Christmas..."
  *     leela: /local/leela-christmas-1.jpg
+ *   new_year_pictures:   # optional, the same way: its photo on 31 December and 1 January, beating all the others
+ *     leela: /local/leela-newyear-1.jpg
  *
  * Resource: /sextant/v/<version>/sextant-cat-board.js (module); see docs/recipes.md.
  * A cat's photo is its person.<slug>'s picture; a cat with no points sleeps.
  */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { catBoard } from "./sextant-where.js";
+import { catBoard, HOLIDAY } from "./sextant-where.js";
 import { askStrimmer } from "./sextant-occupancy-data.js";
 
 const STYLES = ["podium", "meter"];
@@ -33,23 +35,11 @@ class SextantCatBoard extends LitElement {
 
   getCardSize() { return 4; }
 
-  // shouldUpdate ignores the clock, so look each minute for a new day: Christmas pictures start and stop at midnight.
-  connectedCallback() {
-    super.connectedCallback();
-    this._day = new Date().toDateString();
-    this._tick = setInterval(() => {
-      const day = new Date().toDateString();
-      if (day !== this._day) { this._day = day; if (this._config?.christmas_pictures) this.requestUpdate(); }
-    }, 60_000);
-  }
-
-  disconnectedCallback() { clearInterval(this._tick); super.disconnectedCallback(); }
-
-  // Only the board's sensor and its cats' person and location entities (their pictures) change what is drawn.
+  // Only the board's sensor, the holiday sensor and its cats' person and location entities (their pictures) change what is drawn.
   shouldUpdate(changed) {
     if (!changed.has("hass") || changed.size > 1) return true;
     const was = changed.get("hass")?.states, now = this.hass?.states, e = this._config?.entity;
-    return was?.[e] !== now?.[e] || this._rows(now).some((r) => was?.[r.person] !== now?.[r.person]
+    return was?.[e] !== now?.[e] || was?.[HOLIDAY] !== now?.[HOLIDAY] || this._rows(now).some((r) => was?.[r.person] !== now?.[r.person]
       || (this._config.christmas_pictures && was?.[r.location] !== now?.[r.location]));
   }
 
@@ -66,7 +56,9 @@ class SextantCatBoard extends LitElement {
     }
   }
 
-  _rows(states) { return catBoard(states, this._config.entity, this._config.span, this._config.christmas_pictures); }
+  _rows(states) {
+    return catBoard(states, this._config.entity, this._config.span, { christmas: this._config.christmas_pictures, new_year: this._config.new_year_pictures });
+  }
 
   _more() { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true })); }
 

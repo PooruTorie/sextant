@@ -472,7 +472,7 @@ export function spotInRoom(spot, room, who) {
 // The pages read Sextant's entities straight from hass.states, so a trimming proxy (Strimmer) that
 // only forwards what dashboards name would hide them. Ask it for them on each connection; without
 // Strimmer, Home Assistant answers unknown_command, which is ignored.
-export const STRIMMER_WANT = ["*_sextant_*", "person.*"];
+export const STRIMMER_WANT = ["*_sextant_*", "person.*", "sensor.sextant_holiday"];
 const askedConns = new WeakSet();
 export function askStrimmer(conn) {
   if (!conn?.sendMessagePromise || askedConns.has(conn)) return;
