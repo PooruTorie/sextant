@@ -107,7 +107,7 @@ test("the strip folds same-class pets on a floor, people stay single", () => {
 test("Strimmer: the model reads only the entities the config names", () => {
   // Behind Strimmer a dashboard gets just the entity ids its config names; an id the card
   // worked out for itself would read as missing. So no lookups beyond the config, and the holiday sensor,
-  // which the card asks Strimmer for (STRIMMER_WANT).
+  // which a card with holiday pictures asks Strimmer for.
   const read = new Set();
   const spy = new Proxy(states, { get: (t, k) => { read.add(k); return t[k]; }, ownKeys: () => { throw new Error("scanned hass.states"); } });
   const entities = [{ entity: "sensor.david_coulson_sextant_person_location", person: "person.david_coulson" }, "sensor.fry_sextant_pet_location"];

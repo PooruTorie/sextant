@@ -159,6 +159,8 @@ test("askStrimmer asks once per connection, again on each reconnect, and swallow
   assert.deepEqual(sent[0], { type: "strimmer/want", entity_ids: STRIMMER_WANT });
   ready();
   assert.equal(sent.length, 2);
+  askStrimmer(conn, ["sensor.sextant_holiday"]); askStrimmer(conn, ["sensor.sextant_holiday"]);   // another list: once more
+  assert.deepEqual(sent.slice(2), [{ type: "strimmer/want", entity_ids: ["sensor.sextant_holiday"] }]);
   askStrimmer(undefined);
   await new Promise((r) => setTimeout(r, 0));   // the rejections must not surface as unhandled
 });

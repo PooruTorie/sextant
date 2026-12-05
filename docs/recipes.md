@@ -455,7 +455,8 @@ reduce motion keeps it still. Away has no glow.
   heard.
 
 The card reads only the entities its config names, so it works on
-dashboards served through Strimmer without an override rule.
+dashboards served through Strimmer without an override rule. A card with
+holiday pictures also asks Strimmer for `sensor.sextant_holiday`.
 
 ### A room at a glance
 

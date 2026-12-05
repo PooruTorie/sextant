@@ -50,7 +50,7 @@ class SextantCatBoard extends LitElement {
     askStrimmer(conn);
     if (this._askedOn !== conn && conn.sendMessagePromise) {
       this._askedOn = conn;
-      const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: [this._config.entity] }).catch(() => {});
+      const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: [this._config.entity, HOLIDAY] }).catch(() => {});
       ask();
       conn.addEventListener?.("ready", ask);
     }

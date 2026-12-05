@@ -50,7 +50,7 @@
  */
 import { LitElement, html, css, nothing } from "./lit.js";
 import { classIcon } from "./sextant-ui.js";
-import { whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor, daySpans, dayTrips, tripLine } from "./sextant-where.js";
+import { HOLIDAY, whereRows, groupRooms, roomMode, stripChips, fmtStay, normEntry, withPerson, preciseWhere, petCompany, roomCompany, ownRoom, spotIn, joinNames, companyBadges, dropState, fmtDistance, balancedCols, floorColor, daySpans, dayTrips, tripLine } from "./sextant-where.js";
 import { forwardHaContext, loadHaEditors, entityOptions } from "./sextant-ha-editors.js";
 import { spotInRoom, trackedPeople, firstName, modeIcon, askStrimmer } from "./sextant-occupancy-data.js";
 import "./sextant-history.js";
@@ -112,7 +112,8 @@ class SextantWhereCard extends LitElement {
   // to 10px, before it ends in "…".
   // shortcut: refits on the next render (a state change or the minute tick), not on a resize.
   updated() {
-    askStrimmer(this.hass?.connection);   // for sensor.sextant_holiday, which dashboards do not name
+    // sensor.sextant_holiday, which dashboards do not name, only for a card with holiday pictures.
+    if (this._config.entities?.some((e) => e?.christmas_picture || e?.new_year_picture)) askStrimmer(this.hass?.connection, [HOLIDAY]);
     if (this._config.layout === "pets") this._fetchDays();
     for (const el of this.renderRoot.querySelectorAll(".cell .room, .fcell .room")) {
       if (!el.clientWidth) continue;  // hidden (another tab, a closed popup): the minute tick fits it once shown
