@@ -518,6 +518,9 @@ PARK_FLOOR_LEAD_S = 900.0
 # been through the wall), but only this long: Willow left the Master Bedroom at 23:00, came up
 # to the Catwalk at 06:23 with the door still shut, and was put back in the bedroom and held.
 DOOR_BACK_S = 600.0
+# A phone or watch shut in a room whose own proxies have missed it this long, every cycle, with its
+# dot outside and the cross-over claiming an open room, walked out as the door shut (_elect_zone).
+DOOR_WALK_UNHEARD_S = 20.0
 # A thing read inside a shut room for DOOR_HELD_MIN_S while kept out of it, until at most DOOR_HELD_OUT_S
 # before the door next shut, was at the door: that shutting's entry grace (door_entry_grace_secs) does not let it in. Leela, 2026-12-04 06:35: at the
 # Master Bedroom door 2.7 min, let in 10 s after an 8 s opening, held "shut in" 8.5 min. Over a day of
@@ -3647,7 +3650,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         if acts:
             proxied = {room for _m, (f, room) in heard_rooms if f == lowest_floor_name}
         # With the pull off it never names the floor: not even the one the floor election just left.
-        if fired and acts and cross[0] in solved and not shut_in and (pulls or cross[0] == lowest_floor_name):
+        # Shut in, only a claim on this floor: _elect_zone lets it out only as the door has just shut.
+        if fired and acts and cross[0] in solved and (not shut_in or cross[0] == lowest_floor_name) and (pulls or cross[0] == lowest_floor_name):
             claim = cross[1]
             if cross[0] != lowest_floor_name:
                 lowest_floor_name = cross[0]
@@ -7887,7 +7891,21 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                 st["circle_left"] = (incumbent, now)
     else:
         st.pop("circle_out", None)
-    if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and home is None:
+    # Out as the door shut: just shut, the proxies claim an open room and none in its own room hears it.
+    # David's watch, 2026-12-05 23:36: walked to the Office, shut its door from the hall and went back
+    # to the Kitchen; only Kitchen proxies heard it, and it was held in the Office for 8 minutes.
+    # A dropout or one noisy fix is not a walk: every cycle for DOOR_WALK_UNHEARD_S of this shutting,
+    # the room's proxies missed it and its dot was outside.
+    unheard = st.get("unheard")
+    if home is None or incumbent != home or home in proxied or instant_zone == home:
+        st.pop("unheard", None)
+    else:
+        st["unheard"] = (unheard[0] if unheard and now - unheard[1] <= CROSS_GAP_S and unheard[2] == shut_at else now, now, shut_at)
+    walked_out = fresh and st.get("unheard") is not None and now - st["unheard"][0] >= DOOR_WALK_UNHEARD_S
+    if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and (home is None or walked_out):
+        if home is not None:
+            _let_out[entity] = _shut_in.pop(entity)   # this shutting does not hold it again
+            st.pop("unheard", None)
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,
                   still_since=None, away_since=None, outvoted_since=None)
