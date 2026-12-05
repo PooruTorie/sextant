@@ -75,11 +75,12 @@ export function sameName(list, item) {
 // rooms.slug in Python: the part of a sensor id a name becomes.
 const slugKey = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "room";
 
-/** The name of another shape in the list whose name differs but becomes the same sensor id ("Tree Stand", "Tree-Stand"), or "". */
+/** The name of another room or spot in the list whose name differs but becomes the same sensor id ("Tree Stand", "Tree-Stand"), or "".
+ *  No-go areas and switched-off spots have no sensors (rooms.room_keys, spot_keys), so they are left out. */
 export function slugTwin(list, item) {
   const k = nameKey(item?.entity_id);
-  if (!k) return "";
-  const twin = (list || []).find((s) => s !== item && !!s.no_go === !!item.no_go && nameKey(s.entity_id)
+  if (!k || item.no_go || item.off) return "";
+  const twin = (list || []).find((s) => s !== item && !s.no_go && !s.off && nameKey(s.entity_id)
     && nameKey(s.entity_id) !== k && slugKey(s.entity_id) === slugKey(item.entity_id));
   return twin ? twin.entity_id : "";
 }

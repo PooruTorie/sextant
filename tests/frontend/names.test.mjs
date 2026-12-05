@@ -21,6 +21,8 @@ test("names that differ only in spacing or punctuation are flagged as sensor-id 
   assert.equal(slugTwin([a, b, c], a), "tree-stand!");
   assert.equal(slugTwin([a, c], a), "");
   assert.equal(slugTwin([a, { entity_id: " tree stand" }], a), "");   // the same name: sameName's case
-  assert.equal(slugTwin([a, { entity_id: "Tree_Stand", no_go: true }], a), "");
+  assert.equal(slugTwin([a, { entity_id: "Tree_Stand", no_go: true }], a), "");   // no-go areas have no sensors
+  assert.equal(slugTwin([a, { entity_id: "Tree_Stand", off: true }], a), "");     // nor do switched-off spots
+  assert.equal(slugTwin([a, { entity_id: "tree stand" }, b], a), "tree-stand!");  // an exact twin does not hide a third spelling
   assert.equal(slugTwin([{ entity_id: "!!" }, { entity_id: "Room" }], { entity_id: "!!" }), "Room");   // a name with no letters slugs to "room", as in rooms.slug
 });

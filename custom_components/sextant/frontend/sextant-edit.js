@@ -1596,7 +1596,7 @@ class SextantEdit extends LitElement {
         ${uiField({ label: "Name", value: item.entity_id || "", onChange: (v) => this._edit("entity_id", v), style: "flex: 1" })}
       </div>
       ${sel.kind !== "receiver" && sameName(list, item) ? html`<div class="warn small">Another ${sel.kind === "zone" ? "room" : "spot"} on this floor is named ${item.entity_id}: the two act as one.</div>` : nothing}
-      ${sel.kind !== "receiver" && !sameName(list, item) && slugTwin(list, item) ? html`<div class="warn small">${item.entity_id} and ${slugTwin(list, item)} on this floor differ only in spacing or punctuation: their sensor ids get a code on the end to tell them apart. Rename one for plain ids.</div>` : nothing}
+      ${sel.kind !== "receiver" && slugTwin(list, item) ? html`<div class="warn small">${item.entity_id} and ${slugTwin(list, item)} on this floor make the same sensor id, so both ids get a code added to tell them apart. Rename one to avoid that.</div>` : nothing}
       ${sel.kind === "receiver" ? html`
         <div class="row">
           ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, find: s.wifi_mac, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1", ...this._find(item) })}
