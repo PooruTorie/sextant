@@ -3946,3 +3946,15 @@ def test_a_still_watch_keeps_the_floor_its_owners_phone_is_on(monkeypatch):
     layout["thing_owners"]["phone"] = "person.m"
     layout["tuning"]["floor_companion_secs"] = 0.0
     assert not holds()
+
+
+def test_a_door_shut_just_before_a_floor_arrival_does_not_keep_the_thing_out(monkeypatch):
+    """David's phone, 2026-12-05: the bedroom door shut at 03:45:00 with him inside, the floor
+    followed at 03:49:02, and the shut room kept the phone in Jack's Room across the hall."""
+    monkeypatch.setitem(sextant._floor_since, "e", 1000.0)
+    shut = {"Bed": 1000.0 - 242, "Long ago": 1000.0 - 400, "After": 1010.0, "Unseen": False}
+    assert sextant._arrived_through("e", shut, {"tuning": {}}, 1100.0) == {"Bed"}
+    assert sextant._arrived_through("e", shut, {"tuning": {}}, 1301.0) == set()   # only just after the arrival
+    assert sextant._arrived_through("e", shut, {"tuning": {"door_arrival_secs": 0}}, 1100.0) == set()
+    monkeypatch.delitem(sextant._floor_since, "e")
+    assert sextant._arrived_through("e", shut, {"tuning": {}}, 1100.0) == set()

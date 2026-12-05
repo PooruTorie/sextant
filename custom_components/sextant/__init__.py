@@ -1153,6 +1153,11 @@ TUNING_SPEC = {
     # (a cat read through the wall is not in a room it cannot open); a thing that went in just
     # before the door closed, and was placed a little late, still gets this long.
     "door_entry_grace_secs": (180.0, float, 0.0, 3600.0),
+    # A door seen shutting up to this long before a thing arrived on its floor does not keep it out
+    # for this long after: it went in while still published on the floor it came from. David's
+    # phone, 2026-12-05 03:45: bedroom door shut, the floor followed 4 min later (3 min unheard),
+    # and the proxies put it in Jack's Room across the hall. 0 is off.
+    "door_arrival_secs": (300.0, float, 0.0, 3600.0),
     # A thing in a room when its door shut is only placed outside it once other rooms have led
     # clearly and without a break this long; until then a blip through the wall changes nothing.
     # 300: Fry, really shut in the Office, read outside it for 3.4 minutes at most (2026-12-01).
@@ -3611,6 +3616,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         pulls = bool(_tuning(layout, "zone_cross_floor"))
         # A shut room is no contender (nor does it block the next room from challenging); the thing's own room always is.
         shut = {f: _closed_rooms(hass, s["zone_polys"], layout, now) for f, s in solved.items()} if acts else {}
+        if incumbent in shut:
+            shut[incumbent] -= _arrived_through(entity, _doors_shut(hass, solved[incumbent]["zone_polys"], now), layout, now)
         heard_rooms = [
             (metres, (f, room)) for f, s in solved.items()
             for pt, (name, metres) in zip(s["weighted"], s.get("heard") or ())
@@ -3743,9 +3750,11 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         # uncertainty ellipse, which would keep a small spot from ever winning.
         kf_for_election = None if anchor is not None else _kf_position_state.get(entity)
         closed = _closed_rooms(hass, zone_polys, layout, now)
+        doors_shut = _doors_shut(hass, zone_polys, now)
         if closed:
             closed -= _companion_rooms(hass, layout, entity, lowest_floor_name, now)
-        doors_shut = _doors_shut(hass, zone_polys, now)
+            if came_from == lowest_floor_name:   # this cycle's floor change has set _floor_since already
+                closed -= _arrived_through(entity, doors_shut, layout, now)
         activity = _activity(entity, _tag_beacons.get(entity))
         share = _slot_share(entity, _tag_beacons.get(entity), now)
         if share is not None:   # this cycle heard a framed advert: credit the time since the last one
@@ -7548,6 +7557,17 @@ def _unattended(hass, layout, entity, floor_name, now):
         and persons_mod.locates_owner(layout, other, classes.get(other))
         and _carried(hass, layout, other)
         for other, st in _zone_state.items())
+
+
+def _arrived_through(entity, doors_shut, layout, now):
+    """The rooms in ``doors_shut`` whose shutting this thing may have gone through on its way
+    onto this floor (see door_arrival_secs): seen shutting no more than that long before the
+    floor changed, while the floor changed no more than that long ago."""
+    secs, at = _tuning(layout, "door_arrival_secs"), _floor_since.get(entity)
+    if secs <= 0 or at is None or not 0 <= now - at <= secs:
+        return set()
+    return {z for z, shut in doors_shut.items()
+            if isinstance(shut, (int, float)) and not isinstance(shut, bool) and 0 <= at - shut <= secs}
 
 
 def _doors_shut(hass, zone_polys, now=None):
