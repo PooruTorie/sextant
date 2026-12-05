@@ -3647,7 +3647,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         if acts:
             proxied = {room for _m, (f, room) in heard_rooms if f == lowest_floor_name}
         # With the pull off it never names the floor: not even the one the floor election just left.
-        if fired and acts and cross[0] in solved and not shut_in and (pulls or cross[0] == lowest_floor_name):
+        # Shut in, only a claim on this floor: _elect_zone lets it out only as the door has just shut.
+        if fired and acts and cross[0] in solved and (not shut_in or cross[0] == lowest_floor_name) and (pulls or cross[0] == lowest_floor_name):
             claim = cross[1]
             if cross[0] != lowest_floor_name:
                 lowest_floor_name = cross[0]
@@ -7887,7 +7888,13 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                 st["circle_left"] = (incumbent, now)
     else:
         st.pop("circle_out", None)
-    if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and home is None:
+    # Out as the door shut: just shut, the proxies claim an open room and none in its own room hears it.
+    # David's watch, 2026-12-05 23:36: walked to the Office, shut its door from the hall and went back
+    # to the Kitchen; only Kitchen proxies heard it, and it was held in the Office for 8 minutes.
+    walked_out = fresh and home is not None and incumbent == home and home not in proxied
+    if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and (home is None or walked_out):
+        if home is not None:
+            _let_out[entity] = _shut_in.pop(entity)   # this shutting does not hold it again
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,
                   still_since=None, away_since=None, outvoted_since=None)
