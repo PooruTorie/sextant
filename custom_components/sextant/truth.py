@@ -322,23 +322,44 @@ def drift(old, new):
 
 
 # One cycle is noisier than an hour's median, so a cycle counts as "from
-# somewhere else" only at this drift from the newest cycles.
+# somewhere else" only at this drift from the newest cycle.
 MOVE_DRIFT = 0.4
+
+
+def _gap(a, b):
+    """``drift`` between two single cycles; when they share fewer than three
+    readings (receivers come and go), the same median over what they do share,
+    and infinity when they share none."""
+    d = drift([a], [b])
+    if d is not None:
+        return d
+    key = "raw_vec" if a.get("raw_vec") and b.get("raw_vec") else "thing_vec"
+    x, y = _medians([a], key), _medians([b], key)
+    if not x or not y:
+        return 0.0                  # a cycle with no readings says nothing about a move
+    gaps = [abs(math.log(x[rx] / y[rx])) for rx in x if rx in y]
+    return fingerprint._median(gaps) if gaps else math.inf
 
 
 def trailing_run(samples):
     """``(kept, moved_t)``: the newest run of ``samples`` that look like the
-    newest three (``drift``), cut where the readings last jumped. ``moved_t`` is
-    the time of the last cycle left out, None when nothing was cut. A cycle
-    sharing too few readings to compare is kept (``drift`` is None)."""
+    newest cycle (``drift`` at most MOVE_DRIFT from it), cut where the readings
+    last jumped. ``moved_t`` is the time of the last cycle left out, None when
+    nothing was cut."""
     if len(samples) < 2:
         return list(samples), None
-    ref = samples[-3:]
-    for i in range(len(samples) - 1, -1, -1):
-        d = drift([samples[i]], ref)
-        if d is not None and d > MOVE_DRIFT:
+    for i in range(len(samples) - 2, -1, -1):
+        if _gap(samples[i], samples[-1]) > MOVE_DRIFT:
             return samples[i + 1:], samples[i]["t"]
     return list(samples), None
+
+
+def pin_samples(buf, entity, floor, since):
+    """``(samples, moved_t)`` for a pin on ``floor``: the run since the thing
+    last moved, found over every cycle (a cycle solved on another floor still
+    shows a move), then those cycles that solved on ``floor``."""
+    _run, moved_t = trailing_run(buf.samples(entity, since=since))
+    return [s for s in buf.samples(entity, since=since, floor=floor) if moved_t is None or s["t"] > moved_t], moved_t
 
 
 def refresh(mark, samples, now, max_drift=KEEP_MAX_DRIFT):

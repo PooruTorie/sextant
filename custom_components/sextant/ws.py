@@ -593,7 +593,9 @@ def _zone_lookup(core, hass, data, entity, floor):
 
 
 def _mark_public(mark):
-    return {k: v for k, v in mark.items() if k not in ("samples", "origin")} | {"samples": len(mark.get("samples") or [])}
+    ss = mark.get("samples") or []
+    return {k: v for k, v in mark.items() if k not in ("samples", "origin")} | {
+        "samples": len(ss), "span_secs": round(ss[-1]["t"] - ss[0]["t"]) if ss else 0}
 
 
 def _mark_setup(hass, core, mark, exclude=()):
@@ -675,13 +677,11 @@ async def ws_truth_mark(hass, connection, msg):
         return _error(connection, msg, "x and y must be finite numbers")
     core = _core()
     since = time.time() - max(30.0, float(msg["window_secs"]))
-    samples = core._truth_buffer.samples(msg["entity"], since=since, floor=msg["floor"])
-    if len(samples) < truth_mod.MIN_SAMPLES:
-        return _error(connection, msg, f"Only {len(samples)} recent cycle(s) placed this thing on {msg['floor']}; wait a minute with it in place and try again")
     # Only the readings since it last moved: earlier ones describe another spot.
-    samples, moved_t = truth_mod.trailing_run(samples)
+    samples, moved_t = truth_mod.pin_samples(core._truth_buffer, msg["entity"], msg["floor"], since)
     if len(samples) < truth_mod.MIN_SAMPLES:
-        return _error(connection, msg, f"You moved {round(time.time() - moved_t)}s ago - hold still a bit longer ({len(samples)} cycle(s) since, need {truth_mod.MIN_SAMPLES})")
+        why = f"You moved {round(time.time() - moved_t)}s ago - hold still a bit longer" if moved_t else "Wait a minute with it in place"
+        return _error(connection, msg, f"{why} ({len(samples)} cycle(s) placed this thing on {msg['floor']} since, need {truth_mod.MIN_SAMPLES})")
     async with TRUTH_LOCK:
         store = await load_truth(hass)
         x, y = round(float(msg["x"]), 2), round(float(msg["y"]), 2)
@@ -697,8 +697,7 @@ async def ws_truth_mark(hass, connection, msg):
             and not m.get("refreshed")   # a kept pin's fresh window is not this submit
         ), None)
         if mark is None:
-            mark = {"id": int(store.get("next_id") or 1), "entity": msg["entity"], "floor": msg["floor"], "x": x, "y": y, "t": time.time(), "samples": samples,
-                    "span_secs": round(samples[-1]["t"] - samples[0]["t"])}
+            mark = {"id": int(store.get("next_id") or 1), "entity": msg["entity"], "floor": msg["floor"], "x": x, "y": y, "t": time.time(), "samples": samples}
             store["next_id"] = mark["id"] + 1
             store.setdefault("marks", []).append(mark)
             await save_truth(hass, store)

@@ -334,10 +334,12 @@ def _run(vals, t0=0.0):
     return [{"t": t0 + 15 * i, "thing_vec": v} for i, v in enumerate(vals)]
 
 
+A = {"k": 0.5, "h": 7.0, "a": 4.0}
+B = {"k": 7.0, "h": 0.6, "a": 3.0}
+
+
 def test_trailing_run_cuts_the_walk_and_keeps_the_stand():
-    walk = [{"k": 0.5, "h": 7.0, "a": 4.0}] * 4
-    stand = [{"k": 7.0, "h": 0.6, "a": 3.0}] * 5
-    kept, moved_t = truth.trailing_run(_run(walk + stand))
+    kept, moved_t = truth.trailing_run(_run([A] * 4 + [B] * 5))
     assert len(kept) == 5 and moved_t == 45.0
 
 
@@ -348,5 +350,37 @@ def test_trailing_run_stand_only_keeps_everything():
 
 
 def test_trailing_run_leaves_too_few_after_a_fresh_move():
-    kept, moved_t = truth.trailing_run(_run([{"k": 0.5, "h": 7.0, "a": 4.0}] * 6 + [{"k": 7.0, "h": 0.6, "a": 3.0}] * 2))
+    kept, moved_t = truth.trailing_run(_run([A] * 6 + [B] * 2))
     assert len(kept) == 2 < truth.MIN_SAMPLES and moved_t == 75.0
+
+
+def test_a_transition_cycle_does_not_hide_the_move():
+    # Six at the old spot, one halfway, one at the new spot: anchored to the newest, only the last two agree.
+    old, mid, new = {"a": 2.0, "b": 4.0, "c": 2.0}, {"a": 2.8, "b": 2.8, "c": 2.8}, {"a": 4.0, "b": 2.0, "c": 4.0}
+    kept, _ = truth.trailing_run(_run([old] * 6 + [mid, new]))
+    assert len(kept) == 2
+
+
+def test_receiver_turnover_still_shows_a_move():
+    # Only two receivers shared (drift() is None for fewer than three), both ranges doubled or halved.
+    kept, _ = truth.trailing_run(_run([{"a": 2.0, "b": 4.0, "c": 2.0}] * 6 + [{"a": 4.0, "b": 2.0, "d": 4.0}] * 3))
+    assert len(kept) == 3
+    kept, _ = truth.trailing_run(_run([{"a": 2.0}] * 4 + [{"z": 2.0}] * 3))     # nothing shared: a boundary too
+    assert len(kept) == 3
+
+
+def test_pin_samples_finds_the_move_over_cycles_from_other_floors():
+    b = truth.Buffer()
+    for i in range(6):
+        jobs, vec, gain = _sample(i, floor="F")
+        b.remember("phone", jobs, {"a": 2.0, "b": 4.0, "c": 2.0}, gain, "fused", now=100 + i)
+    for i in range(3):
+        jobs, vec, gain = _sample(i, floor="G")
+        b.remember("phone", jobs, {"a": 4.0, "b": 2.0, "c": 4.0}, gain, "fused", now=110 + i)
+    kept, moved_t = truth.pin_samples(b, "phone", "F", since=0)
+    assert kept == [] and moved_t == 105          # back on F, but the earlier F visit is not this spot
+    jobs, vec, gain = _sample(0, floor="F")
+    for i in range(3):
+        b.remember("phone", jobs, {"a": 4.0, "b": 2.0, "c": 4.0}, gain, "fused", now=120 + i)
+    kept, _ = truth.pin_samples(b, "phone", "F", since=0)
+    assert [s["t"] for s in kept] == [120, 121, 122]
