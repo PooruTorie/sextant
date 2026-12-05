@@ -2,6 +2,7 @@ import aiofiles
 import aiofiles.os
 import collections
 import contextlib
+import functools
 import importlib
 import importlib.util
 import sys
@@ -1114,6 +1115,10 @@ TUNING_SPEC = {
     # ...until the two have been further apart for this long: the phone was
     # left behind, and the watch speaks.
     "together_wait_secs": (15.0, float, 0.0, 600.0),
+    # ...but while the phone and that watch name neighbouring rooms and the watch's
+    # is the room they were in, the watch speaks: a phone fix just over the wall
+    # moved people sitting near it to and fro. They move once the two agree.
+    "together_hold": (True, bool),
     # A Wi-Fi tracker reading home must stand this long before it starts a
     # visit for someone BLE has lost (persons.wifi_gate): a router holds a
     # client minutes after it left, which made false arrivals. 0 = off.
@@ -6297,6 +6302,9 @@ def _update_person_sensors(hass):
     home_ssids = {c["ssid"] for c in (view.get("candidates") or {}).values() if c.get("ssid")}
     if _event_visits is None:
         _event_visits, _events_from = dict(_person_visits), now + EVENTS_SETTLE_S
+    # Room neighbours for together_hold, worked out at most once a cycle and only when asked.
+    pairs = functools.cache(lambda: kpi.room_neighbours(layout)["pairs"])
+    near = (lambda a, b: frozenset((a, b)) in pairs()) if _tuning(layout, "together_hold") else None
     for person, things in by_person.items():
         candidates, heard, presence_by_ent, locked = [], {}, {}, set()
         for ent in things:
@@ -6379,8 +6387,10 @@ def _update_person_sensors(hass):
                 last_heard = max((t for e, t in heard.items() if e not in gone), default=None)
         why = persons_mod.considered(candidates, now)
         presence = persons_mod.presence_of_things(presences)
+        last = (_person_last.get(person) or (None,))[0] or {}
         best = persons_mod.pick(candidates, now, stale, _tuning(layout, "watch_still_secs"),
-                                _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together)
+                                _tuning(layout, "together_m"), _tuning(layout, "together_wait_secs"), _together,
+                                (last.get("floor"), last.get("zone")) if last.get("zone") else None, near)
         if best is not None:
             _person_last[person] = (best, why)
         elif left_behind:

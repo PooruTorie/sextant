@@ -487,3 +487,21 @@ def test_a_phone_beside_a_worn_watch_speaks_until_they_part():
     # With no wait the watch speaks the cycle they part.
     assert persons.pick([phone, watch], NOW, 120, together_m=5.0, together=seen)["ent"] == "phone"
     assert persons.pick([phone, far], NOW + 1, 120, together_m=5.0, together=seen)["ent"] == "watch"
+
+
+def test_a_watch_holds_the_room_while_its_phone_reads_the_next_one():
+    """together_hold: phone and watch together but in neighbouring rooms, the watch in the
+    room the person was in: the watch speaks until the two agree."""
+    watch = dict(thing("watch", "watch", zone="Great Room", floor="Ground Floor"), worn=True, at=(3.0, 0.0))
+    phone = dict(thing("phone", "phone", still_for=3600, zone="Foyer", floor="Ground Floor"), at=(0.0, 0.0))
+    near = lambda a, b: {a, b} <= {"Great Room", "Foyer"}
+    pick = lambda things, held, near=near: persons.pick(things, NOW, 120, together_m=5.0, together={}, held=held, near=near)
+    room = ("Ground Floor", "Great Room")
+    assert pick([phone, watch], room)["ent"] == "watch"
+    assert "with" not in pick([phone, watch], room)
+    assert pick([phone, watch], room, None)["with"] == "watch"                         # the tuning off
+    assert pick([phone, watch], None)["ent"] == "phone"                                # nowhere yet
+    assert pick([phone, watch], ("Ground Floor", "Foyer"))["ent"] == "phone"           # they were in the phone's room
+    assert pick([phone, dict(watch, zone="Office")], ("Ground Floor", "Office"))["ent"] == "phone"   # not neighbours
+    assert pick([dict(phone, zone="Great Room"), watch], room)["ent"] == "phone"       # the two agree
+    assert pick([phone, watch], ("Second Floor", "Great Room"))["ent"] == "phone"      # another floor's room of that name

@@ -14,7 +14,8 @@ hour does not; the watch that just crossed the room does. So:
    A watch that says it is worn and unlocked beats all of this, and one that
    says it is locked takes no part (watch_adverts.worn_now); the rules here
    and below guess only for a watch whose lock state is unknown. Their phone
-   speaks in its place while the two are together (_phones_beside). Next, an
+   speaks in its place while the two are together (_phones_beside), unless the
+   two name neighbouring rooms and the watch's is the one they were in. Next, an
    iPhone that says it is in use is in its owner's hand (watch_adverts.in_use_now).
 3. When nothing is on the move, the thing that arrived where it is most
    recently wins: the phone that came downstairs this morning, not the
@@ -287,7 +288,8 @@ def _phones_beside(watches, things, now, radius_m, wait, together):
 
 
 def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
-         together_m: float = 0.0, together_wait: float = 0.0, together: dict | None = None):
+         together_m: float = 0.0, together_wait: float = 0.0, together: dict | None = None,
+         held=None, near=None):
     """The thing that speaks for its owner now, or None.
 
     ``things`` are dicts: ent, cls, updated (epoch s),
@@ -297,6 +299,8 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
     ``watch_still`` is the watch_still_secs tuning. ``together_m`` and ``together_wait``
     are the together_m and together_wait_secs tunings, read against each thing's ``at``
     ((x, y) in metres on its floor) with ``together`` as the memory (_phones_beside).
+    ``held`` is (floor, room) where the owner was last placed and ``near(a, b)`` says
+    whether two rooms on one floor are neighbours; both None: the together_hold tuning is off.
     """
     fresh = [
         t for t in things
@@ -326,7 +330,13 @@ def pick(things, now: float, stale_after: float, watch_still: float = 14400.0,
         # The watch proves they are here, the phone says where: name the watch it was last beside ("with").
         # A time ahead of now (the clock was set back) is no sighting, as in _phones_beside.
         seen = lambda w: s if (s := together.get((w.get("ent"), phone.get("ent")), 0)) <= now else 0
-        return {**phone, "with": max(worn, key=seen)["ent"]}
+        watch = max(worn, key=seen)
+        # The two in neighbouring rooms, the watch where they already were: the phone's fix
+        # sits over the wall (together_hold). The watch holds the room until the two agree.
+        if (held and near and watch.get("zone") != phone.get("zone") and watch.get("floor") == phone.get("floor")
+                and (watch.get("floor"), watch.get("zone")) == tuple(held) and near(watch.get("zone"), phone.get("zone"))):
+            return watch
+        return {**phone, "with": watch["ent"]}
     # Then a phone in use, in their hand. After the watch: its lock shows up to a minute late.
     if using := [t for t in fresh if t.get("in_use")]:
         return min(using, key=key)
