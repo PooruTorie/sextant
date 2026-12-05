@@ -8296,6 +8296,8 @@ def _spot_settings(layout, floor_name):
         if floor.get("name") != floor_name:
             continue
         for sub in floor.get("subzones") or []:
+            if sub.get("off"):
+                continue   # an off spot's proxies and threshold must not reach an active spot of its name
             enter = sub.get("enter_prob")
             enter = float(enter) if isinstance(enter, (int, float)) and not isinstance(enter, bool) and 0.05 <= enter <= 0.95 else None
             proxies = _spot_proxies(sub)
@@ -8955,7 +8957,7 @@ def _floor_sub_zone_polygons(hass, data, entity, floor_name):
                 zone_name_by_id[z.get("zone_id") or z.get("entity_id")] = z.get("entity_id")
             for sub in floor.get("subzones") or []:
                 coords = sub.get("cords") or []
-                if len(coords) < 3:
+                if len(coords) < 3 or sub.get("off"):   # a spot switched off (a Christmas tree in January) is ignored
                     continue
                 polygon = Polygon([(c["x"], c["y"]) for c in coords])
                 if not polygon.is_valid:

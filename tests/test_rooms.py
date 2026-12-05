@@ -1,3 +1,4 @@
+import copy
 import json
 """Per-room occupancy (rooms.py) and its binary_sensor platform."""
 
@@ -893,6 +894,14 @@ def test_spot_keys_find_each_spots_room_and_name_two_sensors():
                           "name": "Peninsula Sextant Spot Occupancy"}
     assert ids["people"]["entity_id"] == "binary_sensor.peninsula_sextant_spot_people_occupancy"
     assert ids["people"]["unique_id"] == "sextant_spot_people_ground_floor_peninsula"
+
+
+def test_a_spot_switched_off_has_no_sensors_and_gets_the_same_ids_back():
+    off = copy.deepcopy(SPOTS)
+    off["floor"][0]["subzones"][0]["off"] = True
+    assert [k["room"] for k in rooms.spot_keys(off)] == ["Pantry"]
+    del off["floor"][0]["subzones"][0]["off"]
+    assert rooms.spot_ids(rooms.spot_keys(off)) == rooms.spot_ids(rooms.spot_keys(SPOTS))
 
 
 def test_spot_sensors_sit_on_their_rooms_device_and_go_with_the_spot(hass):

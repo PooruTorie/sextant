@@ -140,3 +140,12 @@ def test_a_spot_outside_every_room_is_left_alone():
     floor["zones"] = floor["zones"][1:]  # no no-go under it either
     assert za.confine_spots(floor) == []
     assert spot["parent"] is None
+
+
+def test_a_spot_switched_off_never_cuts_into_one_that_is_on():
+    room = _rect(0, 0, 400, 300, "A")
+    desk = _spot(100, 100, 200, 200, "Desk", "A")
+    tree = {**_spot(150, 50, 300, 250, "Tree", "A"), "off": True}
+    out = za.adjust_subzones([room], [desk, tree])
+    assert abs(_poly(out["subzones"][0]).area - 100 * 100) < 1
+    assert _poly(out["subzones"][1]).equals(_poly(tree))

@@ -8,7 +8,7 @@
  * view, the one thing the websocket does not carry).
  */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { SextantMap, polygonCentroid, snapToVertex, squareUp, thingHue, radarCalibration } from "./sextant-map.js";
+import { SextantMap, polygonCentroid, roundShape, snapToVertex, squareUp, thingHue, radarCalibration } from "./sextant-map.js";
 import { optionMatcher } from "./sextant-find.js";
 import { sharedStyles, widgetStyles, toast, callWS, confirmAsync, fmtNum, fmtLen, uiField, uiSelect, uiSwitch, uiButton, uiIconButton, uiMenu, uiSegmented, proxyName, lenUnit, toDisplayLen, fromDisplayLen, fmtScale, isImperial, THING_CLASSES, CLASS_FAMILIES, mapOverlayStyles, renderScaleBar, uiColour, mapUrlFor } from "./sextant-ui.js";
 import { lostShapes, planKey, freeName, sameName } from "./sextant-shapes.js";
@@ -25,6 +25,7 @@ const TOOLS = [
   ["receiver", "Proxy", "mdi:access-point-plus", "Place a proxy: pick one Bermuda knows, then click the map"],
   ["zone", "Room", "mdi:vector-polygon", "Draw a room: click corners, close on the first one"],
   ["subzone", "Spot", "mdi:vector-rectangle", "Draw a spot (a couch, a desk, a bedside table) inside a room"],
+  ["circle", "Round spot", "mdi:circle-outline", "Draw a round spot (a Christmas tree, a dog bed): click the centre, then the edge"],
   ["nogo", "No-go", "mdi:cancel", "Draw an area things can never be in (a void, a wall)"],
   ["measure", "Scale", "mdi:ruler", "Set the map scale from a known distance"],
   ["pin", "Anchor", "mdi:crosshairs-gps", "Anchor a point that lines up through the house - an outside corner, a stair post. The same name on another floor says how the floors stack. It lands on a room corner when one is near; hold Alt to place it freely"],
@@ -292,6 +293,7 @@ class SextantEdit extends LitElement {
       onChange: (kind) => { this._commitDragStep(); this._dirty = true; this._editedAt = performance.now(); this._tick++; if (kind === "pin") this._refreshAlignment(); this.requestUpdate(); },
       onDrawPoint: () => this.requestUpdate(),
       onDrawClose: () => this._closeDraft(),
+      fmtLen: (m) => fmtLen(m, this.hass, 2),   // the round spot's radius while it is drawn
       // The scale bar follows the zoom (onView fires every frame).
       onView: (v) => { const key = `${v.k}|${this._floorObj()?.scale}|${this._map?.isFit()}`; if (key !== this._scaleKey) { this._scaleKey = key; this.requestUpdate(); } },
       onContextMenu: (hit) => this._context(hit),
@@ -787,6 +789,7 @@ class SextantEdit extends LitElement {
   // --- tools -------------------------------------------------------------------
 
   _setTool(tool) {
+    if ((tool === "circle") !== (this._tool === "circle")) this._map?.cancelDraft();   // a room's corners are not a round spot's centre
     this._tool = tool;
     this._measure = null;
     if (tool !== "receiver") this._placing = null;
@@ -858,15 +861,17 @@ class SextantEdit extends LitElement {
       f.zones.push({ zone_id: uid("zone"), entity_id: name, poly: true, cords: pts, type: "zone", ...(tool === "nogo" ? { no_go: true } : {}) });
       if (this._locks.zone) this._setLock("zone", false);   // you just drew one: you are editing rooms
       this._selection = { kind: "zone", index: f.zones.length - 1 };
-    } else if (tool === "subzone") {
+    } else if (tool === "subzone" || tool === "circle") {
       f.subzones = f.subzones || [];
       // A spot belongs to one room: the one under its first corner (the
       // centroid's if that corner sits outside every room). Save clips the
       // spot to that room.
       const rooms = (f.zones || []).filter((z) => !z.no_go);
-      const parent = rooms.find((z) => this._inside(pts[0], z.cords)) || rooms.find((z) => this._inside(polygonCentroid(pts), z.cords));
+      const probes = tool === "circle" ? [polygonCentroid(pts)] : [pts[0], polygonCentroid(pts)];   // a round spot's first corner is on its edge: its centre says the room
+      const parent = probes.map((q) => rooms.find((z) => this._inside(q, z.cords))).find(Boolean);
       f.subzones.push({ sub_zone_id: uid("subzone"), entity_id: freeName("Spot", f.subzones), parent: parent?.zone_id || null, poly: true,
         color: `hsl(${Math.floor(Math.random() * 360)}, 70%, 45%)`, cords: pts, type: "subzone" });
+      if (this._locks.subzone) this._setLock("subzone", false);   // you just drew one: you are editing spots
       this._selection = { kind: "subzone", index: f.subzones.length - 1 };
     }
     this._dirty = true;
@@ -1086,12 +1091,14 @@ class SextantEdit extends LitElement {
     const u = this._sizeUnit(), b = this._spotBox(item);
     const cur = { w: Math.round(((b.x1 - b.x0) / f.scale) * u.perM), d: Math.round(((b.y1 - b.y0) / f.scale) * u.perM) };
     const s = this._size?.id === item.sub_zone_id ? this._size : { id: item.sub_zone_id, corner: "tl" };
-    const set = (k, v) => { this._size = { ...s, [k]: v }; };
+    // From the latest edit, not this render's: Width then Depth typed before a render must both count.
+    const set = (k, v) => { this._size = { ...(this._size?.id === item.sub_zone_id ? this._size : s), [k]: v }; };
     return html`<div class="row">
       ${uiField({ label: `Width (${u.name}, across the plan)`, type: "number", step: 1, min: 1, value: s.w ?? cur.w, onChange: (v) => set("w", Number(v)), style: "width: 150px" })}
       ${uiField({ label: `Depth (${u.name}, up the plan)`, type: "number", step: 1, min: 1, value: s.d ?? cur.d, onChange: (v) => set("d", Number(v)), style: "width: 150px" })}
       ${uiSelect({ label: "Keep this corner", value: s.corner, options: [{ value: "tl", label: "Top left" }, { value: "tr", label: "Top right" }, { value: "bl", label: "Bottom left" }, { value: "br", label: "Bottom right" }], onChange: (v) => set("corner", v), style: "width: 140px" })}
       ${uiButton({ label: "Set size", icon: "mdi:ruler-square", onClick: () => this._resizeSpot(), title: "Make the spot an exact rectangle of this size, measured on the real furniture" })}
+      ${uiButton({ label: "Make round", icon: "mdi:circle-outline", onClick: () => this._resizeSpot(true), title: "Make the spot a circle (an oval if width and depth differ) of this size, around its centre: a Christmas tree, a round table" })}
     </div>`;
   }
 
@@ -1117,7 +1124,7 @@ class SextantEdit extends LitElement {
     <div class="muted small">Proxies sitting on or against the furniture (a nightstand, both ends of a couch): a thing one of them hears close by, and clearly closer than any proxy not on the spot, counts as here.${this.expert ? " Entry share: how much of a thing's likely position must fall in the spot to enter it; blank uses the Tuning page's value." : nothing}</div>`;
   }
 
-  _resizeSpot() {
+  _resizeSpot(round = false) {
     const sel = this._selection, f = this._floorObj();
     if (!sel || sel.kind !== "subzone" || !f?.scale) return;
     const item = f.subzones[sel.index], u = this._sizeUnit(), b = this._spotBox(item);
@@ -1129,7 +1136,8 @@ class SextantEdit extends LitElement {
     const x0 = corner[1] === "l" ? b.x0 : b.x1 - w, y0 = corner[0] === "t" ? b.y0 : b.y1 - d;
     const r = (v) => Math.round(v * 1000) / 1000;
     this._snapshot();
-    item.cords = [{ x: r(x0), y: r(y0) }, { x: r(x0 + w), y: r(y0) }, { x: r(x0 + w), y: r(y0 + d) }, { x: r(x0), y: r(y0 + d) }];
+    item.cords = round ? roundShape((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, w / 2, d / 2)
+      : [{ x: r(x0), y: r(y0) }, { x: r(x0 + w), y: r(y0) }, { x: r(x0 + w), y: r(y0 + d) }, { x: r(x0), y: r(y0 + d) }];
     item.poly = true;
     this._size = null;
     this._dirty = true;
@@ -1440,6 +1448,7 @@ class SextantEdit extends LitElement {
             : this._measure ? "Click the second point." : `Click two points a known distance apart. Current scale: ${fmtScale(f?.scale, this.hass)}`}
         </div>` : nothing}
         ${this._tool === "pin" ? html`<div class="hint">Click a point you can find on every floor: an outside corner, a stair post, a chimney. It lands on a room corner when one is near (Alt places it freely). Then switch floor and anchor the same points - the names carry over in order.${this._renderNextPin()}</div>` : nothing}
+        ${this._tool === "circle" ? html`<div class="hint">${this._map?.draft?.length ? "Click the edge: the radius is shown as you move." : "Click the centre."} It is saved as a 16-sided spot; to type its size, set Width and Depth on the spot and press Make round. ${uiButton({ label: "Cancel", kind: "text", onClick: () => { this._map.cancelDraft(); } })}</div>` : nothing}
         ${["zone", "subzone", "nogo"].includes(this._tool) ? html`<div class="hint">Click each corner, then the first corner again to close. Alt places a corner freely. ${uiButton({ label: "Cancel", kind: "text", onClick: () => { this._map.cancelDraft(); } })}</div>` : nothing}
       </div>
       <aside class="side">
@@ -1642,7 +1651,8 @@ class SextantEdit extends LitElement {
           <div class="classpick">${this._classPicker(item)}</div>
           <div class="muted small">A ringed group goes together: pick Person or Pet and its kinds count too, shown without the grey background.</div>
         </div>
-        ${this._renderSpotSize(item, f)}
+        ${uiSwitch({ label: "On (off: ignored everywhere, kept for next time - a Christmas tree in January)", checked: !item.off, onChange: (v) => this._edit("off", v ? undefined : true) })}
+        ${this._locks.subzone ? nothing : this._renderSpotSize(item, f)}
         <details class="more"><summary>More options</summary>${this._renderSpotEvidence(item, f)}</details>` : nothing}
       ${this._locks[sel.kind] && !this._listing ? html`<div class="muted small">Rooms are locked: settings can be changed here, the shape cannot be moved or deleted. Unlock rooms with the padlock in the toolbar.</div>` : nothing}
       <div class="row" ?hidden=${this._listing || this._locks[sel.kind]}><span class="muted small">${(item.cords?.length ?? 1)} point(s)</span><span class="grow"></span>${sel.kind === "zone" || sel.kind === "subzone" ? uiButton({ label: "Square up", icon: "mdi:vector-square", onClick: () => this._squareUp(), title: "Make every edge that is nearly horizontal, vertical or 45° exactly that. Other angles stay as drawn" }) : nothing}${uiButton({ label: "Delete", kind: "danger", onClick: () => this._deleteSelection() })}</div>

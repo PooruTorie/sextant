@@ -457,7 +457,8 @@ def adjust_subzones(zones, subzones=None, options=None):
             parent_poly[z.get("zone_id") or z.get("entity_id")] = p
 
     orig = _load(subzones, warnings)
-    idxs = [i for i in range(len(subzones)) if orig[i] is not None]
+    # A spot switched off is passed through as it is: it never cuts into a spot that is on.
+    idxs = [i for i in range(len(subzones)) if orig[i] is not None and not subzones[i].get("off")]
     groups = {}
     for i in idxs:
         groups.setdefault(subzones[i].get("parent"), []).append(i)

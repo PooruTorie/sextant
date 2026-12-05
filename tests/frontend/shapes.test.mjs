@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lostShapes, planKey } from "../../custom_components/sextant/frontend/sextant-shapes.js";
+import { polygonCentroid, roundShape } from "../../custom_components/sextant/frontend/sextant-map.js";
 
 const pts = (n) => Array.from({ length: n }, (_, i) => ({ x: i, y: i * 2 }));
 const layout = (spots, rooms = []) => ({
@@ -58,4 +59,17 @@ test("planKey ignores what the server writes and sees what the editor would over
   Object.assign(e.floor[0].receivers[0], { calibrate: false, correction: 1.2 });
   assert.notEqual(planKey(c), planKey(e));
   assert.equal(planKey(undefined), "[]");
+});
+
+test("a round spot is a 16-corner polygon on the circle, centred where clicked", () => {
+  const pts = roundShape(100, 200, 50);
+  assert.equal(pts.length, 16);
+  for (const p of pts) assert.ok(Math.abs(Math.hypot(p.x - 100, p.y - 200) - 50) < 0.002);
+  const c = polygonCentroid(pts);
+  assert.ok(Math.abs(c.x - 100) < 1e-6 && Math.abs(c.y - 200) < 1e-6);
+  // An ellipse for a typed width and depth: the box is exactly that size.
+  const e = roundShape(0, 0, 60, 30);
+  assert.deepEqual([Math.min(...e.map((p) => p.x)), Math.max(...e.map((p) => p.x))], [-60, 60]);
+  assert.deepEqual([Math.min(...e.map((p) => p.y)), Math.max(...e.map((p) => p.y))], [-30, 30]);
+  assert.equal(roundShape(0, 0, 1, 1, 8).length, 8);
 });
