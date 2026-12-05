@@ -17,10 +17,19 @@ and several times that in a house with many proxies. An hour's file is
 gzipped once the hour is over (about a sixth of the size), so only the hour
 in progress is plain text; ``open_text`` reads either.
 
+Rows also carry ``rp``, what replay.resolve needs to redo the cycle: the raw
+readings, each solved floor's solver weights and hint, and the elector's state going in.
+The layout, tuning and fingerprint references they were made under are not
+repeated per row: a ``settings`` line (no ``ent``: the layout and the truth
+marks' references) and an ``fp`` line (the probe vectors) are written at the
+top of every hour's file and again when they change, so each file replays on
+its own.
+
 This module imports nothing from the rest of the package.
 """
 import asyncio
 import gzip
+import json
 import logging
 import os
 import re
@@ -35,10 +44,17 @@ LOG_DIRNAME = "sextant_election_log"
 KEEP = (
     "ent", "floor", "floors", "floor_cands", "speed", "zone", "zone_raw", "zone_locked", "closed",
     "nearest_zone", "sub_zone", "anchor", "conf", "cords", "raw", "rms_m", "estimator", "updated",
-    "beacon", "activity", "cross",
+    "beacon", "activity", "cross", "rp",
 )
+# Fingerprint references move every refresh (20 s); a settings line for each would
+# cost more than the rows. Re-matching replays with references up to this old.
+SETTINGS_FP_SECS = 600.0
 # One writer, compressor or clear at a time: a clear must not race a gzip in flight.
 _FILES = threading.Lock()
+# Bumped by clear(): a writer's memory of the settings lines it wrote is void once
+# the files are gone, or a file recreated in the same hour would start without them.
+_cleared = 0
+_HEADS = ("settings", "fp")   # the lines that are no thing's row (see the module docstring)
 _NAME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2})Z\.jsonl(\.gz)?$")
 
 
@@ -86,8 +102,9 @@ def open_text(path: str):
 
 def iter_rows(dirpath: str, since: float = 0.0):
     """Every logged row from ``since`` on, one at a time (a day is hundreds of
-    megabytes: never the whole log in memory). Files in name order."""
-    import json
+    megabytes: never the whole log in memory). Files in name order. The
+    settings lines of the files read come through whatever their time: the
+    rows after ``since`` were made under them."""
     try:
         names = sorted(os.listdir(dirpath))
     except OSError:
@@ -113,7 +130,7 @@ def iter_rows(dirpath: str, since: float = 0.0):
                         row = json.loads(line)
                     except ValueError:
                         continue   # a line cut short by a restart
-                    if isinstance(row, dict) and row.get("t", 0) >= since:
+                    if isinstance(row, dict) and (row.get("t", 0) >= since or any(k in row for k in _HEADS)):
                         yield row
             except (OSError, EOFError) as e:
                 _LOGGER.debug("Election log %s not read to its end: %s", name, e)
@@ -192,13 +209,20 @@ class ElectionLog:
         self._buffer = []
         self._pruned_hour = None
         self._emptied = False   # off and already swept: no directory scan per cycle
+        self._settings_keys = {}   # name -> (hour, key) of the last such line written
 
     def add(self, row: dict, stamp: float | None = None):
         if isinstance(row, dict) and row.get("floor_cands"):
             self._buffer.append(slim(row, time.time() if stamp is None else stamp))
 
-    async def flush(self, hours: float, now: float | None = None):
+    async def flush(self, hours: float, now: float | None = None, settings=None):
         """Write what the cycle recorded, and drop files past the window.
+
+        ``settings`` is a callable returning ``{name: (key, build)}``, called
+        once the rows are taken (a failure costs the lines, never the rows):
+        for each whose ``key`` differs from the last one written, or in a new
+        hour or after a clear, ``build()`` is written ahead of the rows as a
+        ``{"t", name}`` line (see the module docstring).
 
         ``hours`` <= 0 means the log is off: the buffer is discarded and the
         files already written are deleted, once (a scan on the first cycle
@@ -216,20 +240,38 @@ class ElectionLog:
         if not rows:
             return 0
         now = time.time() if now is None else now
+        head = []
+        try:
+            settings = settings() if callable(settings) else settings
+        except Exception as e:  # noqa: BLE001 - a log must never stop the cycle
+            _LOGGER.debug("Election log settings not read: %s", e)
+            settings = None
+        for name, (key, build) in (settings or {}).items():
+            mark = (int(now // 3600), key, _cleared)
+            if self._settings_keys.get(name) == mark:
+                continue
+            try:
+                # Encoded here, once per change: the layout is not ours to read off the loop.
+                # Stamped as the cycle's first row, so a sort by time keeps it ahead of them.
+                head.append(json.dumps({"t": min(r.get("t", now) for r in rows), name: build()}, separators=(",", ":"), default=str))
+                self._settings_keys[name] = mark
+            except Exception as e:  # noqa: BLE001 - a log must never stop the cycle
+                _LOGGER.debug("Election log %s not built: %s", name, e)
+        rows = head + rows
         try:
             await asyncio.to_thread(self._write, rows, now, hours)
         except Exception as e:  # noqa: BLE001 - a log must never stop the cycle
+            self._settings_keys.clear()   # the next file must still start with them
             _LOGGER.warning("Election log not written: %s", e)
             return 0
-        return len(rows)
+        return len(rows) - len(head)
 
     def _write(self, rows, now, hours):
-        import json
         with _FILES:
             os.makedirs(self.dirpath, exist_ok=True)
             with open(os.path.join(self.dirpath, file_for(now)), "a", encoding="utf-8") as fh:
                 for rec in rows:
-                    fh.write(json.dumps(rec, separators=(",", ":"), default=str) + "\n")
+                    fh.write((rec if isinstance(rec, str) else json.dumps(rec, separators=(",", ":"), default=str)) + "\n")
             hour = int(now // 3600)
             if self._pruned_hour == hour:
                 return
@@ -248,6 +290,8 @@ async def clear(dirpath: str):
     Turning the log off calls this once; the ``sextant/election_log/clear``
     command calls it too.
     """
+    global _cleared
+    _cleared += 1
     def _locked():
         with _FILES:
             return _clear()
