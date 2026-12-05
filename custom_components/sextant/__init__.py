@@ -599,6 +599,8 @@ _floor_challenge = {}
 _floor_dark_cycles = {}
 # When the incumbent floor was elected (wall clock), for the tenure bonus.
 _floor_since = {}
+# When a thing last moved from one floor onto another (not a first sighting; not restored), for door_arrival_secs.
+_floor_arrived = {}
 
 # Per-thing Kalman state: entity -> {"x": np.array(4), "P": np.array(4,4),
 # "ts": float, "floor": str}. Reset on floor change, long gap, or prune.
@@ -3491,6 +3493,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         _floor_challenge.pop(entity, None)
         _floor_dark_cycles.pop(entity, None)
         _floor_since.pop(entity, None)
+        _floor_arrived.pop(entity, None)
         update_trilateration_and_zone.last_floor.pop(entity, None)
         incumbent = None
 
@@ -3617,7 +3620,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         # A shut room is no contender (nor does it block the next room from challenging); the thing's own room always is.
         shut = {f: _closed_rooms(hass, s["zone_polys"], layout, now) for f, s in solved.items()} if acts else {}
         if incumbent in shut:
-            shut[incumbent] -= _arrived_through(entity, _doors_shut(hass, solved[incumbent]["zone_polys"], now), layout, now)
+            shut[incumbent] -= _arrived_through(entity, incumbent, _doors_shut(hass, solved[incumbent]["zone_polys"], now), layout, now)
         heard_rooms = [
             (metres, (f, room)) for f, s in solved.items()
             for pt, (name, metres) in zip(s["weighted"], s.get("heard") or ())
@@ -3652,6 +3655,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         _subzone_state.pop(entity, None)
         _anchor_state.pop(entity, None)
         _floor_since[entity] = now
+        if came_from is not None:
+            _floor_arrived[entity] = now
         update_trilateration_and_zone.last_floor[entity] = lowest_floor_name
 
     elected = solved[lowest_floor_name]
@@ -3753,8 +3758,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         doors_shut = _doors_shut(hass, zone_polys, now)
         if closed:
             closed -= _companion_rooms(hass, layout, entity, lowest_floor_name, now)
-            if came_from == lowest_floor_name:   # this cycle's floor change has set _floor_since already
-                closed -= _arrived_through(entity, doors_shut, layout, now)
+            closed -= _arrived_through(entity, lowest_floor_name, doors_shut, layout, now)
         activity = _activity(entity, _tag_beacons.get(entity))
         share = _slot_share(entity, _tag_beacons.get(entity), now)
         if share is not None:   # this cycle heard a framed advert: credit the time since the last one
@@ -4077,7 +4081,7 @@ def _forget_thing_state(ent, keep_sighting=False):
     purpose (ws_thing_forget) that memory is the point, and its radar pin,
     robot and error bookkeeping go too."""
     tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _held_out, _away_since, _behind_since, _outside_state, _subzone_state, _anchor_state, _floor_probability,
-              _floor_probability_at, _floor_challenge, _floor_dark_cycles, _floor_since, _arrivals]
+              _floor_probability_at, _floor_challenge, _floor_dark_cycles, _floor_since, _floor_arrived, _arrivals]
     if not keep_sighting:
         tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _robot_state, _thing_error_counts]
     for table in tables:
@@ -7559,15 +7563,26 @@ def _unattended(hass, layout, entity, floor_name, now):
         for other, st in _zone_state.items())
 
 
-def _arrived_through(entity, doors_shut, layout, now):
-    """The rooms in ``doors_shut`` whose shutting this thing may have gone through on its way
-    onto this floor (see door_arrival_secs): seen shutting no more than that long before the
-    floor changed, while the floor changed no more than that long ago."""
-    secs, at = _tuning(layout, "door_arrival_secs"), _floor_since.get(entity)
+def _arrived_through(entity, floor, doors_shut, layout, now):
+    """The rooms in ``doors_shut`` on ``floor`` whose shutting this thing may have gone through on
+    its way onto that floor (see door_arrival_secs): seen shutting no more than that long before
+    it came from another floor, while that was no more than that long ago. Not a room it was let
+    out of at that shutting, nor one it was held at the door of until just before it."""
+    secs, at = _tuning(layout, "door_arrival_secs"), _floor_arrived.get(entity)
     if secs <= 0 or at is None or not 0 <= now - at <= secs:
         return set()
-    return {z for z, shut in doors_shut.items()
-            if isinstance(shut, (int, float)) and not isinstance(shut, bool) and 0 <= at - shut <= secs}
+    held = _held_out.get(entity)
+    rooms = set()
+    for z, shut in doors_shut.items():
+        if not isinstance(shut, (int, float)) or isinstance(shut, bool) or not 0 <= at - shut <= secs:
+            continue
+        if _let_out.get(entity) == (floor, z, shut):
+            continue
+        if (held and held[0] == floor and held[1] == z and held[3] - held[2] >= DOOR_HELD_MIN_S
+                and 0 <= shut - held[3] <= DOOR_HELD_OUT_S):   # as _elect_zone's held-out veto
+            continue
+        rooms.add(z)
+    return rooms
 
 
 def _doors_shut(hass, zone_polys, now=None):
