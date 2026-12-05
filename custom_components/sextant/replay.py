@@ -81,7 +81,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
     out = {}
     moved = {}   # the replay's own _last_moving
     cross = types.FunctionType(core._cross_over.__code__, {**vars(core), "_cross_state": {}}, "_cross_over")
-    last = {}
+    last, carried = {}, {}
     mute = {(f.get("name"), str(rx.get("entity_id"))) for f in lay.get("floor") or [] for rx in f.get("receivers") or [] if rx.get("floor_vote") is False}
 
     def still_hold(ent, activity, t, lay):
@@ -113,6 +113,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
             rooms = [(m, (r["floor"], room)) for name, m in heard if (r["floor"], str(name)) not in mute
                      for room in [next((zid for zid, poly, _b, no_go in polys if not no_go and str(name) in proxies and poly.covers(proxies[str(name)])), None)]
                      if room is not None]
+            rooms += core._anchor_carry(carried, r["ent"], r.get("anchor"), heard, r["floor"], polys, last.get(r["ent"]), lay, r["t"])
             got, fired = cross(r["ent"], rooms, (r["floor"], last.get(r["ent"])), secs, r["t"])
             claim, proxied = (got[1] if fired else None), {key[1] for _m, key in rooms}
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,

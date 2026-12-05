@@ -831,6 +831,7 @@ def _new_subzone_state(floor_name, zone, now):
 
 # Near-field anchor per thing: {"slug", "floor", "since", "pending": (slug, since) | None}
 _anchor_state = {}
+_anchor_heard = {}   # entity -> (anchor proxy, when, metres) last heard: _anchor_carry
 
 # --- Runtime tuning (sextant.set_tuning) ------------------------------------------
 # Knobs for the accuracy work that are safe to flip on a live install without
@@ -3632,6 +3633,11 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             for room in [next((zid for zid, poly, _b, no_go in s["zone_polys"] if not no_go and poly.covers(Point(pt[0], pt[1]))), None)]
             if room is not None and ((f, room) == (incumbent, zs.get("zone")) or room not in shut.get(f, ()))
         ]
+        anchor = _anchor_state.get(entity) or {}
+        if incumbent in solved:
+            heard_rooms += _anchor_carry(_anchor_heard, entity, anchor.get("slug") if anchor.get("floor") == incumbent else None,
+                                         solved[incumbent].get("heard") or (), incumbent, solved[incumbent]["zone_polys"], zs.get("zone"), layout, now,
+                                         seed=(anchor.get("since"), anchor.get("m")))
         cross, fired = _cross_over(entity, heard_rooms, (incumbent, zs.get("zone")) if acts else None, cross_secs or CROSS_SHADOW_S, now)
         if acts:
             proxied = {room for _m, (f, room) in heard_rooms if f == lowest_floor_name}
@@ -4081,7 +4087,7 @@ def _forget_thing_state(ent, keep_sighting=False):
     stale-position prune can still say "away since". For a thing forgotten on
     purpose (ws_thing_forget) that memory is the point, and its radar pin,
     robot and error bookkeeping go too."""
-    tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _held_out, _away_since, _behind_since, _outside_state, _subzone_state, _anchor_state, _floor_probability,
+    tables = [_kf_position_state, _zone_state, _cross_state, _shut_in, _let_out, _held_out, _away_since, _behind_since, _outside_state, _subzone_state, _anchor_state, _anchor_heard, _floor_probability,
               _floor_probability_at, _floor_challenge, _floor_dark_cycles, _floor_since, _floor_arrived, _arrivals]
     if not keep_sighting:
         tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _robot_state, _thing_error_counts]
@@ -7607,6 +7613,38 @@ CROSS_GAP_S = 15.0       # a gap in the readings this long ends a running challe
 CROSS_SHADOW_S = 4.0     # the hold used for the logged answer while zone_cross_secs is 0
 
 
+def _anchor_carry(memo, entity, slug, heard, floor, polys, room, layout, now, seed=None):
+    """The anchor proxy's last reading, for a cycle whose readings left it out: [(metres, (floor, room))] or [].
+
+    Anchored on a proxy in its published room, the rest of the readings name a room it is not in.
+    Michelle's watch, on the Great Room lamp 2026-12-05 12:25, went to the Kitchen for the 13 s the
+    lamp dropped out. Its last reading stands in for up to CROSS_GAP_S, so the cross-over still runs
+    every cycle and its timers and averages see the room it is in. ``memo`` holds (slug, at, metres)
+    per entity: _anchor_heard live, the replay's own. ``seed`` is (at, metres) of the anchor's adoption.
+    """
+    if slug is None:
+        memo.pop(entity, None)
+        return []
+    m = next((m for name, m in heard if str(name) == str(slug)), None)
+    if m is not None:
+        memo[entity] = (slug, now, m)
+        return []
+    last = memo.get(entity)
+    if (last is None or last[0] != slug) and seed is not None and None not in seed:
+        last = (slug, *seed)   # adopted last cycle, before this memo saw it heard
+    rx = next((rx for f in layout.get("floor") or [] if f.get("name") == floor for rx in f.get("receivers") or [] if str(rx.get("entity_id")) == str(slug)), None)
+    cords = (rx or {}).get("cords") or {}
+    # A near-only proxy with no reading has no say (the anchor lets go of it at once), nor one with no floor
+    # vote, one kept out of positioning or unplaced. One with a reading the solve left out (beyond its range
+    # cap) is heard far off: no stale near reading stands in for that.
+    if (last is None or last[0] != slug or now - last[1] > CROSS_GAP_S or rx is None or rx.get("near_only_m") or not _votes_floor(rx)
+            or not _solves(rx) or cords.get("x") is None or cords.get("y") is None or isinstance(rx.get("distance"), (int, float))):
+        return []
+    at = Point(cords["x"], cords["y"])
+    own = next((zid for zid, poly, _b, no_go in polys if not no_go and poly.covers(at)), None)
+    return [(last[2], (floor, room))] if own is not None and own == room else []
+
+
 def _cross_over(entity, heard, cur, secs, now):
     """The room the proxies name, from distances alone. Returns ((floor, room), fired).
 
@@ -8365,7 +8403,7 @@ def _elect_anchor(entity, floor_name, receivers, layout, now=None):
 def _adopt_anchor(entity, floor_name, rx, now):
     _anchor_state[entity] = {
         "floor": floor_name, "slug": rx.get("entity_id"), "since": now, "pending": None, "away_since": None,
-        "x": float(rx["cords"]["x"]), "y": float(rx["cords"]["y"]),
+        "x": float(rx["cords"]["x"]), "y": float(rx["cords"]["y"]), "m": rx.get("distance"),
     }
     return {"slug": rx.get("entity_id"), "x": float(rx["cords"]["x"]), "y": float(rx["cords"]["y"])}
 

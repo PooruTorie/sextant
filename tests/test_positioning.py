@@ -3898,6 +3898,48 @@ def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
     assert any(sextant._cross_over("p", [(0.5, ("F", "B"))], ("F", "A"), 4.0, 1120.0 + 3 * i)[1] for i in range(3))
 
 
+def test_the_anchor_proxys_last_reading_stands_in_while_it_drops_out():
+    """Michelle's watch on the Great Room lamp: the lamp missing from the readings is no walk to the Kitchen."""
+    rooms = [("Great", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Kitchen", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+    lay = {"floor": [{"name": "F", "receivers": [{"entity_id": "lamp", "cords": {"x": 390.0, "y": 200.0}},
+                                                 {"entity_id": "xiao", "cords": {"x": 600.0, "y": 200.0}}]}]}
+    G, K = ("F", "Great"), ("F", "Kitchen")
+
+    def run(carry, slug="lamp", room="Great", t0=0.0):
+        sextant._cross_state.clear()
+        memo, got = {}, []
+        for i in range(25):
+            t = t0 + 3 * i
+            heard = [("lamp", 0.5), ("xiao", 3.0)] if i < 20 else [("xiao", 1.9)]   # the lamp drops out at 60 s
+            rooms_heard = [(m, G if n == "lamp" else K) for n, m in heard]
+            if carry:
+                rooms_heard += sextant._anchor_carry(memo, "w", slug, heard, "F", rooms, room, lay, t)
+            got.append(sextant._cross_over("w", rooms_heard, G, 4.0, t))
+        return got
+
+    assert any(fired for _r, fired in run(False)[20:])                      # without it: the Kitchen, in 6 s
+    held = run(True)
+    assert not any(fired for _r, fired in held[20:25])                      # 12 s on the lamp's last reading
+    memo = {"w": ("lamp", 0.0, 0.5)}
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 15.0) == [(0.5, G)]
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 16.0) == []      # over CROSS_GAP_S
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Kitchen", lay, 5.0) == []     # not its published room
+    assert sextant._anchor_carry(memo, "w", "xiao", [("lamp", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # another anchor
+    assert sextant._anchor_carry({}, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0, seed=(3.0, 0.4)) == [(0.4, G)]   # adopted last cycle
+    lamp = lay["floor"][0]["receivers"][0]
+    lamp["distance"] = 13.0
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # heard, beyond the solve's range cap
+    del lamp["distance"]
+    lamp["cords"] = {}
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # unplaced
+    lamp["cords"] = {"x": 390.0, "y": 200.0}
+    lay["floor"][0]["receivers"][0]["near_only_m"] = 1.0
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # a near-only proxy: no say
+    sextant._anchor_carry(memo, "w", None, [], "F", rooms, "Great", lay, 5.0)
+    assert memo == {}                                                       # not anchored: forgotten
+
+
 def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
     sextant._slot_runs.clear()
     holy = lambda *minors: {"slots": [[10770, m] for m in minors], "holy": True}
