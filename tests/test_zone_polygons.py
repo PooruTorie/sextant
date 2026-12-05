@@ -89,6 +89,15 @@ def test_find_sub_zone_for_point_matches_the_containing_sub_zone(tmp_path):
     assert (sub, parent) == ("unknown", None)
 
 
+def test_a_spot_switched_off_is_never_matched(tmp_path):
+    hass = make_hass(tmp_path)
+    layout = _layout()
+    layout["floor"][0]["subzones"][0]["off"] = True
+    data = _new_global_data(layout)
+    assert sextant.find_sub_zone_for_point(hass, data, "pet", "Ground Floor", Point(2, 2)) == ("unknown", None)
+    assert sextant._floor_sub_zone_polygons(hass, data, "pet", "Ground Floor") == []
+
+
 # --- caching -------------------------------------------------------------
 
 def test_zone_polygons_are_not_rebuilt_within_the_same_layout_version(tmp_path):

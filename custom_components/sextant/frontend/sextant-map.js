@@ -21,6 +21,7 @@ const REMARK_SIZE = 9;           // the note's dot; its text hangs off to the ri
 const RADAR_SIZE = 11;           // an mmWave sensor's marker
 const AP_SIZE = 10;              // a Wi-Fi access point's marker
 const HIT_SLOP = 8;
+const CIRCLE_MIN_PX = 3;   // a round spot's least radius on screen; the preview starts there too
 // Closest zoom: 20 screen px per map px, enough for a bedside table to fill a phone.
 const MAX_ZOOM = 20;
 const THING_RADIUS = 12;
@@ -833,7 +834,14 @@ export class SextantMap {
     this.invalidate();
     return pts && pts.length >= 3 ? pts : null;
   }
-  cancelDraft() { this.draft = null; this._drawHover = null; this.invalidate(); }
+  cancelDraft() { this.draft = null; this._drawHover = null; if (this.host.onDrawPoint) this.host.onDrawPoint([]); this.invalidate(); }
+  /** A round spot from the centre already placed to this point on its edge. */
+  _closeCircle(m) {
+    const c = this.draft?.[0], r = c ? Math.hypot(m.x - c.x, m.y - c.y) : 0;
+    if (r * this.view.k < CIRCLE_MIN_PX) return;   // a double click on the centre, not a radius
+    this.draft = roundShape(c.x, c.y, r);
+    if (this.host.onDrawClose) this.host.onDrawClose();
+  }
   /** Take back the last corner of the shape being drawn. True if there was one. */
   undoDraftPoint() {
     if (!this.draft?.length) return false;
@@ -972,11 +980,9 @@ export class SextantMap {
       // Drawing: each click adds a vertex; clicking the first vertex closes.
       const m = this.toMap(p);
       if (this.tool === "circle" && this.draft?.length) {
-        // A round spot: the first click was the centre, this one is on the edge.
-        const c = this.draft[0], r = Math.hypot(m.x - c.x, m.y - c.y);
-        if (r * this.view.k < HIT_SLOP) return;   // a double click, not a radius
-        this.draft = roundShape(c.x, c.y, r);
-        if (this.host.onDrawClose) this.host.onDrawClose();
+        // A round spot's edge: it counts when the finger lifts without moving
+        // (see _up), so a pinch or a pan never commits the spot by accident.
+        this._drag = { kind: "pan", start: p, view: { ...this.view }, moved: false, slop: e.pointerType === "touch" ? 10 : 3, edge: m };
         return;
       }
       if (this.draft && this.draft.length >= 3) {
@@ -1244,10 +1250,12 @@ export class SextantMap {
     this._drag = null;
     const placed = d?.kind === "pan" && d.place && !d.moved && e.type === "pointerup" && this.host.onMapClick;
     if (placed) this.host.onMapClick(d.place);
+    const edge = d?.kind === "pan" && d.edge && !d.moved && e.type === "pointerup";
+    if (edge) this._closeCircle(d.edge);
     this._snap = null;
     this._pinSnap = null;
     // A placement handled on pointer-up also consumes the browser click.
-    this.lastDragMoved = !!placed || !!(d && d.moved) || !!this._dragCancelled;
+    this.lastDragMoved = !!placed || !!edge || !!(d && d.moved) || !!this._dragCancelled;
     this._dragCancelled = false;
     if (!d) return;
     // A room dropped back home is no change.
@@ -1358,7 +1366,10 @@ export class SextantMap {
         const item = list[sel.index];
         if (item) {
           const pts = item.cords || [];
-          for (let v = 0; v < pts.length; v++) if (Math.hypot(pts[v].x - m.x, pts[v].y - m.y) <= slop + VERTEX_SIZE / this.view.k) return { kind: sel.kind, index: sel.index, id: item.entity_id, vertex: v };
+          // The nearest corner in reach: a small round spot's corners sit closer together than the reach.
+          let near = -1, best = slop + VERTEX_SIZE / this.view.k;
+          for (let v = 0; v < pts.length; v++) { const d = Math.hypot(pts[v].x - m.x, pts[v].y - m.y); if (d <= best) { best = d; near = v; } }
+          if (near >= 0) return { kind: sel.kind, index: sel.index, id: item.entity_id, vertex: near };
           for (let v = 0; v < pts.length; v++) {
             const a = pts[v], b = pts[(v + 1) % pts.length];
             const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -1368,7 +1379,7 @@ export class SextantMap {
       }
     }
     const subs = this.options.subzones && !(edit && this.locks.subzone) ? f.subzones || [] : [];
-    for (let i = subs.length - 1; i >= 0; i--) if ((subs[i].cords || []).length >= 3 && pointInPolygon(m, subs[i].cords)) return { kind: "subzone", index: i, id: subs[i].entity_id };
+    for (let i = subs.length - 1; i >= 0; i--) if ((subs[i].cords || []).length >= 3 && !(subs[i].off && !edit) && pointInPolygon(m, subs[i].cords)) return { kind: "subzone", index: i, id: subs[i].entity_id };
     const locked = edit && this.locks.zone ? { locked: true } : {};
     for (let i = (f.zones || []).length - 1; i >= 0; i--) if ((f.zones[i].cords || []).length >= 3 && pointInPolygon(m, f.zones[i].cords)) return { kind: "zone", index: i, id: f.zones[i].entity_id, ...locked };
     return null;
@@ -1535,13 +1546,13 @@ export class SextantMap {
     const k = this.view.k;
     list.forEach((item, index) => {
       const pts = item.cords || [];
-      if (pts.length < 2) return;
+      if (pts.length < 2 || (item.off && this.mode !== "edit")) return;   // a spot switched off is not on the plan, except to switch it back on
       const selected = this.selection && this.selection.kind === kind && this.selection.index === index;
       const hovered = this.hover && this.hover.kind === kind && this.hover.index === index;
       const noGo = !!item.no_go;
       // Live is for reading where things are: the rooms and spots sit back as
       // a tint. Edit keeps them strong, since there they are what you work on.
-      const soft = this.mode === "edit" ? 1 : 0.5;
+      const soft = this.mode === "edit" ? (item.off ? 0.35 : 1) : 0.5;
       const hue = kind === "subzone" ? null : thingHue(item.entity_id || "");
       ctx.beginPath();
       pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
@@ -1564,7 +1575,7 @@ export class SextantMap {
         ctx.strokeStyle = `hsla(${hue}, 60%, 40%, ${0.9 * soft})`;
       }
       ctx.lineWidth = (selected ? 3 : hovered ? 2 : 1.25) / k;
-      if (noGo) ctx.setLineDash([6 / k, 4 / k]);
+      if (noGo || item.off) ctx.setLineDash([6 / k, 4 / k]);
       ctx.fill();
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1572,7 +1583,7 @@ export class SextantMap {
       if (this.options.labels && item.entity_id) {
         const c = this._labelPoint(pts);
         const icon = kind === "zone" ? this.areaIcons[item.area_id] : null;
-        this._label(ctx, item.entity_id, c.x, c.y, kind === "subzone" ? 11 : 13, kind === "subzone" ? 0.75 : 0.9,
+        this._label(ctx, item.off ? `${item.entity_id} (off)` : item.entity_id, c.x, c.y, kind === "subzone" ? 11 : 13, kind === "subzone" ? 0.75 : 0.9,
           icon ? mdiPath(icon, () => this.invalidate()) : null, LABEL_PRIO.place);
       }
       if (this.mode === "edit" && selected && !this.locks[kind]) {
@@ -2188,7 +2199,7 @@ export class SextantMap {
     ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2 / k; ctx.setLineDash([6 / k, 4 / k]);
     ctx.stroke(); ctx.setLineDash([]);
     const h = this._drawHover;
-    if (h && this.tool === "circle") {
+    if (h && this.tool === "circle" && Math.hypot(h.x - pts[0].x, h.y - pts[0].y) * k >= CIRCLE_MIN_PX) {
       // The round spot a click here would make, and its radius.
       const c = pts[0], ring = roundShape(c.x, c.y, Math.hypot(h.x - c.x, h.y - c.y));
       ctx.beginPath(); ring.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath();

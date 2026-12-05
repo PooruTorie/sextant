@@ -86,6 +86,12 @@ for a tree or a round table. The **Round spot** tool (under More tools)
 draws one directly: click the centre, then the edge; the radius shows as
 you move. A round spot is stored as an ordinary 16-sided spot, so its
 corners drag like any other.
+A spot's **On** switch turns it off without deleting it - a Christmas
+tree in January: an off spot is drawn faded and dashed here and nowhere
+else, positioning ignores it and its spot sensors go away. Switched back on
+next December, it is matched again and its sensors come back with the same
+entity ids. An automation can do the same with `sextant.update_layout`
+(kind `subzones`, changes `off: true`, or `off: null` to switch it back on).
 **Proxies on this spot** names the proxies sitting on or against the
 furniture (a nightstand, an outlet at each end of a couch): when one hears a
 thing close by and clearly closer than every proxy not on the spot, that

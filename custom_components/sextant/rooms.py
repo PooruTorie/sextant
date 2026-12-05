@@ -113,8 +113,8 @@ def spot_keys(layout) -> list[dict]:
                     rooms[z["zone_id"]] = z   # spots name their room by its stable id (older plans by its name)
         for sub in floor.get("subzones") or []:
             parent = rooms.get(sub.get("parent")) if isinstance(sub, dict) else None
-            if parent is None or not sub.get("entity_id"):
-                continue
+            if parent is None or not sub.get("entity_id") or sub.get("off"):
+                continue   # a spot switched off has no sensors, as if deleted; switched back on it gets the same ids
             area = parent.get("area_id")
             out.append({"floor": floor["name"], "room": sub["entity_id"], "parent": parent["entity_id"],
                         "area_id": area if isinstance(area, str) and area else None, "floor_id": floor_id})

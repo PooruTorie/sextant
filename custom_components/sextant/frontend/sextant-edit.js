@@ -789,6 +789,7 @@ class SextantEdit extends LitElement {
   // --- tools -------------------------------------------------------------------
 
   _setTool(tool) {
+    if ((tool === "circle") !== (this._tool === "circle")) this._map?.cancelDraft();   // a room's corners are not a round spot's centre
     this._tool = tool;
     this._measure = null;
     if (tool !== "receiver") this._placing = null;
@@ -870,6 +871,7 @@ class SextantEdit extends LitElement {
       const parent = probes.map((q) => rooms.find((z) => this._inside(q, z.cords))).find(Boolean);
       f.subzones.push({ sub_zone_id: uid("subzone"), entity_id: freeName("Spot", f.subzones), parent: parent?.zone_id || null, poly: true,
         color: `hsl(${Math.floor(Math.random() * 360)}, 70%, 45%)`, cords: pts, type: "subzone" });
+      if (this._locks.subzone) this._setLock("subzone", false);   // you just drew one: you are editing spots
       this._selection = { kind: "subzone", index: f.subzones.length - 1 };
     }
     this._dirty = true;
@@ -1089,7 +1091,8 @@ class SextantEdit extends LitElement {
     const u = this._sizeUnit(), b = this._spotBox(item);
     const cur = { w: Math.round(((b.x1 - b.x0) / f.scale) * u.perM), d: Math.round(((b.y1 - b.y0) / f.scale) * u.perM) };
     const s = this._size?.id === item.sub_zone_id ? this._size : { id: item.sub_zone_id, corner: "tl" };
-    const set = (k, v) => { this._size = { ...s, [k]: v }; };
+    // From the latest edit, not this render's: Width then Depth typed before a render must both count.
+    const set = (k, v) => { this._size = { ...(this._size?.id === item.sub_zone_id ? this._size : s), [k]: v }; };
     return html`<div class="row">
       ${uiField({ label: `Width (${u.name}, across the plan)`, type: "number", step: 1, min: 1, value: s.w ?? cur.w, onChange: (v) => set("w", Number(v)), style: "width: 150px" })}
       ${uiField({ label: `Depth (${u.name}, up the plan)`, type: "number", step: 1, min: 1, value: s.d ?? cur.d, onChange: (v) => set("d", Number(v)), style: "width: 150px" })}
@@ -1648,7 +1651,8 @@ class SextantEdit extends LitElement {
           <div class="classpick">${this._classPicker(item)}</div>
           <div class="muted small">A ringed group goes together: pick Person or Pet and its kinds count too, shown without the grey background.</div>
         </div>
-        ${this._renderSpotSize(item, f)}
+        ${uiSwitch({ label: "On (off: ignored everywhere, kept for next time - a Christmas tree in January)", checked: !item.off, onChange: (v) => this._edit("off", v ? undefined : true) })}
+        ${this._locks.subzone ? nothing : this._renderSpotSize(item, f)}
         <details class="more"><summary>More options</summary>${this._renderSpotEvidence(item, f)}</details>` : nothing}
       ${this._locks[sel.kind] && !this._listing ? html`<div class="muted small">Rooms are locked: settings can be changed here, the shape cannot be moved or deleted. Unlock rooms with the padlock in the toolbar.</div>` : nothing}
       <div class="row" ?hidden=${this._listing || this._locks[sel.kind]}><span class="muted small">${(item.cords?.length ?? 1)} point(s)</span><span class="grow"></span>${sel.kind === "zone" || sel.kind === "subzone" ? uiButton({ label: "Square up", icon: "mdi:vector-square", onClick: () => this._squareUp(), title: "Make every edge that is nearly horizontal, vertical or 45° exactly that. Other angles stay as drawn" }) : nothing}${uiButton({ label: "Delete", kind: "danger", onClick: () => this._deleteSelection() })}</div>

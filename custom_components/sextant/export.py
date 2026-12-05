@@ -216,7 +216,7 @@ def build_map(layout, rows=(), people=(), names=None, now=None, floor=None, pres
                 a["neighbours"].append(b["name"])
                 b["neighbours"].append(a["name"])
         for s in f.get("subzones") or []:
-            if not isinstance(s, dict) or not s.get("entity_id"):
+            if not isinstance(s, dict) or not s.get("entity_id") or s.get("off"):
                 continue
             pts = _ring(s)
             if pts is None:

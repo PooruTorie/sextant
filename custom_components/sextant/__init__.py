@@ -8955,7 +8955,7 @@ def _floor_sub_zone_polygons(hass, data, entity, floor_name):
                 zone_name_by_id[z.get("zone_id") or z.get("entity_id")] = z.get("entity_id")
             for sub in floor.get("subzones") or []:
                 coords = sub.get("cords") or []
-                if len(coords) < 3:
+                if len(coords) < 3 or sub.get("off"):   # a spot switched off (a Christmas tree in January) is ignored
                     continue
                 polygon = Polygon([(c["x"], c["y"]) for c in coords])
                 if not polygon.is_valid:
