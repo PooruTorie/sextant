@@ -692,6 +692,24 @@ def test_a_room_turns_on_for_a_track_and_off_after_the_hold(tmp_path):
     assert office.calls[-1][0] is False and office.calls[-1][1]["radar"] == 0
 
 
+def test_a_track_a_pets_tag_claims_keeps_the_people_sensor_off(tmp_path):
+    hass, _ = _hass(tmp_path)
+    layout = st.get_layout(hass)
+    layout["thing_classes"] = {"willow": "cat", "phone": "phone"}
+    run(st.save_layout(hass, layout))
+    key = ("Office Floor", "Office")
+    office = _rooms(hass)[key]
+    people = _RoomSensor()
+    hass.data["sextant_room_people"] = {key: people}
+    sextant.apitricords = [_thing("willow", (500, 810))]          # the cat on the track
+    _written(hass)
+    assert office.calls[-1][0] is True and office.calls[-1][1]["radar"] == 1, "the room sensor counts the cat"
+    assert people.calls[-1][0] is False and "radar" not in people.calls[-1][1]["sources"]
+    sextant.apitricords = [_thing("phone", (500, 810))]           # a person on the track
+    _written(hass)
+    assert people.calls[-1][0] is True and "radar" in people.calls[-1][1]["sources"]
+
+
 def test_a_rooms_own_hold_outlasts_the_tuning(tmp_path):
     hass, states = _hass(tmp_path)
     layout = st.get_layout(hass)

@@ -195,6 +195,7 @@ Each room also gets `binary_sensor.<room>_sextant_people_occupancy`, the same
 answer without the pets: a cat's or dog's tag alone leaves it `off`, so
 lights can switch off on it while the pets stay put. Radars, other sensors
 and the force switch cannot tell a pet from a person, so they turn it `on`.
+The exception is a radar track that a pet's tag is on: that one is the pet.
 
 After a Home Assistant restart a room that was `on` stays `on` for up to ten
 minutes while Sextant places things again, unless the first readings say it
