@@ -1321,6 +1321,60 @@ def _raw_vector(layout):
     return out
 
 
+def _replay_inputs(layout, entity, jobs, raw_vec, fp_gain):
+    """What the election log keeps per row so replay.resolve can redo the cycle.
+
+    The raw readings (before correction, trim and range scale) rebuild every
+    floor's candidates under other corrections, heights or votes; each solved
+    floor keeps the truth marks' solver inputs (``weighted`` carries the jump
+    and quality weights, which a replay cannot rebuild). The elector's state
+    is added once the election has run. Floats are rounded to well under a
+    centimetre: a gzipped day is the budget.
+    """
+    floors = {}
+    for job in jobs:
+        f = {
+            "weighted": [[round(float(v), 3) for v in pt] for pt in job["weighted"]],
+            "bounds": [round(float(v), 1) for v in job["bounds"]],
+            "min_wr": round(float(job["min_wr"]), 4), "scale": job["scale"],
+        }
+        if job.get("stable_hint") is not None:
+            f["hint"] = [round(float(v), 3) for v in job["stable_hint"]]
+        if job.get("fingerprint") is not None:
+            f["fp"] = 1
+        floors[job["floor"]] = f
+    rp = {"raw": {a: round(m, 3) for a, m in raw_vec.items()}, "g": round(float(fp_gain), 5), "f": floors}
+    rs = _applied_range_scale(layout, entity)
+    if rs != 1.0:
+        rp["rs"] = round(float(rs), 5)
+    return rp
+
+
+def _floor_bounds(weighted, zone_polys):
+    """The box a floor's solve is held to: its receivers and rooms, with a margin."""
+    xs = [p[0] for p in weighted]
+    ys = [p[1] for p in weighted]
+    for _zone_id, polygon, _buffer_size, _no_go in zone_polys:
+        minx, miny, maxx, maxy = polygon.bounds
+        xs.extend((minx, maxx))
+        ys.extend((miny, maxy))
+    margin = 0.1 * max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    return (min(xs) - margin, min(ys) - margin, max(xs) + margin, max(ys) + margin)
+
+
+def _floor_margin(layout, entity, tenure, shut_in):
+    """(margin, switch_secs) the incumbent floor defends with: the class's or the
+    tuned margin plus the tenure bonus, and a shut door's own when shut in."""
+    margin = _class_tuning(layout, entity, "floor_switch_class_margin", _tuning(layout, "floor_switch_margin")) + _tuning(layout, "floor_tenure_bonus") * min(
+        1.0, tenure / _tuning(layout, "floor_tenure_full_secs")
+    )
+    switch_secs = _class_tuning(layout, entity, "floor_switch_class_secs", _tuning(layout, "floor_switch_secs"))
+    if shut_in:
+        margin = max(margin, _tuning(layout, "door_floor_margin"))
+        switch_secs = max(switch_secs, _tuning(layout, "door_leave_secs"))
+    return margin, switch_secs
+
+
 def _mark_rebase_fns(layout, entity):
     """(mult, rx_at) for truth.rebase: this thing's multiplier per receiver
     now, and the receiver placed at a point with its vertical leg."""
@@ -1406,6 +1460,25 @@ def _all_mark_refs(layout):
                 refs.append(ref)
         _mark_ref_cache.update(key=key, refs=refs)
     return _mark_ref_cache["refs"] or None
+
+
+def _election_log_settings(hass, layout):
+    """What the election log's rows were made under, for replay.resolve:
+    ``{name: (key, build)}`` for ElectionLog.flush. The layout (corrections,
+    heights, votes, tuning) changes only when saved; the probe vectors are
+    rebuilt every refresh and kept at most every SETTINGS_FP_SECS."""
+    vectors = _fingerprint_db.vectors()
+    held = _election_log_settings.__dict__.setdefault("fp", [None, 0.0])   # holding it keeps its id unique
+    now = time.time()
+    if vectors is not held[0] and now - held[1] >= election_log.SETTINGS_FP_SECS:
+        held[:] = [vectors, now]
+    refs = _all_mark_refs(layout)
+    version = get_layout_version(hass)
+    return {
+        "settings": ((version, id(refs)), # a copy made here: the file is written off the loop, where a save could change it mid-dump
+                     lambda: json.loads(json.dumps({"layout_version": version, "layout": layout, "mark_refs": refs or []}, default=str))),
+        "fp": (id(held[0]), lambda: {"vectors": held[0] or {}}),
+    }
 
 
 def _fp_gain_snapshot():
@@ -3263,14 +3336,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         # fitted position is the best point WITHIN the map, not a runaway fix
         # that would need clamping afterwards.
         zone_polys = _floor_zone_polygons(hass, new_global_data, entity, floor_name)
-        xs = [p[0] for p in weighted]
-        ys = [p[1] for p in weighted]
-        for _zone_id, polygon, _buffer_size, _no_go in zone_polys:
-            minx, miny, maxx, maxy = polygon.bounds
-            xs.extend((minx, maxx))
-            ys.extend((miny, maxy))
-        margin = 0.1 * max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
-        floor_bounds = (min(xs) - margin, min(ys) - margin, max(xs) + margin, max(ys) + margin)
+        floor_bounds = _floor_bounds(weighted, zone_polys)
 
         # Nothing here has moved much since last cycle (every receiver's jump
         # weight says so) and last cycle settled on this same floor: try
@@ -3308,13 +3374,18 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     # Donors are every floor that heard it, not just the solved ones: one
     # basement light is exactly the reading worth borrowing.
     borrowed = {}
+    raw_vec = _raw_vector(layout)
+    # The election log's replay inputs (election_log.py, replay.resolve): the truth
+    # marks' solver inputs per floor, plus the raw readings and the elector's state.
+    replay_in = _replay_inputs(layout, entity, jobs, raw_vec, fp_gain) \
+        if jobs and _tuning(layout, "election_log_hours") > 0 else None
     if jobs:
         try:
             borrowed = _cross_floor_points(layout, _floor_frames(hass, layout), to_solve, candidates, _thing_height(layout, entity))
         except Exception as e:  # noqa: BLE001 - a comparison must never cost the thing its position
             _LOGGER.debug("Cross-floor points skipped for %s: %s", entity, e)
         _truth_buffer.remember(entity, jobs, thing_vec if estimator != "geometric" else fingerprint.thing_vector(layout), fp_gain, estimator,
-                               raw_vec=_raw_vector(layout), cross=borrowed)
+                               raw_vec=raw_vec, cross=borrowed)
 
     solved = {}  # floor name -> everything the publish pipeline needs
     if jobs:
@@ -3337,6 +3408,10 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         if outcome is None:
             continue  # this floor's readings don't converge; not a contender
         fix, conf, rms_m, fp = outcome
+        if replay_in is not None and job.get("fingerprint") is not None:
+            # The match itself, so the blend replays exactly; re-matching needs the
+            # references, which the log's settings records hold only every few minutes.
+            replay_in["f"][job["floor"]]["fpm"] = None if fp is None else [fp["fix"][0], fp["fix"][1], fp["conf"], fp["ratio"]]
         floor_name, weighted, floor_bounds = job["floor"], job["weighted"], job["bounds"]
         zone_polys, scale = job["zone_polys"], job["scale"]
         solved[floor_name] = {
@@ -3448,34 +3523,38 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         }
         for f in scores
     }
-    probs = _update_floor_probabilities(
-        entity, scores, valid_floors, smoothing=_class_tuning(layout, entity, "floor_smoothing_class", FLOOR_PROB_SMOOTHING))
     now = time.time()
+    if replay_in is not None:
+        # What the elector held going into this cycle: enough to replay its pick.
+        replay_in["el"] = {
+            "inc": incumbent, "now": round(now, 3), "since": _floor_since.get(entity),
+            "p": {f: round(p, 6) for f, p in (_floor_probability.get(entity) or {}).items()},
+            "pa": _floor_probability_at.get(entity), "ch": dict(_floor_challenge.get(entity) or {}) or None,
+        }
+    probs = _update_floor_probabilities(
+        entity, scores, valid_floors, now=now, smoothing=_class_tuning(layout, entity, "floor_smoothing_class", FLOOR_PROB_SMOOTHING))
     # The incumbent's required lead grows with how long it has held the floor
     # (up to floor_tenure_bonus at floor_tenure_full_secs), so a floor that
     # has been right for ten minutes is not unseated by one geometry fluke.
     tenure = max(0.0, now - _floor_since.get(entity, now))
-    margin = _class_tuning(layout, entity, "floor_switch_class_margin", _tuning(layout, "floor_switch_margin")) + _tuning(layout, "floor_tenure_bonus") * min(
-        1.0, tenure / _tuning(layout, "floor_tenure_full_secs")
-    )
     zs = _zone_state.get(entity) or {}   # last cycle's room, on the incumbent floor
-    switch_secs = _class_tuning(layout, entity, "floor_switch_class_secs", _tuning(layout, "floor_switch_secs"))
     # Shut in a room on this floor (_elect_zone forgets it when the door opens): no stairs
     # behind a shut door, so only a strong lead held for door_leave_secs moves it.
     # Only while still in that room: one let out into the hall may take the stairs.
     _door_let_out(entity, incumbent, scores, now)
     shut_in = _floor_held_by_door(entity, incumbent)
-    if shut_in:
-        margin = max(margin, _tuning(layout, "door_floor_margin"))
-        switch_secs = max(switch_secs, _tuning(layout, "door_leave_secs"))
+    margin, switch_secs = _floor_margin(layout, entity, tenure, shut_in)
+    held = _floor_held(zs, (_floor_challenge.get(entity) or {}).get("led", now))
+    companion = not shut_in and _companion_holds_floor(hass, layout, entity, incumbent, now)
+    parked = bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
+                  and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES)
     lowest_floor_name, challenge = _elect_floor(
         probs, incumbent, solved, _floor_challenge.get(entity),
         now=now, switch_secs=switch_secs, margin=margin, scores=scores,
-        held=_floor_held(zs, (_floor_challenge.get(entity) or {}).get("led", now)),
-        shut_in=shut_in or _companion_holds_floor(hass, layout, entity, incumbent, now),
-        parked=bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
-                    and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES),
+        held=held, shut_in=shut_in or companion, parked=parked,
     )
+    if replay_in is not None:
+        replay_in["el"].update(held=held, door=bool(shut_in), comp=companion, park=parked, pick=lowest_floor_name)
     if challenge is None:
         _floor_challenge.pop(entity, None)
     else:
@@ -3513,6 +3592,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             claim = cross[1]
             if cross[0] != lowest_floor_name:
                 lowest_floor_name = cross[0]
+                if replay_in is not None:
+                    replay_in["el"]["xo"] = lowest_floor_name   # the cross-over's floor: not replayed, taken as logged
                 proxied = ()   # the claim itself places it there
                 _floor_challenge.pop(entity, None)
                 _floor_probability[entity] = {lowest_floor_name: 1.0}   # as a room switch does: the floor left has to earn its way back
@@ -3741,7 +3822,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             beacon = _tag_beacons.get(entity)
             if share is not None:
                 beacon = {**beacon, "share": share}
-            election_log.get(hass).add({**row, "beacon": beacon} if beacon else row, row["updated"])
+            election_log.get(hass).add({**row, **({"beacon": beacon} if beacon else {}),
+                                        **({"rp": replay_in} if replay_in is not None else {})}, row["updated"])
         # Feed the position history. Stored in METRES in this floor's frame, so
         # a later map re-export (which changes every pixel) cannot move the
         # past; the pixel projection happens at render time. A floor with no
@@ -3889,7 +3971,8 @@ def _fuse_fingerprint(spec, geo_fix, geo_conf):
     """
     if spec is None:
         return geo_fix, geo_conf, None
-    m = fingerprint.match(spec["thing"], spec["refs"], k=spec["k"], missing_m=spec["missing_m"])
+    # A replay (replay.resolve) may hand in the match the log recorded.
+    m = spec["match"] if "match" in spec else fingerprint.match(spec["thing"], spec["refs"], k=spec["k"], missing_m=spec["missing_m"])
     telemetry = None if m is None else {
         "fix": [round(m["x"], 1), round(m["y"], 1)],
         "conf": round(m["conf"], 3),
@@ -4474,8 +4557,8 @@ async def process_entities(hass, new_global_data):
     try:
         layout = get_layout(hass)
         # No layout to read the setting from is not "off": off deletes the files.
-        await election_log.get(hass).flush(
-            _tuning(layout, "election_log_hours") if isinstance(layout, dict) and layout else None)
+        hours = _tuning(layout, "election_log_hours") if isinstance(layout, dict) and layout else None
+        await election_log.get(hass).flush(hours, settings=_election_log_settings(hass, layout) if hours else None)
     except Exception as e:  # noqa: BLE001 - a log must never stop the things'
         _LOGGER.debug("Election log not flushed: %s", e)
     try:
