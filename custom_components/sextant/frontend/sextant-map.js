@@ -209,6 +209,18 @@ export function polygonCentroid(points) {
   return { x: cx / (6 * area), y: cy / (6 * area) };
 }
 
+/** A round spot as an ordinary polygon: `sides` corners on the ellipse with
+ * centre (cx, cy) and radii rx across, ry up the plan (rx = ry for a circle),
+ * rounded as drawn corners are. Stored like any drawn spot (poly: true), so
+ * positioning and the maps need nothing new. */
+export function roundShape(cx, cy, rx, ry = rx, sides = 16) {
+  const r = (v) => Math.round(v * 1000) / 1000;
+  return Array.from({ length: sides }, (_, i) => {
+    const a = (2 * Math.PI * i) / sides;
+    return { x: r(cx + rx * Math.cos(a)), y: r(cy + ry * Math.sin(a)) };
+  });
+}
+
 /** Signed distance from a point to a polygon's outline: positive inside. */
 function signedEdgeDistance(x, y, pts) {
   let inside = false, best = Infinity;
@@ -959,6 +971,14 @@ export class SextantMap {
     if (this.mode === "edit" && this.tool !== "select" && e.button === 0) {
       // Drawing: each click adds a vertex; clicking the first vertex closes.
       const m = this.toMap(p);
+      if (this.tool === "circle" && this.draft?.length) {
+        // A round spot: the first click was the centre, this one is on the edge.
+        const c = this.draft[0], r = Math.hypot(m.x - c.x, m.y - c.y);
+        if (r * this.view.k < HIT_SLOP) return;   // a double click, not a radius
+        this.draft = roundShape(c.x, c.y, r);
+        if (this.host.onDrawClose) this.host.onDrawClose();
+        return;
+      }
       if (this.draft && this.draft.length >= 3) {
         const first = this.toScreen(this.draft[0]);
         if (Math.hypot(first.x - p.x, first.y - p.y) < HIT_SLOP * 1.5) { if (this.host.onDrawClose) this.host.onDrawClose(); return; }
@@ -1123,7 +1143,7 @@ export class SextantMap {
       // The next corner, where a click would put it: snapped, so a right
       // angle is visible before it is committed.
       const m = this.toMap(p);
-      this._drawHover = this._free(e) ? m : snapCorner(m, this.draft[this.draft.length - 1], this.draft.length >= 2 ? this.draft[0] : null);
+      this._drawHover = this._free(e) || this.tool === "circle" ? m : snapCorner(m, this.draft[this.draft.length - 1], this.draft.length >= 2 ? this.draft[0] : null);
       this.invalidate();
     } else if (this._drawHover) {
       this._drawHover = null;
@@ -2168,7 +2188,15 @@ export class SextantMap {
     ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2 / k; ctx.setLineDash([6 / k, 4 / k]);
     ctx.stroke(); ctx.setLineDash([]);
     const h = this._drawHover;
-    if (h) {
+    if (h && this.tool === "circle") {
+      // The round spot a click here would make, and its radius.
+      const c = pts[0], ring = roundShape(c.x, c.y, Math.hypot(h.x - c.x, h.y - c.y));
+      ctx.beginPath(); ring.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath();
+      ctx.moveTo(c.x, c.y); ctx.lineTo(h.x, h.y);
+      ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 1.5 / k; ctx.setLineDash([4 / k, 4 / k]); ctx.stroke(); ctx.setLineDash([]);
+      const metres = this.floor?.scale ? Math.hypot(h.x - c.x, h.y - c.y) / this.floor.scale : null;
+      if (metres != null) this._label(ctx, this.host.fmtLen?.(metres) ?? `${metres.toFixed(2)} m`, (c.x + h.x) / 2, (c.y + h.y) / 2, 11, 0.95, null, LABEL_PRIO.focus);   // the radius beats other labels while drawing
+    } else if (h) {
       const last = pts[pts.length - 1];
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(h.x, h.y);
       ctx.strokeStyle = h.snapped ? "#ff9800" : "rgba(255,209,102,0.6)"; ctx.lineWidth = 1.5 / k;

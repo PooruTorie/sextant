@@ -20,7 +20,7 @@ target:
 ```
 
 **The toolbar** shows the four tools used every day: Select, Room, Proxy
-and Spot. No-go, Scale, Anchor, mmWave, Wi-Fi and Note are under **More
+and Spot. Round spot, No-go, Scale, Anchor, mmWave, Wi-Fi and Note are under **More
 tools** (the **⋯** button); the one in use shows in the toolbar until you
 go back to Select. A selected item's card shows its main fields, and the
 rest are under **More options**. A new room offers this floor's Home
@@ -80,6 +80,12 @@ room or spot does the same to a shape drawn before. A selected spot also
 takes its real size: measure the furniture, type the width (across the
 plan) and depth (up the plan) in inches or centimetres, pick the corner to
 keep where it is, and **Set size** makes the spot that exact rectangle.
+**Make round** makes it a circle of that size instead (an oval if width
+and depth differ), around the spot's centre: type the same width and depth
+for a tree or a round table. The **Round spot** tool (under More tools)
+draws one directly: click the centre, then the edge; the radius shows as
+you move. A round spot is stored as an ordinary 16-sided spot, so its
+corners drag like any other.
 **Proxies on this spot** names the proxies sitting on or against the
 furniture (a nightstand, an outlet at each end of a couch): when one hears a
 thing close by and clearly closer than every proxy not on the spot, that
@@ -103,7 +109,8 @@ shows the saved layout. Padlocks lock rooms, spots and
 proxies against selection so you cannot drag a wall while placing a proxy;
 rooms start locked. A locked room can still be clicked to see and change
 its settings; only its shape is held. A spot belongs to one room: the room under its first
-corner (or under its middle, if that corner is outside every room). Save
+corner (or under its middle, if that corner is outside every room; a round
+spot goes by its centre). Save
 trims any part that pokes through that room's walls, and a spot dragged
 wholly into another room moves to that room. A selected spot can be limited to the thing classes it
 takes — pick phone, watch and keys on a bedside table, cat on a cat bed —
