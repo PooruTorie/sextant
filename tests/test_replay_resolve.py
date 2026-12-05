@@ -106,6 +106,18 @@ def test_every_logged_cycle_replays_to_its_published_floor_and_fixes(tmp_path, m
     assert any(r["rp"]["el"]["inc"] == "F" and r["floor"] == "U" for r in things)
 
 
+def test_a_fingerprint_match_with_no_gain_ratio_still_positions_and_replays(tmp_path, monkeypatch):
+    # 2026.12.4.6: float(None) on the logged ratio failed every cycle for things whose match shared too few receivers.
+    real = fp.match
+    monkeypatch.setattr(fp, "match", lambda *a, **kw: {**real(*a, **kw), "ratio": None})
+    _layout_, rows = _logged(tmp_path, monkeypatch)
+    things = [r for r in rows if r.get("ent")]
+    assert len(things) == 18 and {r["floor"] for r in things} == {"F", "U"}
+    assert any(r["rp"]["f"].get("F", {}).get("fpm", [0] * 4)[3] is None for r in things)
+    for row, out in replay.resolve_rows(sextant, rows):
+        assert out["floor"] == row["floor"]
+
+
 def test_a_changed_correction_or_vote_changes_the_replay(tmp_path, monkeypatch):
     _layout_, rows = _logged(tmp_path, monkeypatch)
 

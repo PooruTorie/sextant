@@ -3455,7 +3455,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             # The match itself, so the blend replays exactly; re-matching needs the
             # references, which the log's settings records hold only every few minutes.
             replay_in["f"][job["floor"]]["fpm"] = None if fp is None else [
-                round(float(fp["fix"][0]), 3), round(float(fp["fix"][1]), 3), round(float(fp["conf"]), 6), round(float(fp["ratio"]), 6)]
+                round(float(fp["fix"][0]), 3), round(float(fp["fix"][1]), 3), round(float(fp["conf"]), 6),
+                None if fp.get("ratio") is None else round(float(fp["ratio"]), 6)]   # no ratio: too few shared receivers
         floor_name, weighted, floor_bounds = job["floor"], job["weighted"], job["bounds"]
         zone_polys, scale = job["zone_polys"], job["scale"]
         solved[floor_name] = {
