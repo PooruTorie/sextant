@@ -421,8 +421,10 @@ def presence_rooms(by_room, sensors, last_on, now, holds=None, hold_s=HOLD_S):
     occupancy sensor (an LD2412, a ceiling mmWave with no coordinates) sees
     the still audience a tracking radar drops. ``sensors`` is {(floor, room):
     on?}; ``last_on`` remembers when each last read on, so the room's hold
-    runs from there the way it does for a lost track. A room the tracks
-    already fill is left as it is: the sensor says "someone", not how many.
+    runs from there the way it does for a lost track. A room a person's
+    track already fills is left as it is: the sensor says "someone", not how
+    many. One that only pets' tracks fill gets one more, since the sensor
+    cannot tell the cat from someone sitting still beside it.
     """
     out = dict(by_room)
     for key, is_on in sensors.items():
@@ -431,8 +433,11 @@ def presence_rooms(by_room, sensors, last_on, now, holds=None, hold_s=HOLD_S):
         elif now - last_on.get(key, float("-inf")) > (holds or {}).get(key, hold_s):
             last_on.pop(key, None)
             continue
-        if not (out.get(key) or {}).get("count"):
+        seen = out.get(key) or {}
+        if not seen.get("count"):
             out[key] = {"count": 1, "held": 0 if is_on else 1}
+        elif seen["count"] <= seen.get("pets", 0):
+            out[key] = {**seen, "count": seen["count"] + 1, "held": seen.get("held", 0) + (0 if is_on else 1)}
     for key in [k for k in last_on if k not in sensors]:
         del last_on[key]
     return out

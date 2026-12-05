@@ -195,6 +195,7 @@ Each room also gets `binary_sensor.<room>_sextant_people_occupancy`, the same
 answer without the pets: a cat's or dog's tag alone leaves it `off`, so
 lights can switch off on it while the pets stay put. Radars, other sensors
 and the force switch cannot tell a pet from a person, so they turn it `on`.
+The exception is a radar track that a pet's tag is on: that one is the pet.
 
 After a Home Assistant restart a room that was `on` stays `on` for up to ten
 minutes while Sextant places things again, unless the first readings say it
@@ -226,7 +227,7 @@ sensor:
 | `count` | how many people-bearing things and pets |
 | `spots` | the spots they are in (the Couch, a bedside table) |
 | `presence` | `here` while any of them was heard within `stale_after_secs`, `quiet` while all have gone quiet (the sensor stays `on` until they are `away`), `None` when empty |
-| `radar` | how many people the mmWave sensors see in the room, held ones included; 1 when only the room's presence sensor says so |
+| `radar` | how many targets the mmWave sensors see in the room (pets and robots included), held ones included; 1 when only the room's presence sensor says so, one more when it is on beside only pets' tracks |
 | `unknown` | how many of the room's mmWave targets no tracked thing has claimed, held ones included: a guest, or someone without their phone. A pet's tag and a robot claim theirs; a pet without a tag counts. 0 when only the room's presence sensor says someone is there. It can read 1 while a phone's position lags its owner, so give an automation a `for:` |
 | `held` | `true` while the room is `on` only because its hold has not run out since the radar lost everyone |
 | `room`, `floor`, `area_id`, `floor_id` | the room, its floor, and the linked Home Assistant area and floor |

@@ -4852,6 +4852,9 @@ def _radar_push(hass, tracks):
 
 # (floor, room) -> when the room's presence sensor last read on (radars.presence_rooms).
 _room_presence_on = {}
+# Track id -> the pet tag that claimed it: a held track keeps it, so a cat walking out of
+# reach does not leave a person behind for the hold.
+_radar_pet_claims = {}
 
 
 async def _radar_cycle(hass, layout, now=None):
@@ -4923,8 +4926,13 @@ async def _radar_cycle(hass, layout, now=None):
     _radar_frame = {"t": now, "targets": tracks, "claims": claims}
     # Counted: the verified tracks, held ones included. A new one may yet be
     # a reflection, so it is drawn but not counted.
+    pets = {t["id"]: t["thing"] for t in tracks if t["thing"] and thing_class(layout, t["thing"]) in rooms_mod.PET_CLASSES}
+    pets.update({t["id"]: _radar_pet_claims[t["id"]] for t in tracks
+                 if t["state"] == "held" and not t["thing"] and t["id"] in _radar_pet_claims})
+    _radar_pet_claims.clear()
+    _radar_pet_claims.update(pets)
     counted = [t for t in tracks if t["state"] != "new"]
-    untracked = [t for t in counted if not t["thing"]]
+    untracked = [t for t in counted if not t["thing"] and t["id"] not in pets]
     update_sextant_sensor_state(hass, UNTRACKED_ENTITY_ID, len(untracked), {
         "rooms": sorted(set(t["room"] for t in untracked if t.get("room") and t["room"] != "unknown")),
         "targets": [{"room": t.get("room"), "floor": t["floor"], "radar": ", ".join(_radar_names(t)),
@@ -4935,10 +4943,11 @@ async def _radar_cycle(hass, layout, now=None):
     if _tuning(layout, "mmwave_rooms"):
         for t in counted:
             if t.get("room") and t["room"] != "unknown":
-                seen = by_room.setdefault((t["floor"], t["room"]), {"count": 0, "held": 0, "unknown": 0})
+                seen = by_room.setdefault((t["floor"], t["room"]), {"count": 0, "held": 0, "unknown": 0, "pets": 0})
                 seen["count"] += 1
                 seen["held"] += t["state"] == "held"
-                seen["unknown"] += not t["thing"]   # no phone, watch, pet tag or robot accounts for it
+                seen["unknown"] += not t["thing"] and t["id"] not in pets   # no phone, watch, pet tag or robot accounts for it
+                seen["pets"] += t["id"] in pets
         # shortcut: read on the radar's clock, so a room's presence sensor counts only while some radar is placed; give it its own tick if one is wanted without.
         sensors = {(f.get("name"), z.get("entity_id")): getattr(hass.states.get(z["presence_entity"]), "state", None) == "on"
                    for f in layout["floor"] for z in (f.get("zones") or [])
@@ -6865,8 +6874,10 @@ def _publish_rooms(hass):
         published[key] = (on, attrs)
         who = people_sensors.get(key)
         if who is not None:
-            # Radars, inputs and the force switch cannot tell a pet from a person, so they count as people here.
-            humans = bool(attrs.get("humans") or attrs.get("people")) or seen["count"] > 0 or bool(inputs)
+            # Radars, inputs and the force switch cannot tell a pet from a person, so they count as people here,
+            # except a radar track a pet's tag has claimed.
+            radar_people = seen["count"] > seen.get("pets", 0)
+            humans = bool(attrs.get("humans") or attrs.get("people")) or radar_people or bool(inputs)
             if humans and attrs.get("people"):
                 who.door_people = sorted((set(getattr(who, "door_people", None) or []) - elsewhere(key)) | set(attrs["people"]))
             who_grace = _restoring(who, humans, now)
@@ -6880,7 +6891,7 @@ def _publish_rooms(hass):
             hold_over = wm["on"] and not humans and not forced and not who_kept and not wm["door_hold"]
             people_on = wm["on"] or who_grace
             who.set_occupancy(people_on, {**attrs, "state": wm["state"],
-                                         "sources": rooms_mod.sources(bool(attrs.get("humans") or attrs.get("people")), seen["count"] > 0, inputs, forced,
+                                         "sources": rooms_mod.sources(bool(attrs.get("humans") or attrs.get("people")), radar_people, inputs, forced,
                                                                       wm["door_hold"], who_grace and not wm["on"], hold_over, who_kept),
                                          "since": datetime.fromtimestamp(wm["since"], timezone.utc).isoformat(timespec="seconds"), "people_only": True,
                                          "door_hold": wm["door_hold"],
