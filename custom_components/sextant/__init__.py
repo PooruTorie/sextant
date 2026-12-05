@@ -518,6 +518,9 @@ PARK_FLOOR_LEAD_S = 900.0
 # been through the wall), but only this long: Willow left the Master Bedroom at 23:00, came up
 # to the Catwalk at 06:23 with the door still shut, and was put back in the bedroom and held.
 DOOR_BACK_S = 600.0
+# A phone or watch shut in a room whose own proxies have missed it this long, every cycle, with its
+# dot outside and the cross-over claiming an open room, walked out as the door shut (_elect_zone).
+DOOR_WALK_UNHEARD_S = 20.0
 # A thing read inside a shut room for DOOR_HELD_MIN_S while kept out of it, until at most DOOR_HELD_OUT_S
 # before the door next shut, was at the door: that shutting's entry grace (door_entry_grace_secs) does not let it in. Leela, 2026-12-04 06:35: at the
 # Master Bedroom door 2.7 min, let in 10 s after an 8 s opening, held "shut in" 8.5 min. Over a day of
@@ -7891,7 +7894,14 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # Out as the door shut: just shut, the proxies claim an open room and none in its own room hears it.
     # David's watch, 2026-12-05 23:36: walked to the Office, shut its door from the hall and went back
     # to the Kitchen; only Kitchen proxies heard it, and it was held in the Office for 8 minutes.
-    walked_out = fresh and home is not None and incumbent == home and home not in proxied
+    # One missed cycle is a dropout, not a walk: the room's proxies must miss it for DOOR_WALK_UNHEARD_S.
+    unheard = st.get("unheard")
+    if home is None or incumbent != home or home in proxied:
+        st.pop("unheard", None)
+    else:
+        st["unheard"] = (unheard[0] if unheard and now - unheard[1] <= CROSS_GAP_S else now, now)
+    walked_out = (fresh and st.get("unheard") is not None and now - st["unheard"][0] >= DOOR_WALK_UNHEARD_S
+                  and instant_zone != home)
     if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and (home is None or walked_out):
         if home is not None:
             _let_out[entity] = _shut_in.pop(entity)   # this shutting does not hold it again
