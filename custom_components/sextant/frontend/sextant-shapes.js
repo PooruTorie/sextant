@@ -71,3 +71,15 @@ export function sameName(list, item) {
   const k = nameKey(item?.entity_id);
   return !!k && (list || []).some((s) => s !== item && !!s.no_go === !!item.no_go && nameKey(s.entity_id) === k);
 }
+
+// rooms.slug in Python: the part of a sensor id a name becomes.
+const slugKey = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "room";
+
+/** The name of another shape in the list whose name differs but becomes the same sensor id ("Tree Stand", "Tree-Stand"), or "". */
+export function slugTwin(list, item) {
+  const k = nameKey(item?.entity_id);
+  if (!k) return "";
+  const twin = (list || []).find((s) => s !== item && !!s.no_go === !!item.no_go && nameKey(s.entity_id)
+    && nameKey(s.entity_id) !== k && slugKey(s.entity_id) === slugKey(item.entity_id));
+  return twin ? twin.entity_id : "";
+}
