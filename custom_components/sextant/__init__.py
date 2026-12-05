@@ -3632,7 +3632,10 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             for room in [next((zid for zid, poly, _b, no_go in s["zone_polys"] if not no_go and poly.covers(Point(pt[0], pt[1]))), None)]
             if room is not None and ((f, room) == (incumbent, zs.get("zone")) or room not in shut.get(f, ()))
         ]
-        cross, fired = _cross_over(entity, heard_rooms, (incumbent, zs.get("zone")) if acts else None, cross_secs or CROSS_SHADOW_S, now)
+        if _anchor_unheard(entity, solved.get(incumbent), incumbent, zs.get("zone"), now):
+            cross, fired = (incumbent, zs.get("zone")), False
+        else:
+            cross, fired = _cross_over(entity, heard_rooms, (incumbent, zs.get("zone")) if acts else None, cross_secs or CROSS_SHADOW_S, now)
         if acts:
             proxied = {room for _m, (f, room) in heard_rooms if f == lowest_floor_name}
         # With the pull off it never names the floor: not even the one the floor election just left.
@@ -7607,6 +7610,21 @@ CROSS_GAP_S = 15.0       # a gap in the readings this long ends a running challe
 CROSS_SHADOW_S = 4.0     # the hold used for the logged answer while zone_cross_secs is 0
 
 
+def _anchor_unheard(entity, solve, floor, room, now):
+    """Anchored on a proxy in its published room that this cycle's readings left out: the rest
+    name a room it is not in, so the cross-over sits the cycle out, up to CROSS_GAP_S. Michelle's
+    watch, on the Great Room lamp 2026-12-05 12:25, went to the Kitchen for the 13 s the lamp dropped out."""
+    anchor = _anchor_state.get(entity) or {}
+    if not anchor.get("slug") or anchor.get("floor") != floor or solve is None:
+        return False
+    if any(name == anchor["slug"] for name, _m in solve.get("heard") or ()):
+        anchor["heard_at"] = now
+        return False
+    at = Point(anchor["x"], anchor["y"])
+    own = next((zid for zid, poly, _b, no_go in solve["zone_polys"] if not no_go and poly.covers(at)), None)
+    return own is not None and own == room and now - anchor.get("heard_at", anchor["since"]) <= CROSS_GAP_S
+
+
 def _cross_over(entity, heard, cur, secs, now):
     """The room the proxies name, from distances alone. Returns ((floor, room), fired).
 
@@ -7817,13 +7835,6 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
                 st["circle_left"] = (incumbent, now)
     else:
         st.pop("circle_out", None)
-    # Anchored on a proxy in its own room: no claim takes it out, at any inset (the inset guards moving
-    # in through a wall, not staying). While anchored that proxy is the nearest, so a claim elsewhere means
-    # it missed a few adverts: Michelle's watch, 2026-12-05 12:25, 0.7 m from a Great Room light that
-    # went unheard 15 s, was claimed into the Kitchen by a proxy 1.9 m off.
-    if (claim is not None and anchor_point is not None and incumbent is not None
-            and any(zid == incumbent and p.covers(anchor_point) for zid, p, _b, no_go in zone_polys if not no_go)):
-        claim = None
     if claim is not None and claim in valid and claim != incumbent and claim not in closed and not still and home is None:
         st["probs"] = {claim: 1.0}
         st.update(zone=claim, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None, entering=False,

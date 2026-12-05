@@ -3830,7 +3830,6 @@ def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
     for t in range(0, 65, 5):
         assert elect(200, t) == "Kitchen"                                    # locked by now
     assert elect(200, 70, claim="Den", closed={"Den"}) == "Kitchen"          # not through a shut door
-    assert elect(200, 72, claim="Den", anchor_point=Point(390, 200)) == "Kitchen"   # anchored on a Kitchen proxy, 0.1 m in: it missed a few adverts
     assert elect(200, 75, claim="Den") == "Den"                              # the fix is still mid-Kitchen
     for t in range(80, 195, 5):
         assert elect(200, t, proxied={"Den"}) == "Den"                       # a Den proxy hears it: the fix alone moves nothing ...
@@ -3888,6 +3887,21 @@ def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
         assert got == ("F", "A") and not fired
     # walking up to B's proxy still claims it
     assert any(sextant._cross_over("p", [(0.5, ("F", "B"))], ("F", "A"), 4.0, 1120.0 + 3 * i)[1] for i in range(3))
+
+
+def test_the_cross_over_waits_while_the_anchor_proxy_drops_out():
+    """Michelle's watch on the Great Room lamp: the lamp missing from one cycle's readings is no walk to the Kitchen."""
+    rooms = [("Great", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Kitchen", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+    solve = lambda *names: {"heard": [(n, 1.0) for n in names], "zone_polys": rooms}
+    sextant._anchor_state["w"] = {"floor": "F", "slug": "lamp", "since": 0.0, "x": 390.0, "y": 200.0}
+    assert not sextant._anchor_unheard("w", solve("lamp", "xiao"), "F", "Great", 100.0)
+    assert sextant._anchor_unheard("w", solve("xiao"), "F", "Great", 110.0)
+    assert not sextant._anchor_unheard("w", solve("xiao"), "F", "Great", 116.0)     # over CROSS_GAP_S: the cross-over decides again
+    assert not sextant._anchor_unheard("w", solve("xiao"), "F", "Kitchen", 105.0)   # the anchor is not in the published room
+    assert not sextant._anchor_unheard("w", solve("xiao"), "Up", "Great", 105.0)    # another floor
+    sextant._anchor_state.pop("w")
+    assert not sextant._anchor_unheard("w", solve("xiao"), "F", "Great", 105.0)     # not anchored
 
 
 def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
