@@ -983,6 +983,7 @@ export class SextantMap {
         // A round spot's edge: it counts when the finger lifts without moving
         // (see _up), so a pinch or a pan never commits the spot by accident.
         this._drag = { kind: "pan", start: p, view: { ...this.view }, moved: false, slop: e.pointerType === "touch" ? 10 : 3, edge: m };
+        this._draftPush = 0;   // this press added no corner: a pinch starting from it must not take back the centre
         return;
       }
       if (this.draft && this.draft.length >= 3) {

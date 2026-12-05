@@ -879,7 +879,7 @@ class SextantLive extends LitElement {
   _pinZoom() {
     if (this._pin?.step !== "where") return;
     const f = this._floorObj(), focus = this._pinFocus || {};
-    if (focus.spot) { const s = (f?.subzones || []).find((z) => z.entity_id === focus.spot); if (s?.cords?.length >= 3) return this._map?.zoomTo(s.cords, 0.55); }
+    if (focus.spot) { const s = (f?.subzones || []).find((z) => z.entity_id === focus.spot && !z.off); if (s?.cords?.length >= 3) return this._map?.zoomTo(s.cords, 0.55); }
     if (focus.room) { const z = (f?.zones || []).find((z) => z.entity_id === focus.room); if (z?.cords?.length >= 3) return this._map?.zoomTo(z.cords, 0.1); }
     this._map?.fit();
   }
