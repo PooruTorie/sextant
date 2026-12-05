@@ -15,9 +15,10 @@ SLAB_M = 3.0
 def _layout():
     """Two floors of the 10 m square: F with fingerprint references, one
     corrected receiver and a reading-quality cut; U above with ceiling-height
-    receivers, one that does not vote and one kept out of the solve."""
+    receivers, one that does not vote, one heard by its slug alone (no address)
+    and one kept out of the solve."""
     layout = _square_layout({"position_estimator": "fused", "election_log_hours": 24.0, "zone_hysteresis": False,
-                             "floor_switch_secs": 20.0})
+                             "floor_switch_secs": 20.0, "distance_estimator": "median"})
     ground = layout["floor"][0]
     for i, rx in enumerate(ground["receivers"]):
         rx["address"] = list(ADDR.values())[i]
@@ -28,6 +29,7 @@ def _layout():
         rx.update(entity_id=f"u{i}", address=f"bb:00:00:00:00:0{i}", height=2.4)
         rx.pop("correction", None)
     up["receivers"][2]["floor_vote"] = False
+    del up["receivers"][1]["address"]
     up["receivers"].append({"entity_id": "u_off", "address": "bb:00:00:00:00:09", "solve": False, "cords": {"x": 500.0, "y": 500.0}})
     for z in up["zones"]:
         z["entity_id"] += " Up"
@@ -36,25 +38,22 @@ def _layout():
     return layout
 
 
-def _cycle(hass, layout, x_m, y_m, on, k):
-    """One cycle with readings as update_receiver_radii leaves them: a raw range
-    with some noise, then correction, the mount height's leg, the radius."""
-    data = copy.deepcopy(layout)
-    thing_h = sextant._thing_height(data, "e")
-    for floor in data["floor"]:
+def _cycle(hass, layout, x_m, y_m, on, k, heard):
+    """One cycle through update_receiver_radii: Bermuda's ranges (with some
+    noise, one reading rated 0.8 by the median) by address, or by slug for the
+    receiver without one."""
+    heard.clear()
+    for floor in layout["floor"]:
         for i, rx in enumerate(floor["receivers"]):
             d = math.hypot(rx["cords"]["x"] / 100.0 - x_m, rx["cords"]["y"] / 100.0 - y_m)
             if floor["name"] != on:
                 d = math.hypot(d, SLAB_M)
-            raw = max(0.3, d * (1.0 + 0.08 * math.sin(3 * k + 7 * i + len(floor["name"]))))
-            dist = raw * sextant._close_range_correction(float(rx.get("correction") or 1.0), raw, data)
-            horizontal = dist
-            if "height" in rx:
-                dz = rx["height"] - thing_h
-                horizontal = math.sqrt(max(dist * dist - dz * dz, min(dist * dist, sextant.MIN_WEIGHT_RADIUS_M ** 2)))
-            rx["cords"]["r"] = floor["scale"] * horizontal
-            rx.update(distance=dist, raw_distance=raw, quality=0.8 if i == 3 else 1.0)
-    run(sextant.update_trilateration_and_zone(hass, [{"entity": "e", "data": data}], "e"))
+            reading = {"distance": max(0.3, d * (1.0 + 0.08 * math.sin(3 * k + 7 * i + len(floor["name"])))),
+                       "age": 1.0, "q": 0.8 if i == 3 else 1.0}
+            heard[("e", rx["address"]) if "address" in rx else ("slug", rx["entity_id"])] = reading
+    eids = {"entity": "e", "data": sextant._thing_layout(layout)}
+    run(sextant.update_receiver_radii(hass, eids))
+    run(sextant.update_trilateration_and_zone(hass, [eids], "e"))
 
 
 def _logged(tmp_path, monkeypatch):
@@ -65,6 +64,12 @@ def _logged(tmp_path, monkeypatch):
     monkeypatch.setattr(sextant, "_fingerprint_db", fp.ReferenceDB())
     sextant._fingerprint_db.ingest(_ranging())
     sextant._election_log_settings.__dict__.pop("fp", None)
+    heard = {}
+    monkeypatch.setattr(sextant.bermuda_source, "async_get_readings_by_address",
+                        lambda _h, **_kw: {key: r for key, r in heard.items() if key[0] == "e"})
+    monkeypatch.setattr(sextant.bermuda_source, "async_get_readings",
+                        lambda _h, **_kw: {("e", key[1]): r for key, r in heard.items() if key[0] == "slug"})
+    monkeypatch.setattr(sextant, "_median_distance", lambda reading, _w, _n: (reading["distance"], reading["q"]))
     clock = {"t": 1_800_000_000.0}
     monkeypatch.setattr(sextant.time, "time", lambda: clock["t"])
     layout = _layout()
@@ -72,8 +77,8 @@ def _logged(tmp_path, monkeypatch):
     path = [(2.0 + 0.3 * k, 5.0, "F") for k in range(8)] + [(4.5, 5.0 + 0.2 * k, "U") for k in range(10)]
     for k, (x, y, on) in enumerate(path):
         clock["t"] += 5.0
-        _cycle(hass, layout, x, y, on, k)
-        run(log.flush(24.0, now=clock["t"], settings=sextant._election_log_settings(hass, layout)))
+        _cycle(hass, layout, x, y, on, k, heard)
+        run(log.flush(24.0, now=clock["t"], settings=lambda: sextant._election_log_settings(layout, 7)))
     return layout, list(election_log.iter_rows(log.dirpath))
 
 
@@ -95,6 +100,9 @@ def test_every_logged_cycle_replays_to_its_published_floor_and_fixes(tmp_path, m
             assert all(abs(out["probs"][f] - p) < 2e-3 for f, p in row["floors"].items())
     # Both halves really ran: fused on F, and the elector moved floors from logged state.
     assert any(r["rp"]["f"].get("F", {}).get("fpm") for r in things)
+    # The slug-only receiver's reading and the median's rating were logged and used.
+    assert all("u1" in r["rp"]["raw"] and r["rp"]["q"] for r in things)
+    assert any("u1" in dict(r["floor_cands"].get("U", {}).get("heard") or []) for r in things)
     assert any(r["rp"]["el"]["inc"] == "F" and r["floor"] == "U" for r in things)
 
 
@@ -122,3 +130,47 @@ def test_a_changed_correction_or_vote_changes_the_replay(tmp_path, monkeypatch):
 def test_rows_without_replay_inputs_or_settings_are_skipped():
     assert replay.resolve(sextant, {"floor": []}, {"ent": "e"}) is None
     assert list(replay.resolve_rows(sextant, [{"t": 1.0, "ent": "e", "rp": {"raw": {}, "f": {}}}])) == []
+
+
+def test_an_edit_changes_which_floors_are_solved(tmp_path, monkeypatch):
+    _layout_, rows = _logged(tmp_path, monkeypatch)
+
+    def two_left_upstairs(lay):
+        for rx in lay["floor"][1]["receivers"][:2]:
+            rx["solve"] = False
+        return lay
+
+    got = list(replay.resolve_rows(sextant, rows, edit=two_left_upstairs))
+    assert got and all("U" not in out["floors"] and out["floor"] == "F" for _r, out in got)
+
+
+def test_a_proxy_on_two_floors_corrected_on_one_keys_the_mark_basis():
+    layout = _layout()
+    layout["floor"][1]["receivers"][0]["address"] = layout["floor"][0]["receivers"][1]["address"]
+    assert sextant._mark_basis(layout)   # 0.9 against None: sorted by repr, no TypeError
+
+
+def test_settings_that_fail_cost_the_line_not_the_rows(tmp_path):
+    log = election_log.ElectionLog(str(tmp_path))
+    log.add({"ent": "e", "floor": "F", "floor_cands": {"F": {}}}, 100.0)
+
+    def broken():
+        raise TypeError("'<' not supported")
+
+    assert run(log.flush(24.0, now=100.0, settings=broken)) == 1
+    assert [r.get("ent") for r in election_log.iter_rows(str(tmp_path))] == ["e"]
+
+
+def test_settings_lines_survive_a_mid_hour_start_and_a_clear(tmp_path):
+    log = election_log.ElectionLog(str(tmp_path))
+    settings = {"settings": (1, lambda: {"layout": {"floor": []}})}
+    hour = 1_800_000_000.0 // 3600 * 3600
+    for t in (hour + 10, hour + 1800):
+        log.add({"ent": "e", "floor": "F", "floor_cands": {"F": {}}}, t)
+        run(log.flush(24.0, now=t, settings=lambda: settings))
+    assert [("settings" in r, r.get("ent")) for r in election_log.iter_rows(str(tmp_path), since=hour + 900)] \
+        == [(True, None), (False, "e")]
+    run(election_log.clear(str(tmp_path)))
+    log.add({"ent": "e", "floor": "F", "floor_cands": {"F": {}}}, hour + 1900)
+    run(log.flush(24.0, now=hour + 1900, settings=lambda: settings))
+    assert "settings" in next(election_log.iter_rows(str(tmp_path)))

@@ -197,32 +197,36 @@ def _bound(core, fn, **state):
 
 def _readings(core, layout, ent, rp):
     """The thing's working copy of ``layout`` with this row's readings on its
-    receivers, as update_receiver_radii leaves it: the raw reading times the
-    correction, trim and range scale, and the projected radius."""
-    mult, _rx_at = core._mark_rebase_fns(layout, ent)
+    receivers, as update_receiver_radii leaves them: each receiver's own
+    correction, then the trim and range scale, the mount height's leg and
+    the projected radius, in the same order (so the same floats)."""
     thing_h = core._thing_height(layout, ent)
-    rs = rp.get("rs", 1.0)
+    factor = core._thing_distance_factor(layout, ent) * rp.get("rs", 1.0)
+    fade = core._close_fade_params(layout)
+    quality = rp.get("q") or {}
     out = core._thing_layout(layout)
     for floor in out["floor"]:
         scale = floor.get("scale")
         for rx in floor.get("receivers") or []:
-            address = rx.get("address")
-            raw = rp["raw"].get(address.lower()) if isinstance(address, str) else None
-            m = mult(address.lower(), raw) if raw is not None else None
-            if not scale or not m or not core._placed(rx):
+            key = core._replay_key(rx)
+            d = rp["raw"].get(key) if key else None
+            if d is None or scale is None or not core._placed(rx):
                 continue
-            d = raw * m * rs
+            c = rx.get("correction")
+            if isinstance(c, (int, float)) and c > 0:
+                d = d * core._close_range_correction(float(c), d, layout, fade)
+            d = d * factor
             horizontal = d
             h = rx.get("height")
-            if isinstance(h, (int, float)) and not isinstance(h, bool) and 0 <= h <= 10:
+            if isinstance(h, (int, float)) and 0 <= h <= 10:
                 dz = float(h) - thing_h
                 if thing_h <= core.UNDER_LEG_THING_MAX_M and not rx.get("near_only_m") \
                         and dz >= core.UNDER_LEG_MIN_M and d < core.UNDER_LEG_SHARE * dz:
                     continue
-                horizontal = math.sqrt(max(d * d - dz * dz, min(d * d, core.MIN_WEIGHT_RADIUS_M ** 2)))
+                horizontal = math.sqrt(max(d * d - dz * dz, min(d * d, core.MIN_WEIGHT_RADIUS_M * core.MIN_WEIGHT_RADIUS_M)))
             rx["cords"]["r"] = scale * horizontal
             rx["distance"] = d
-            rx["quality"] = 1.0   # not logged: the solved floors' weighted rows carry it
+            rx["quality"] = quality.get(key, 1.0)
     return out
 
 
@@ -235,9 +239,10 @@ def fp_references(core, layout, ent, gain, vectors, mark_refs):
 
 def resolve(core, layout, row, tuning=None, refs=None):
     """Redo one logged cycle under ``layout`` (a ``settings`` line's, edited or
-    not) with ``tuning`` laid over its own: every floor the cycle solved is
-    rebuilt from the raw readings and solved again, then scored, folded into
-    the odds and elected from the elector's logged state.
+    not) with ``tuning`` laid over its own: the floors are rebuilt from the
+    raw readings, chosen for a solve as the live cycle chooses them and solved
+    again, then scored, folded into the odds and elected from the elector's
+    logged state.
 
     The fingerprint half blends the match the cycle logged, unless ``refs``
     ({floor: references}, see fp_references) are given to match again: needed
@@ -252,22 +257,32 @@ def resolve(core, layout, row, tuning=None, refs=None):
     ent = row["ent"]
     lay = {**layout, "tuning": {**(layout.get("tuning") or {}), **(tuning or {})}}
     thing = _readings(core, lay, ent, rp)
-    cands = {c["name"]: c for c in core.extract_candidate_floors([{"entity": ent, "data": thing}], ent)}
+    ranked = core.extract_candidate_floors([{"entity": ent, "data": thing}], ent)
+    cands = {c["name"]: c for c in ranked}
     zones, _proxies = _floors(core, lay)
     estimator = core._thing_estimator(lay, ent)
     own = core._thing_fp_weight(lay, ent)
+    thing_vec = core.fingerprint.thing_vector(thing) if refs else {}
+    if refs is None:   # the floors that had references live
+        fp_floors = set(rp.get("fpf") or ()) if estimator != "geometric" else set()
+    else:
+        fp_floors = set(refs) if thing_vec and estimator != "geometric" else set()
+    el = rp.get("el") or {}
     jobs = []
-    for name, f in rp["f"].items():
-        cand = cands.get(name)
-        if cand is None:
-            continue
-        logged = {(round(pt[0], 3), round(pt[1], 3)): pt[3] for pt in f["weighted"]}
-        weighted = [(x, y, r, logged.get((round(x, 3), round(y, 3)), q), slant) for x, y, r, slant, q in cand["cords"]]
+    # The live choice of floors, so an edit can admit one the cycle did not solve.
+    for cand in core._floors_to_solve(ranked, el.get("inc"), fp_floors):
+        name = cand["name"]
+        f = rp["f"].get(name)
+        # A floor solved live has its weights (jump times quality) by receiver; one
+        # the cycle did not solve has no jump history, so its readings' quality alone.
+        logged = (f.get("w") or {}) if f is not None else None
+        weighted = [(x, y, r, q if logged is None else logged.get(eid, 1.0), slant)
+                    for (x, y, r, slant, q), (eid, _m) in zip(cand["cords"], cand["heard"])]
         polys, scale = zones.get(name, ([], None))
         spec = None
-        if f.get("fp") and estimator != "geometric":
+        if name in fp_floors:
             spec = {
-                "mode": estimator, "thing": core.fingerprint.thing_vector(thing) if refs else {},
+                "mode": estimator, "thing": thing_vec,
                 "refs": (refs or {}).get(name), "k": core._tuning(lay, "fingerprint_k"),
                 "missing_m": core._tuning(lay, "fingerprint_missing_m"),
                 "weight": own if own is not None else core._tuning(lay, "fingerprint_weight"),
@@ -275,15 +290,16 @@ def resolve(core, layout, row, tuning=None, refs=None):
                 "gain": rp.get("g", 1.0),
             }
             if refs is None:
-                fpm = f.get("fpm")
-                spec["match"] = None if fpm is None else {"x": fpm[0], "y": fpm[1], "conf": fpm[2], "ratio": fpm[3], "score": 0.0, "refs": []}
-            elif not spec["refs"]:
-                spec = None
+                if f is None or "fpm" not in f:
+                    spec = None   # no match logged for a floor the cycle did not solve: geometric only
+                else:
+                    fpm = f["fpm"]
+                    spec["match"] = None if fpm is None else {"x": fpm[0], "y": fpm[1], "conf": fpm[2], "ratio": fpm[3], "score": 0.0, "refs": []}
         jobs.append({
             "floor": name, "weighted": weighted, "bounds": core._floor_bounds(weighted, polys),
             "heard": cand.get("heard") or [], "no_vote": cand.get("no_vote") or set(),
             "min_wr": core.MIN_WEIGHT_RADIUS_M * scale if scale else 1e-3,
-            "stable_hint": tuple(f["hint"]) if f.get("hint") else None,
+            "stable_hint": tuple(f["hint"]) if f and f.get("hint") else None,
             "scale": scale, "zone_polys": polys, "fingerprint": spec,
         })
     solved = {}
@@ -303,7 +319,6 @@ def resolve(core, layout, row, tuning=None, refs=None):
     out = {"floors": {f: {"fix": [float(s["fix"][0]), float(s["fix"][1])], "conf": s["conf"], "rms_m": s["rms_m"],
                           "prox": prox[f], "score": scores[f]} for f, s in solved.items()},
            "probs": {}, "pick": None, "floor": None}
-    el = rp.get("el")
     if not el or not scores:
         return out
     now = el["now"]

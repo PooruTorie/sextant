@@ -1321,33 +1321,85 @@ def _raw_vector(layout):
     return out
 
 
-def _replay_inputs(layout, entity, jobs, raw_vec, fp_gain):
+def _replay_key(receiver):
+    """A receiver's reading key in the election log's ``rp.raw``: its address, or
+    its entity id when it has none (readings matched by slug, update_receiver_radii)."""
+    address = receiver.get("address")
+    if isinstance(address, str) and address:
+        return address.lower()
+    return receiver.get("entity_id") or None
+
+
+def _replay_inputs(layout, entity, jobs, fp_gain, fp_floors):
     """What the election log keeps per row so replay.resolve can redo the cycle.
 
-    The raw readings (before correction, trim and range scale) rebuild every
-    floor's candidates under other corrections, heights or votes; each solved
-    floor keeps the truth marks' solver inputs (``weighted`` carries the jump
-    and quality weights, which a replay cannot rebuild). The elector's state
-    is added once the election has run. Floats are rounded to well under a
-    centimetre: a gzipped day is the budget.
+    Every raw reading (before correction, trim and range scale) at full
+    precision, so a replay rebuilds every floor's candidates and picks the same
+    receivers, near-ties included (the rest is rounded to well under a
+    millimetre or a millionth: a gzipped day is the budget); the readings'
+    quality where under 1; each
+    solved floor's solver weights (jump times quality, which a replay cannot
+    rebuild) by receiver where not 1, its stable hint and whether it blended a
+    fingerprint; the floors with fingerprint references. The elector's state is
+    added once the election has run. The rest of a solve (positions, radii,
+    bounds) follows from the readings and the logged layout.
     """
+    raw, quality = {}, {}
+    for floor in (layout or {}).get("floor") or []:
+        for receiver in floor.get("receivers") or []:
+            m, key = receiver.get("raw_distance"), _replay_key(receiver)
+            if key is None or "distance" not in receiver or not isinstance(m, (int, float)) or isinstance(m, bool):
+                continue
+            raw[key] = float(m)
+            q = receiver.get("quality")
+            if isinstance(q, (int, float)) and not isinstance(q, bool) and 0 < q < 1:
+                quality[key] = round(float(q), 6)
     floors = {}
     for job in jobs:
-        f = {
-            "weighted": [[round(float(v), 3) for v in pt] for pt in job["weighted"]],
-            "bounds": [round(float(v), 1) for v in job["bounds"]],
-            "min_wr": round(float(job["min_wr"]), 4), "scale": job["scale"],
-        }
+        f = {}
+        weights = {name: round(float(pt[3]), 6) for (name, _m), pt in zip(job["heard"], job["weighted"]) if name and pt[3] != 1.0}
+        if weights:
+            f["w"] = weights
         if job.get("stable_hint") is not None:
             f["hint"] = [round(float(v), 3) for v in job["stable_hint"]]
         if job.get("fingerprint") is not None:
             f["fp"] = 1
         floors[job["floor"]] = f
-    rp = {"raw": {a: round(m, 3) for a, m in raw_vec.items()}, "g": round(float(fp_gain), 5), "f": floors}
+    rp = {"raw": raw, "g": round(float(fp_gain), 6), "f": floors}
+    if quality:
+        rp["q"] = quality
+    if fp_floors:
+        rp["fpf"] = sorted(fp_floors)
     rs = _applied_range_scale(layout, entity)
     if rs != 1.0:
-        rp["rs"] = round(float(rs), 5)
+        rp["rs"] = round(float(rs), 6)
     return rp
+
+
+def _floors_to_solve(candidates, incumbent, fp_floors):
+    """The candidate floors that get a solve this cycle.
+
+    Only floors with enough receivers to trilaterate compete for the solve
+    slots: an unsolvable floor whose single through-slab receiver reads
+    short must not consume a slot and push the only solvable floor out.
+    The incumbent, when solvable, ALWAYS defends its title - even ranked
+    below the cut - so nearest-slant noise alone can never evict it. A floor
+    with fingerprint references (``fp_floors``) can compete with a single
+    receiver hearing the thing; trilateration alone needs three. Only with
+    that receiver close, though: one or two far ones say "within 10 m of
+    the garage", and the best match for that put a phone still out in the
+    drive on the Couch.
+    """
+    solvable = [
+        c for c in candidates
+        if len(c["cords"]) >= 3 or (c["name"] in fp_floors and c["nearest_m"] <= FP_ONLY_MAX_NEAREST_M)
+    ]
+    to_solve = solvable[:FLOOR_CANDIDATES]
+    if incumbent is not None and not any(c["name"] == incumbent for c in to_solve):
+        inc_cand = next((c for c in solvable if c["name"] == incumbent), None)
+        if inc_cand is not None:
+            to_solve.append(inc_cand)
+    return to_solve
 
 
 def _floor_bounds(weighted, zone_polys):
@@ -1421,8 +1473,9 @@ def _rebased_samples(layout, mark):
 def _mark_basis(layout):
     """What a mark reference depends on: corrections, heights, trims, the fade."""
     rx = tuple(sorted(
-        (str(r.get("address")), r.get("correction"), r.get("height"))
-        for f in (layout or {}).get("floor") or [] for r in f.get("receivers") or []
+        ((str(r.get("address")), r.get("correction"), r.get("height"))
+         for f in (layout or {}).get("floor") or [] for r in f.get("receivers") or []),
+        key=repr,   # a proxy on two floors, corrected on one only: None against a float does not sort
     ))
     things = json.dumps([(layout or {}).get(k) for k in ("thing_ref_offsets", "thing_heights", "thing_height")], sort_keys=True, default=str)
     fade = tuple(_tuning(layout, k) for k in ("correction_close_fade", "correction_fade_near_m", "correction_fade_far_m"))
@@ -1462,21 +1515,22 @@ def _all_mark_refs(layout):
     return _mark_ref_cache["refs"] or None
 
 
-def _election_log_settings(hass, layout):
+def _election_log_settings(layout, version):
     """What the election log's rows were made under, for replay.resolve:
-    ``{name: (key, build)}`` for ElectionLog.flush. The layout (corrections,
-    heights, votes, tuning) changes only when saved; the probe vectors are
-    rebuilt every refresh and kept at most every SETTINGS_FP_SECS."""
+    ``{name: (key, build)}`` for ElectionLog.flush. ``layout`` and ``version``
+    are the cycle's own, read when it started: a save during the cycle must not
+    be logged against rows solved before it. The layout (corrections, heights,
+    votes, tuning) changes only when saved, and a save replaces the cached
+    layout rather than editing it; the probe vectors are rebuilt every refresh
+    and kept at most every SETTINGS_FP_SECS."""
     vectors = _fingerprint_db.vectors()
     held = _election_log_settings.__dict__.setdefault("fp", [None, 0.0])   # holding it keeps its id unique
     now = time.time()
     if vectors is not held[0] and now - held[1] >= election_log.SETTINGS_FP_SECS:
         held[:] = [vectors, now]
     refs = _all_mark_refs(layout)
-    version = get_layout_version(hass)
     return {
-        "settings": ((version, id(refs)), # a copy made here: the file is written off the loop, where a save could change it mid-dump
-                     lambda: json.loads(json.dumps({"layout_version": version, "layout": layout, "mark_refs": refs or []}, default=str))),
+        "settings": ((version, id(refs)), lambda: {"layout_version": version, "layout": layout, "mark_refs": refs or []}),
         "fp": (id(held[0]), lambda: {"vectors": held[0] or {}}),
     }
 
@@ -2271,12 +2325,12 @@ async def update_tracked_entities(hass):
             from .sensor import ensure_sensors_for_things  # sensor.py imports this package
             ensure_sensors_for_things(hass, unique_values)
             # Use a separate copy per entity to avoid cross-entity mutation side effects.
-            layout = get_layout(hass)
+            layout, version = get_layout(hass), get_layout_version(hass)
             _refresh_fingerprint_references(hass, layout, now_ts)
             new_global_data = [{"entity": ent, "data": _thing_layout(layout)} for ent in unique_values]
 
             started = time.perf_counter()
-            await process_entities(hass, new_global_data)
+            await process_entities(hass, new_global_data, cycle=(layout, version))
             _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
             async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
 
@@ -3263,11 +3317,6 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
 
     incumbent = update_trilateration_and_zone.last_floor.get(entity)
 
-    # Only floors with enough receivers to trilaterate compete for the solve
-    # slots: an unsolvable floor whose single through-slab receiver reads
-    # short must not consume a slot and push the only solvable floor out.
-    # The incumbent, when solvable, ALWAYS defends its title — even ranked
-    # below the cut — so nearest-slant noise alone can never evict it.
     layout = _layout_for(new_global_data, entity)
     estimator = _thing_estimator(layout, entity)
     refs_by_floor = {}
@@ -3281,21 +3330,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             fp_gain *= _fingerprint_db.gain_for(entity)
         refs_by_floor = fingerprint.build_references(layout, _fingerprint_db.vectors(), fp_gain, extra=_mark_refs(layout, entity))
         thing_vec = fingerprint.thing_vector(layout)
-    # A floor with references can compete on its fingerprint with a single
-    # receiver hearing the thing; trilateration alone needs three. Only with
-    # that receiver close, though: one or two far ones say "within 10 m of
-    # the garage", and the best match for that put a phone still out in the
-    # drive on the Couch.
-    solvable = [
-        c for c in candidates
-        if len(c["cords"]) >= 3
-        or (thing_vec and c["name"] in refs_by_floor and c["nearest_m"] <= FP_ONLY_MAX_NEAREST_M)
-    ]
-    to_solve = solvable[:FLOOR_CANDIDATES]
-    if incumbent is not None and not any(c["name"] == incumbent for c in to_solve):
-        inc_cand = next((c for c in solvable if c["name"] == incumbent), None)
-        if inc_cand is not None:
-            to_solve.append(inc_cand)
+    fp_floors = set(refs_by_floor) if thing_vec else set()
+    to_solve = _floors_to_solve(candidates, incumbent, fp_floors)
 
     # Phase 1 (event loop): prepare every candidate floor's solve inputs.
     # Phase 2 (executor): the solves themselves - the only real CPU work in
@@ -3377,7 +3413,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     raw_vec = _raw_vector(layout)
     # The election log's replay inputs (election_log.py, replay.resolve): the truth
     # marks' solver inputs per floor, plus the raw readings and the elector's state.
-    replay_in = _replay_inputs(layout, entity, jobs, raw_vec, fp_gain) \
+    replay_in = _replay_inputs(layout, entity, jobs, fp_gain, fp_floors) \
         if jobs and _tuning(layout, "election_log_hours") > 0 else None
     if jobs:
         try:
@@ -3411,7 +3447,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         if replay_in is not None and job.get("fingerprint") is not None:
             # The match itself, so the blend replays exactly; re-matching needs the
             # references, which the log's settings records hold only every few minutes.
-            replay_in["f"][job["floor"]]["fpm"] = None if fp is None else [fp["fix"][0], fp["fix"][1], fp["conf"], fp["ratio"]]
+            replay_in["f"][job["floor"]]["fpm"] = None if fp is None else [
+                round(float(fp["fix"][0]), 3), round(float(fp["fix"][1]), 3), round(float(fp["conf"]), 6), round(float(fp["ratio"]), 6)]
         floor_name, weighted, floor_bounds = job["floor"], job["weighted"], job["bounds"]
         zone_polys, scale = job["zone_polys"], job["scale"]
         solved[floor_name] = {
@@ -4524,7 +4561,7 @@ def _thing_layout(layout):
     return out
 
 
-async def process_entities(hass, new_global_data):
+async def process_entities(hass, new_global_data, cycle=None):
     """Process every thing, one at a time, letting the event loop run in between.
 
     This used to gather all of them. Each thing's work up to its first real
@@ -4555,10 +4592,12 @@ async def process_entities(hass, new_global_data):
     _update_people(hass)
     _maintain_dead_issues(hass)
     try:
-        layout = get_layout(hass)
+        # The layout the cycle's things were copied from (``cycle``), not one saved since.
+        layout, version = cycle or (get_layout(hass), get_layout_version(hass))
         # No layout to read the setting from is not "off": off deletes the files.
         hours = _tuning(layout, "election_log_hours") if isinstance(layout, dict) and layout else None
-        await election_log.get(hass).flush(hours, settings=_election_log_settings(hass, layout) if hours else None)
+        # Built by flush once it holds the rows: a failure there must not keep them buffered.
+        await election_log.get(hass).flush(hours, settings=(lambda: _election_log_settings(layout, version)) if hours else None)
     except Exception as e:  # noqa: BLE001 - a log must never stop the things'
         _LOGGER.debug("Election log not flushed: %s", e)
     try:
@@ -7182,7 +7221,9 @@ def _update_floor_probabilities(entity, scores, valid_floors=None, now=None, smo
         for floor in [f for f in probs if f not in valid_floors]:
             del probs[floor]
     total = sum(scores.values())
-    for floor in set(probs) | set(scores):
+    # Dict order, never a set's: _elect_floor breaks an exact tie by order, and a set's
+    # follows the hash seed, so a replay could pick the other floor.
+    for floor in [*probs, *(f for f in scores if f not in probs)]:
         target = (scores.get(floor, 0.0) / total) if total > 0 else 0.0
         probs[floor] = keep * probs.get(floor, 0.0) + (1.0 - keep) * target
     # Only a floor with no score this cycle is dropped: a solved incumbent pruned at low smoothing
