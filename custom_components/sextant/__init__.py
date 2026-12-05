@@ -3636,7 +3636,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         anchor = _anchor_state.get(entity) or {}
         if incumbent in solved:
             heard_rooms += _anchor_carry(_anchor_heard, entity, anchor.get("slug") if anchor.get("floor") == incumbent else None,
-                                         solved[incumbent].get("heard") or (), incumbent, solved[incumbent]["zone_polys"], zs.get("zone"), layout, now)
+                                         solved[incumbent].get("heard") or (), incumbent, solved[incumbent]["zone_polys"], zs.get("zone"), layout, now,
+                                         seed=(anchor.get("since"), anchor.get("m")))
         cross, fired = _cross_over(entity, heard_rooms, (incumbent, zs.get("zone")) if acts else None, cross_secs or CROSS_SHADOW_S, now)
         if acts:
             proxied = {room for _m, (f, room) in heard_rooms if f == lowest_floor_name}
@@ -7612,14 +7613,14 @@ CROSS_GAP_S = 15.0       # a gap in the readings this long ends a running challe
 CROSS_SHADOW_S = 4.0     # the hold used for the logged answer while zone_cross_secs is 0
 
 
-def _anchor_carry(memo, entity, slug, heard, floor, polys, room, layout, now):
+def _anchor_carry(memo, entity, slug, heard, floor, polys, room, layout, now, seed=None):
     """The anchor proxy's last reading, for a cycle whose readings left it out: [(metres, (floor, room))] or [].
 
     Anchored on a proxy in its published room, the rest of the readings name a room it is not in.
     Michelle's watch, on the Great Room lamp 2026-12-05 12:25, went to the Kitchen for the 13 s the
     lamp dropped out. Its last reading stands in for up to CROSS_GAP_S, so the cross-over still runs
     every cycle and its timers and averages see the room it is in. ``memo`` holds (slug, at, metres)
-    per entity: _anchor_heard live, the replay's own.
+    per entity: _anchor_heard live, the replay's own. ``seed`` is (at, metres) of the anchor's adoption.
     """
     if slug is None:
         memo.pop(entity, None)
@@ -7629,11 +7630,17 @@ def _anchor_carry(memo, entity, slug, heard, floor, polys, room, layout, now):
         memo[entity] = (slug, now, m)
         return []
     last = memo.get(entity)
+    if (last is None or last[0] != slug) and seed is not None and None not in seed:
+        last = (slug, *seed)   # adopted last cycle, before this memo saw it heard
     rx = next((rx for f in layout.get("floor") or [] if f.get("name") == floor for rx in f.get("receivers") or [] if str(rx.get("entity_id")) == str(slug)), None)
-    # A near-only proxy with no reading has no say (the anchor lets go of it at once), nor one with no floor vote.
-    if last is None or last[0] != slug or now - last[1] > CROSS_GAP_S or rx is None or rx.get("near_only_m") or not _votes_floor(rx):
+    cords = (rx or {}).get("cords") or {}
+    # A near-only proxy with no reading has no say (the anchor lets go of it at once), nor one with no floor
+    # vote, one kept out of positioning or unplaced. One with a reading the solve left out (beyond its range
+    # cap) is heard far off: no stale near reading stands in for that.
+    if (last is None or last[0] != slug or now - last[1] > CROSS_GAP_S or rx is None or rx.get("near_only_m") or not _votes_floor(rx)
+            or not _solves(rx) or cords.get("x") is None or cords.get("y") is None or isinstance(rx.get("distance"), (int, float))):
         return []
-    at = Point(rx["cords"]["x"], rx["cords"]["y"])
+    at = Point(cords["x"], cords["y"])
     own = next((zid for zid, poly, _b, no_go in polys if not no_go and poly.covers(at)), None)
     return [(last[2], (floor, room))] if own is not None and own == room else []
 
@@ -8383,7 +8390,7 @@ def _elect_anchor(entity, floor_name, receivers, layout, now=None):
 def _adopt_anchor(entity, floor_name, rx, now):
     _anchor_state[entity] = {
         "floor": floor_name, "slug": rx.get("entity_id"), "since": now, "pending": None, "away_since": None,
-        "x": float(rx["cords"]["x"]), "y": float(rx["cords"]["y"]),
+        "x": float(rx["cords"]["x"]), "y": float(rx["cords"]["y"]), "m": rx.get("distance"),
     }
     return {"slug": rx.get("entity_id"), "x": float(rx["cords"]["x"]), "y": float(rx["cords"]["y"])}
 

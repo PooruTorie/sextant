@@ -3917,6 +3917,14 @@ def test_the_anchor_proxys_last_reading_stands_in_while_it_drops_out():
     assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 16.0) == []      # over CROSS_GAP_S
     assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Kitchen", lay, 5.0) == []     # not its published room
     assert sextant._anchor_carry(memo, "w", "xiao", [("lamp", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # another anchor
+    assert sextant._anchor_carry({}, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0, seed=(3.0, 0.4)) == [(0.4, G)]   # adopted last cycle
+    lamp = lay["floor"][0]["receivers"][0]
+    lamp["distance"] = 13.0
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # heard, beyond the solve's range cap
+    del lamp["distance"]
+    lamp["cords"] = {}
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # unplaced
+    lamp["cords"] = {"x": 390.0, "y": 200.0}
     lay["floor"][0]["receivers"][0]["near_only_m"] = 1.0
     assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # a near-only proxy: no say
     sextant._anchor_carry(memo, "w", None, [], "F", rooms, "Great", lay, 5.0)
