@@ -345,7 +345,7 @@ async def ws_layout_save(hass, connection, msg):
         # A spot belongs to one room: clip each to its room before it is stored.
         confined = await hass.async_add_executor_job(_confine_spots, layout)
         losses = await save_layout(hass, layout)
-    if remove_target is not None and remove_target.exists():
+    if remove_target is not None and await hass.async_add_executor_job(remove_target.exists):
         try:
             await hass.async_add_executor_job(remove_target.unlink)
         except Exception as e:  # noqa: BLE001
