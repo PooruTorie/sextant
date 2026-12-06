@@ -25,8 +25,12 @@ def test_translated_errors_match_en_json():
         where = f"{name}:{node.lineno}"
         key = kw["translation_key"].value
         assert key in messages, where
+        # Without the domain the frontend cannot look the key up.
+        assert getattr(kw.get("translation_domain"), "id", None) == "DOMAIN", where
         # A positional English message keeps str(err) readable when the translation cache is stale (reload_code).
         assert node.args, f"{where}: no positional fallback message"
+        first = node.args[0]
+        assert not (isinstance(first, ast.Constant) and not str(first.value).strip()), f"{where}: empty fallback"
         wanted = {f for _, f, _, _ in string.Formatter().parse(messages[key]["message"]) if f}
         given = set()
         if "translation_placeholders" in kw:

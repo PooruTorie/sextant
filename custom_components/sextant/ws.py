@@ -333,31 +333,30 @@ async def ws_layout_save(hass, connection, msg):
     layout = msg["layout"]
     if (problem := layout_check.layout_problem(layout)) is not None:
         return _error(connection, msg, f"Not saved: {problem}")
-    remove_target = None
     remove = msg.get("remove_map")
-    if remove:
-        maps_path = maps_dir(hass)
-        remove_target = await hass.async_add_executor_job(core._safe_maps_child, maps_path, remove, None)
-        if remove_target is None or remove_target.name in core._PROTECTED_MAPS_FILES:
-            return _error(connection, msg, "invalid map to remove")
+    # Every await stays under the lock: a save that lands in between would be overwritten,
+    # or calibration refreshed from this older layout after it.
     async with LAYOUT_LOCK:
+        remove_target = None
+        if remove:
+            remove_target = await hass.async_add_executor_job(core._safe_maps_child, maps_dir(hass), remove, None)
+            if remove_target is None or remove_target.name in core._PROTECTED_MAPS_FILES:
+                return _error(connection, msg, "invalid map to remove")
         layout = merge_editor_layout(get_layout(hass), layout)
         # A spot belongs to one room: clip each to its room before it is stored.
         confined = await hass.async_add_executor_job(_confine_spots, layout)
         losses = await save_layout(hass, layout)
-    if remove_target is not None and await hass.async_add_executor_job(remove_target.exists):
+        if remove_target is not None and await hass.async_add_executor_job(remove_target.exists):
+            try:
+                await hass.async_add_executor_job(remove_target.unlink)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Could not remove map %s: %s", remove_target.name, e)
         try:
-            await hass.async_add_executor_job(remove_target.unlink)
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.warning("Could not remove map %s: %s", remove_target.name, e)
-    try:
-        core.refresh_receivers_from_coords(hass, layout)
-    except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
-        _LOGGER.debug("refresh_receivers_from_coords: %s", e)
-    connection.send_result(
-        msg["id"],
-        {"version": get_layout_version(hass), "confined": confined, "lost": losses},
-    )
+            core.refresh_receivers_from_coords(hass, layout)
+        except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
+            _LOGGER.debug("refresh_receivers_from_coords: %s", e)
+        version = get_layout_version(hass)
+    connection.send_result(msg["id"], {"version": version, "confined": confined, "lost": losses})
 
 
 @websocket_api.websocket_command({
