@@ -302,6 +302,12 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
         sextant._shut_in[ent] = ("Ground", "Office", 1000.0)
         sextant._publish_presence(hass, layout)
         assert loc._attrs["shut_in"] is True, "held while quiet: the flag stays"
+        door["state"] = "unavailable"   # a brief outage: the chip hides, the hold stays for the election
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs and ent in sextant._shut_in
+        door["state"] = "off"
+        sextant._publish_presence(hass, layout)
+        assert loc._attrs["shut_in"] is True
         door.update(state="off", at=2000.0)   # opened and shut again between two looks
         sextant._publish_presence(hass, layout)
         assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "not the shutting that held it: the hold ends too"

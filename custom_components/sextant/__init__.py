@@ -5330,9 +5330,11 @@ def _shut_attr(hass, layout, entity, floor, outside, now=None):
              for d in [rooms_mod.room_options(z)["door"]] if d]
     read = _door_read(hass, doors[-1], now) if doors else None
     shut_at = home[2] if len(home) > 2 else None
-    if read is None or rooms_mod.door_closed(read[0]) is not True or (shut_at is not None and read[1] != shut_at):
-        _shut_in.pop(entity, None)   # open, unreadable, or opened and shut again since: this shutting is over
-        return {}
+    closed = rooms_mod.door_closed(read[0]) if read else None
+    if closed is False or (closed and shut_at is not None and read[1] != shut_at):
+        _shut_in.pop(entity, None)   # open, or opened and shut again since: this shutting is over
+    if not closed or (shut_at is not None and read[1] != shut_at):
+        return {}   # unreadable (a brief outage) only hides the chip: the hold is the election's to drop
     return {"shut_in": True}
 
 
