@@ -290,7 +290,8 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
     door = {"state": "off", "at": 1000.0}
     hass.states = types.SimpleNamespace(get=lambda e: types.SimpleNamespace(
         state=door["state"], last_changed=datetime.datetime.fromtimestamp(door["at"], datetime.timezone.utc)) if e == "binary_sensor.office_door" else None)
-    layout = {**LAYOUT, "floor": [{"name": "Ground", "zones": [{"entity_id": "Office", "door": "binary_sensor.office_door"}]}]}
+    layout = {**LAYOUT, "floor": [{"name": "Ground", "zones": [{"entity_id": "Office", "cords": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 10}],
+                                                                     "door": "binary_sensor.office_door"}]}]}
     lf = sextant.update_trilateration_and_zone.__dict__.setdefault("last_floor", {})
     lf.pop(ent, None)
     try:
@@ -301,15 +302,18 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
         sextant._shut_in[ent] = ("Ground", "Office", 1000.0)
         sextant._publish_presence(hass, layout)
         assert loc._attrs["shut_in"] is True, "held while quiet: the flag stays"
+        door.update(state="off", at=2000.0)   # opened and shut again between two looks
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "not the shutting that held it: the hold ends too"
+        sextant._shut_in[ent] = ("Ground", "Office", None)   # a shutting no cycle saw: only the opening tells
+        sextant._publish_presence(hass, layout)
+        assert loc._attrs["shut_in"] is True
         door["state"] = "on"
         sextant._publish_presence(hass, layout)
         assert "shut_in" not in loc._attrs, "the door opened while it was quiet: no election saw it, the flag goes"
-        door.update(state="off", at=2000.0)
+        door["state"] = "off"
         sextant._publish_presence(hass, layout)
-        assert "shut_in" not in loc._attrs, "shut again since: not the shutting that held it"
-        door["at"] = 1000.0
-        sextant._publish_presence(hass, layout)
-        assert loc._attrs["shut_in"] is True
+        assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "closing again does not bring the old hold back"
         loc._attrs["kind"] = "outside"
         sextant._publish_presence(hass, layout)
         assert "shut_in" not in loc._attrs, "not outside"

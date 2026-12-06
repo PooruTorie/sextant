@@ -5319,17 +5319,20 @@ THING_SENSOR_SUFFIXES = ("_sextant_room", "_sextant_floor", "_sextant_nearest_ro
 
 def _shut_attr(hass, layout, entity, floor, outside, now=None):
     """The location sensor's ``shut_in`` while the thing is held in its room by the closed door
-    (_shut_in), for the cards' Shut in chip; {} otherwise, and outside. The door is read here too:
-    only an election drops the hold, and a quiet thing has none when the door opens."""
+    (_shut_in), for the cards' Shut in chip; {} otherwise, and outside. The door is read here too,
+    and the hold dropped as _elect_zone would: a quiet thing has no election when the door opens."""
     if outside or not _floor_held_by_door(entity, floor):
         return {}
     home = _shut_in[entity]
-    door = next((rooms_mod.room_options(z)["door"] for f in ((layout or {}).get("floor") or []) if f.get("name") == home[0]
-                 for z in (f.get("zones") or []) if z.get("entity_id") == home[1]), None)
-    read = _door_read(hass, door, now) if door else None
+    # The room's door as _zone_polys_for finds it: shapes with a polygon, the last door named.
+    doors = [d for f in ((layout or {}).get("floor") or []) if f.get("name") == home[0]
+             for z in (f.get("zones") or []) if z.get("entity_id") == home[1] and _zone_polygon(z) is not None
+             for d in [rooms_mod.room_options(z)["door"]] if d]
+    read = _door_read(hass, doors[-1], now) if doors else None
     shut_at = home[2] if len(home) > 2 else None
     if read is None or rooms_mod.door_closed(read[0]) is not True or (shut_at is not None and read[1] != shut_at):
-        return {}   # open, unreadable, or opened and shut again since: no longer this shutting's hold
+        _shut_in.pop(entity, None)   # open, unreadable, or opened and shut again since: this shutting is over
+        return {}
     return {"shut_in": True}
 
 
