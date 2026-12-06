@@ -286,18 +286,32 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
     loc._attrs["shut_in"] = True   # restored over a restart, or the door opened while it was quiet
     sextant._last_seen.clear(); sextant._presence_published.clear(); sextant._shut_in.clear(); sextant._zone_state.clear()
     sextant._last_seen[ent] = {"updated": time.time() - 300}
+    import datetime, types
+    door = {"state": "off", "at": 1000.0}
+    hass.states = types.SimpleNamespace(get=lambda e: types.SimpleNamespace(
+        state=door["state"], last_changed=datetime.datetime.fromtimestamp(door["at"], datetime.timezone.utc)) if e == "binary_sensor.office_door" else None)
+    layout = {**LAYOUT, "floor": [{"name": "Ground", "zones": [{"entity_id": "Office", "door": "binary_sensor.office_door"}]}]}
     lf = sextant.update_trilateration_and_zone.__dict__.setdefault("last_floor", {})
     lf.pop(ent, None)
     try:
-        sextant._publish_presence(hass, LAYOUT)
+        sextant._publish_presence(hass, layout)
         assert "shut_in" not in loc._attrs, "no hold: the flag goes"
         lf[ent] = "Ground"
         sextant._zone_state[ent] = {"zone": "Office"}
-        sextant._shut_in[ent] = ("Ground", "Office", None)
-        sextant._publish_presence(hass, LAYOUT)
+        sextant._shut_in[ent] = ("Ground", "Office", 1000.0)
+        sextant._publish_presence(hass, layout)
         assert loc._attrs["shut_in"] is True, "held while quiet: the flag stays"
+        door["state"] = "on"
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs, "the door opened while it was quiet: no election saw it, the flag goes"
+        door.update(state="off", at=2000.0)
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs, "shut again since: not the shutting that held it"
+        door["at"] = 1000.0
+        sextant._publish_presence(hass, layout)
+        assert loc._attrs["shut_in"] is True
         loc._attrs["kind"] = "outside"
-        sextant._publish_presence(hass, LAYOUT)
+        sextant._publish_presence(hass, layout)
         assert "shut_in" not in loc._attrs, "not outside"
     finally:
         lf.pop(ent, None); sextant._shut_in.clear(); sextant._zone_state.clear()
