@@ -277,3 +277,27 @@ def test_a_new_floor_map_is_taken_under_any_extension(tmp_path):
     (tmp_path / "Attic.png").write_bytes(b"x")
     assert sextant._map_taken(tmp_path, "attic.jpg") and sextant._map_taken(tmp_path, "Attic.png")
     assert not sextant._map_taken(tmp_path, "Basement.png")
+
+
+def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
+    ent = "thing"
+    hass = _hass_with_sensors(ent)
+    loc = hass.data["sextant_sensors"][f"sensor.{ent}_sextant_location"]
+    loc._attrs["shut_in"] = True   # restored over a restart, or the door opened while it was quiet
+    sextant._last_seen.clear(); sextant._presence_published.clear(); sextant._shut_in.clear(); sextant._zone_state.clear()
+    sextant._last_seen[ent] = {"updated": time.time() - 300}
+    lf = sextant.update_trilateration_and_zone.__dict__.setdefault("last_floor", {})
+    lf.pop(ent, None)
+    try:
+        sextant._publish_presence(hass, LAYOUT)
+        assert "shut_in" not in loc._attrs, "no hold: the flag goes"
+        lf[ent] = "Ground"
+        sextant._zone_state[ent] = {"zone": "Office"}
+        sextant._shut_in[ent] = ("Ground", "Office", None)
+        sextant._publish_presence(hass, LAYOUT)
+        assert loc._attrs["shut_in"] is True, "held while quiet: the flag stays"
+        loc._attrs["kind"] = "outside"
+        sextant._publish_presence(hass, LAYOUT)
+        assert "shut_in" not in loc._attrs, "not outside"
+    finally:
+        lf.pop(ent, None); sextant._shut_in.clear(); sextant._zone_state.clear()

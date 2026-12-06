@@ -116,7 +116,7 @@ export function chipDetail(states, name, ids, classes) {
     mapEntity: a.kind === "zone" && a.zone !== "home" ? atFix(states, a, [person, slug && `device_tracker.${slug}_sextant`, a.tracker]) : null,
     heardAt: heard ? Date.parse(heard) : null,
     activity: activityOf(a),   // a motion collar's resting / moving / zoomies
-    shutIn: !!t.shut_in && !outside && t.room === a.room,   // its thing is held in this room by the closed door
+    shutIn: !!t.shut_in && !outside && t.room === a.room && t.floor === a.floor,   // its thing is held in this room by the closed door
     ...boardPlace(states, slug),
   };
 }
