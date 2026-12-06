@@ -461,7 +461,7 @@ async def _read_legacy(path: Path):
 
 
 async def _remove_legacy(path: Path) -> None:
-    if not path.exists():
+    if not await asyncio.to_thread(path.exists):
         return
     try:
         await aiofiles.os.remove(path)
