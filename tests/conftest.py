@@ -18,7 +18,7 @@ import pytest
 
 
 def _translated_error():
-    """HomeAssistantError that renders its translation_key from en.json, as Home Assistant does."""
+    """HomeAssistantError that renders a bare translation_key from en.json, as Home Assistant does."""
     messages = json.loads((Path(__file__).parent.parent / "custom_components/sextant/translations/en.json").read_text())["exceptions"]
 
     class HomeAssistantError(Exception):
@@ -26,7 +26,8 @@ def _translated_error():
             super().__init__(*args)
             self.translation_key = translation_key
             self.translation_placeholders = translation_placeholders
-            self._text = messages[translation_key]["message"].format(**(translation_placeholders or {})) if translation_key else None
+            # As in Home Assistant: a positional message wins; only a bare key is rendered from en.json.
+            self._text = None if args or not translation_key else messages[translation_key]["message"].format(**(translation_placeholders or {}))
 
         def __str__(self):
             return self._text if self._text is not None else super().__str__()

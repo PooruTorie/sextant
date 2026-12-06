@@ -337,7 +337,7 @@ async def ws_layout_save(hass, connection, msg):
     remove = msg.get("remove_map")
     if remove:
         maps_path = maps_dir(hass)
-        remove_target = core._safe_maps_child(maps_path, remove, None)
+        remove_target = await hass.async_add_executor_job(core._safe_maps_child, maps_path, remove, None)
         if remove_target is None or remove_target.name in core._PROTECTED_MAPS_FILES:
             return _error(connection, msg, "invalid map to remove")
     async with LAYOUT_LOCK:

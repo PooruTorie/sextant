@@ -9178,7 +9178,7 @@ async def async_apply_tuning(hass, settings, reset=False, keep_maps=False):
     updates = {}
     for key, value in (settings or {}).items():
         if key not in TUNING_SPEC:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="unknown_tuning_key", translation_placeholders={"key": repr(key), "known": ", ".join(sorted(TUNING_SPEC))})
+            raise HomeAssistantError(f"unknown tuning key {key!r}; known: {', '.join(sorted(TUNING_SPEC))}", translation_domain=DOMAIN, translation_key="unknown_tuning_key", translation_placeholders={"key": repr(key), "known": ", ".join(sorted(TUNING_SPEC))})
         coerced = _coerce_tuning(key, value, None)
         if coerced is None:
             spec = TUNING_SPEC[key]
@@ -9188,12 +9188,12 @@ async def async_apply_tuning(hass, settings, reset=False, keep_maps=False):
                 else f"a map of class to a number between {spec[2]} and {spec[3]}" if spec[1] is dict
                 else f"a number between {spec[2]} and {spec[3]}"
             )
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="tuning_value", translation_placeholders={"key": key, "allowed": allowed, "value": repr(value)})
+            raise HomeAssistantError(f"{key} must be {allowed}, got {value!r}", translation_domain=DOMAIN, translation_key="tuning_value", translation_placeholders={"key": key, "allowed": allowed, "value": repr(value)})
         updates[key] = coerced
     async with LAYOUT_LOCK:
         data = get_layout_for_edit(hass)
         if not isinstance(data, dict):
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_layout_place")
+            raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
         stored = data.get("tuning")
         tuning = dict(stored) if isinstance(stored, dict) else {}  # a hand-edited non-map is dropped
         if reset:
@@ -9269,12 +9269,12 @@ def _register_calibration_services(hass) -> None:
         default = call.data.get("default")
         for name, value in heights.items():
             if not 0 <= value <= 10:
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="height_range", translation_placeholders={"name": repr(name), "value": str(value)})
+                raise HomeAssistantError(f"height for {name!r} must be between 0 and 10 m, got {value}", translation_domain=DOMAIN, translation_key="height_range", translation_placeholders={"name": repr(name), "value": str(value)})
 
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict) or not data.get("floor"):
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_layout_place")
+                raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
 
             seen: set[str] = set()
             changed = 0
@@ -9338,7 +9338,7 @@ def _register_calibration_services(hass) -> None:
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_layout")
+                raise HomeAssistantError("No Sextant layout saved yet.", translation_domain=DOMAIN, translation_key="no_layout")
             current = data.get("thing_heights")
             if not isinstance(current, dict):
                 current = {}
@@ -9363,7 +9363,7 @@ def _register_calibration_services(hass) -> None:
             floor = next((f for f in floors or [] if isinstance(f, dict) and f.get("name") == floor_name), None)
             if floor is None:
                 known = ", ".join(str(f.get("name")) for f in floors or [] if isinstance(f, dict))
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_floor", translation_placeholders={"floor": repr(floor_name), "floors": known or "none"})
+                raise HomeAssistantError(f"No floor named {floor_name!r}. Floors: {known or 'none'}", translation_domain=DOMAIN, translation_key="no_floor", translation_placeholders={"floor": repr(floor_name), "floors": known or "none"})
             touched = None
             try:
                 if action == "clear":
@@ -9403,11 +9403,12 @@ def _register_calibration_services(hass) -> None:
                         touched = floor_field.paint(floor, points, call.data.get("value", 1.0), call.data.get("mode", "set"))
             except (KeyError, TypeError) as err:
                 raise HomeAssistantError(
+                    f"sextant.set_floor_bias_field: {floor_name} has a room, spot or proxy without usable coordinates ({err!r})",
                     translation_domain=DOMAIN, translation_key="floor_field_coordinates",
                     translation_placeholders={"floor": str(floor_name), "error": repr(err)},
                 ) from err
             except ValueError as err:
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="floor_field_error", translation_placeholders={"error": str(err)}) from err
+                raise HomeAssistantError(f"sextant.set_floor_bias_field: {err}", translation_domain=DOMAIN, translation_key="floor_field_error", translation_placeholders={"error": str(err)}) from err
             await save_layout(hass, data)
         summary = floor_field.describe(floor)
         _LOGGER.info("sextant.set_floor_bias_field: %s on %s -> %s (cells painted: %s)",
@@ -9462,14 +9463,14 @@ def _register_calibration_services(hass) -> None:
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict) or not data.get("floor"):
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_layout")
+                raise HomeAssistantError("No Sextant layout saved yet.", translation_domain=DOMAIN, translation_key="no_layout")
             try:
                 changed = patch_layout(data, call.data["floor"], call.data["kind"],
                                        call.data.get("item"), call.data["changes"])
             except ValueError as e:
                 raise HomeAssistantError(str(e)) from e
             if (problem := layout_problem(data)) is not None:
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
+                raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
             confined = lost = []
             if changed:
                 confined = await hass.async_add_executor_job(ws_module._confine_spots, data)
@@ -9522,19 +9523,19 @@ def _register_calibration_services(hass) -> None:
         elif call.data.get("hours") is not None:
             until = now + 3600.0 * call.data["hours"]
         else:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pause_needs_time")
+            raise HomeAssistantError("pause_habits needs until or hours", translation_domain=DOMAIN, translation_key="pause_needs_time")
         if until <= now:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pause_past")
+            raise HomeAssistantError("pause_habits: until is already past", translation_domain=DOMAIN, translation_key="pause_past")
         if until - now > habits_mod.MAX_PAUSE_S:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pause_too_long")
+            raise HomeAssistantError("pause_habits: a pause can last at most a year", translation_domain=DOMAIN, translation_key="pause_too_long")
         pause = {"until": until, **{k: list(call.data[k]) for k in ("things", "classes") if call.data.get(k)}}
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_layout_place")
+                raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
             live = [p for p in data.get("habit_pauses") or [] if isinstance(p, dict) and (p.get("until") or 0) > now]
             if len(live) >= habits_mod.MAX_PAUSES:   # never end a running pause to make room
-                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="pause_limit", translation_placeholders={"count": str(len(live))})
+                raise HomeAssistantError(f"pause_habits: {len(live)} pauses already running; resume_habits ends them", translation_domain=DOMAIN, translation_key="pause_limit", translation_placeholders={"count": str(len(live))})
             data["habit_pauses"] = live + [pause]
             await save_layout(hass, data)
         _LOGGER.info("sextant.pause_habits: %s", pause)
@@ -9564,7 +9565,7 @@ def _register_calibration_services(hass) -> None:
 
         layout = get_layout(hass)
         if not isinstance(layout, dict):
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_layout_draw")
+            raise HomeAssistantError("No Sextant layout saved yet; draw a floor first.", translation_domain=DOMAIN, translation_key="no_layout_draw")
         rows = [r for r in (hass.data.get(DOMAIN, {}).get("apitricords") or []) if isinstance(r, dict)]
         now = time.time()
 
@@ -9579,7 +9580,7 @@ def _register_calibration_services(hass) -> None:
             return export_mod.build_map(layout, rows, people, names=names, now=now,
                                         floor=call.data.get("floor"), presence_of=presence_of)
         except ValueError as err:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="get_map_error", translation_placeholders={"error": str(err)}) from err
+            raise HomeAssistantError(f"sextant.get_map: {err}", translation_domain=DOMAIN, translation_key="get_map_error", translation_placeholders={"error": str(err)}) from err
 
     async_register_admin_service(hass,
         DOMAIN, "get_map", _get_map,
@@ -9594,7 +9595,7 @@ def _register_calibration_services(hass) -> None:
 
     async def _release(call: ServiceCall) -> None:
         if not release_thing(hass, call.data["thing"]):
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="unknown_thing", translation_placeholders={"thing": repr(call.data["thing"])})
+            raise HomeAssistantError(f"sextant.release: Sextant does not track a thing called {call.data['thing']!r}", translation_domain=DOMAIN, translation_key="unknown_thing", translation_placeholders={"thing": repr(call.data["thing"])})
 
     async_register_admin_service(hass, DOMAIN, "release", _release, schema=vol.Schema({vol.Required("thing"): cv.string}))
 
@@ -10234,7 +10235,7 @@ class SextantMapImageView(HomeAssistantView):
 
     async def get(self, request, file_name):
         hass = request.app["hass"]
-        target = _safe_maps_child(maps_dir(hass), file_name, _ALLOWED_MAP_EXTS)
+        target = await hass.async_add_executor_job(_safe_maps_child, maps_dir(hass), file_name, _ALLOWED_MAP_EXTS)
         if target is None or not await hass.async_add_executor_job(target.is_file):
             return web.Response(status=404, text="No such map")
         response = web.FileResponse(path=str(target))
@@ -10319,7 +10320,7 @@ class SextantSaveAPIText(HomeAssistantView):
             map_file = data.get("file")
             if not map_file:
                 return web.Response(status=400, text="Missing file")
-            map_target = _safe_maps_child(maps_path, map_file.filename, _ALLOWED_MAP_EXTS)
+            map_target = await hass.async_add_executor_job(_safe_maps_child, maps_path, map_file.filename, _ALLOWED_MAP_EXTS)
             if map_target is None:
                 return web.Response(status=400, text="Invalid map filename")
             # Up to 25 MB off aiohttp's temp file: not on the event loop.
@@ -10336,7 +10337,7 @@ class SextantSaveAPIText(HomeAssistantView):
         remove_target = None
         remove_file = data.get("remove")
         if remove_file:
-            remove_target = _safe_maps_child(maps_path, remove_file, None)
+            remove_target = await hass.async_add_executor_job(_safe_maps_child, maps_path, remove_file, None)
             if remove_target is None or remove_target.name in _PROTECTED_MAPS_FILES:
                 return web.Response(status=400, text="Invalid remove target")
 
