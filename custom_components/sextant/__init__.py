@@ -3919,7 +3919,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_nearest_room", nearest_zone, dict(here))
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_floor", lowest_floor_name, {**here, **u_floor})
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_spot", sub_zone, {"room": parent_zone, **here, **u_spot})
-        loc_attrs = {**loc_attrs, **here, **moving}
+        shut = _shut_attr(hass, layout, entity, lowest_floor_name, is_outside)
+        loc_attrs = {**loc_attrs, **here, **moving, **shut}
         if (settled := rooms_mod.settled_conf_of(loc_attrs, row["updated"])) is not None:
             loc_attrs["settled_conf"] = settled
         else:
@@ -5286,7 +5287,18 @@ def _publish_presence(hass, layout):
     # otherwise never be told it is away.
     suffix = "_sextant_location"
     with_sensors = {e[len("sensor."):-len(suffix)] for e in (hass.data.get("sextant_sensors") or {}) if e.endswith(suffix)}
+    last_floor = getattr(update_trilateration_and_zone, "last_floor", {})
     for ent in with_sensors | set(_last_seen):
+        # Shut in ends while a thing is quiet too (the door opens, a Release), and a restart restores the old flag.
+        loc = (hass.data.get("sextant_sensors") or {}).get(f"sensor.{ent}_sextant_location")
+        try:
+            if loc is not None:
+                la = loc._attrs or {}
+                want = _shut_attr(hass, layout, ent, last_floor.get(ent), la.get("kind") == "outside", now)
+                if bool(la.get("shut_in")) != bool(want):
+                    _patch_sensor_attrs(hass, f"sensor.{ent}_sextant_location", want, drop=() if want else ("shut_in",))
+        except Exception as e:  # noqa: BLE001 - a chip must never stop the presence below
+            _LOGGER.debug("shut_in not published for %s: %s", ent, e)
         seen = _last_seen.get(ent)
         seen = seen if isinstance(seen, dict) else {}
         presence = _presence_of(seen.get("updated"), now, layout)
@@ -5303,6 +5315,27 @@ def _publish_presence(hass, layout):
 
 
 THING_SENSOR_SUFFIXES = ("_sextant_room", "_sextant_floor", "_sextant_nearest_room", "_sextant_spot", "_sextant_location")
+
+
+def _shut_attr(hass, layout, entity, floor, outside, now=None):
+    """The location sensor's ``shut_in`` while the thing is held in its room by the closed door
+    (_shut_in), for the cards' Shut in chip; {} otherwise, and outside. The door is read here too,
+    and the hold dropped as _elect_zone would: a quiet thing has no election when the door opens."""
+    if outside or not _floor_held_by_door(entity, floor):
+        return {}
+    home = _shut_in[entity]
+    # The room's door as _zone_polys_for finds it: shapes with a polygon, the last door named.
+    doors = [d for f in ((layout or {}).get("floor") or []) if f.get("name") == home[0]
+             for z in (f.get("zones") or []) if z.get("entity_id") == home[1] and _zone_polygon(z) is not None
+             for d in [rooms_mod.room_options(z)["door"]] if d]
+    read = _door_read(hass, doors[-1], now) if doors else None
+    shut_at = home[2] if len(home) > 2 else None
+    closed = rooms_mod.door_closed(read[0]) if read else None
+    if closed is False or (closed and shut_at is not None and read[1] != shut_at):
+        _shut_in.pop(entity, None)   # open, or opened and shut again since: this shutting is over
+    if not closed or (shut_at is not None and read[1] != shut_at):
+        return {}   # unreadable (a brief outage) only hides the chip: the hold is the election's to drop
+    return {"shut_in": True}
 
 
 def _patch_sensor_attrs(hass, entity_id, attrs, drop=()):

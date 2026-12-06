@@ -82,6 +82,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
         ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`;
   const facts = html`<div class="facts">
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
+      ${d.shutIn ? fact("mdi:door-closed-lock", "Shut in", "var(--teal-color, #009688)", "The door shut with them inside: Sextant holds them in this room until it opens, or until they are heard clearly elsewhere for a while") : nothing}
       ${fact(WHERE_ICON[d.source] || "mdi:help-circle-outline", heard, "var(--purple-color, #926bc7)", `${heard} · ${src}`)}
       ${level ? fact(level.icon, level.word, level.colour, why) : nothing}
       ${d.activity ? fact(d.activity.icon, d.activity.label, d.activity.key === "still" ? "var(--blue-color, #2196f3)" : "var(--orange-color, #ff9800)", `Collar says ${d.activity.label.toLowerCase()}`) : nothing}
