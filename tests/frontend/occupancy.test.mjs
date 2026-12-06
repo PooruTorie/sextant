@@ -47,6 +47,12 @@ test("chipDetail finds a pet's spot through its person, and a bare thing through
   states["sensor.fry_sextant_pet_location"].attributes.via_class = "cat";
   assert.equal(chipDetail(states, "Fry", {}).thingClass, "cat");
   assert.equal(chipDetail(states, "Fry", {}, { fry_tag: "dog" }).thingClass, "dog");
+  // Shut in: from its thing's location sensor, only while the thing is in the room the person is shown in.
+  assert.equal(fry.shutIn, false);
+  states["sensor.fry_tag_sextant_location"].attributes.shut_in = true;
+  assert.equal(chipDetail(states, "Fry", {}).shutIn, true);
+  states["sensor.fry_tag_sextant_location"].attributes.room = "Office";
+  assert.equal(chipDetail(states, "Fry", {}).shutIn, false);
 });
 
 test("chipDetail marks a person tracked by a locked phone", async () => {

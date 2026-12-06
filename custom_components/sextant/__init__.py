@@ -3919,7 +3919,9 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_nearest_room", nearest_zone, dict(here))
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_floor", lowest_floor_name, {**here, **u_floor})
         update_sextant_sensor_state(hass, f"sensor.{entity}_sextant_spot", sub_zone, {"room": parent_zone, **here, **u_spot})
-        loc_attrs = {**loc_attrs, **here, **moving}
+        # Shut in behind its room's closed door (_shut_in): the cards mark it, as the panel does.
+        shut = {"shut_in": True} if _floor_held_by_door(entity, lowest_floor_name) else {}
+        loc_attrs = {**loc_attrs, **here, **moving, **shut}
         if (settled := rooms_mod.settled_conf_of(loc_attrs, row["updated"])) is not None:
             loc_attrs["settled_conf"] = settled
         else:
