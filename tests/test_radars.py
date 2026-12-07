@@ -848,8 +848,11 @@ def test_target_list_entity_is_a_radar_in_cm():
 
 
 def test_target_list_edge_cases():
-    spec = radars.device_spec(["sensor.k_mmwave_targets", "sensor.k_target_1_x", "sensor.k_target_1_y"])
+    assert radars.device_spec(["sensor.k_mmwave_targets", "sensor.k_target_1_x", "sensor.k_target_1_y"])["targets"][0].get("list") is None
+    spec = radars.device_spec(["sensor.k_mmwave_targets"])
     assert spec["targets"][0].get("list") and spec["has_z"]
+    hist = types.SimpleNamespace(state="2", attributes={"history": [{"x": 101, "y": 201}]})
+    assert radars.read_targets(spec, lambda e: hist, 6.0) == []
     read = lambda st: radars.read_targets(spec, lambda e: st, 6.0)
     stale = types.SimpleNamespace(state="unavailable", attributes={"targets": [{"x": 100, "y": 200}]})
     assert read(stale) == []

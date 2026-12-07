@@ -96,7 +96,7 @@ def device_spec(entity_ids):
         {"x": t["x"], "y": t["y"], "z": t.get("z"), "speed": t.get("speed"), "active": t.get("active")}
         for _n, t in sorted(targets.items()) if "x" in t and "y" in t
     ]
-    if list_entity:  # carries every target, so it wins over a lone or unavailable x/y pair
+    if list_entity and not usable:  # shortcut: x/y pairs win when a device has both, none known
         usable = [{"list": list_entity, "slot": n, "z": list_entity} for n in range(LIST_SLOTS)]
     if not usable:
         return None
@@ -125,8 +125,7 @@ def _list_targets(st):
         v = None
     if not isinstance(v, list):
         attrs = st.attributes or {}
-        v = next((a for k in ("targets", "mmwave_targets") if isinstance(a := attrs.get(k), list)),
-                 next((a for a in attrs.values() if isinstance(a, list) and a), []))
+        v = next((a for k in ("targets", "mmwave_targets") if isinstance(a := attrs.get(k), list)), [])
     return [t for t in v if isinstance(t, dict)]
 
 
