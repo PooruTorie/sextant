@@ -175,17 +175,19 @@ An mmWave presence sensor that tracks people as coordinates - an Everything
 Presence Pro or Lite, an Apollo R PRO-1, anything reporting
 `target_1_x` / `target_1_y`, or an Inovelli Blue mmWave switch (VZM32-SN)
 whose targets come as one `mmwave_targets` list - can be put on the plan
-with the **mmWave** tool. The Inovelli switch reports targets only on
-Zigbee2MQTT with `mmWaveTargetInfoReport` turned on; without it (or on ZHA)
-it has no coordinates and is not offered.
-
-A sensor that only says someone is there, with no coordinates, is not an
-mmWave sensor here: add its occupancy `binary_sensor` to the room's inputs
-in the room setup's **Who is here** step instead. Click where it is mounted, pick the device (Sextant finds every
-device that reports target coordinates), and turn the marker the way the
+with the **mmWave** tool. Click where it is mounted, pick the device (Sextant finds every
+device with enabled target-coordinate entities), and turn the marker the way the
 sensor faces: 0° is straight up the plan, clockwise from there, with quick
 buttons for the four walls and 15° nudges. The wedge drawn from it is what
 it sees: the range set on the device, ±60° either side.
+
+The Inovelli switch fills its `mmwave_targets` list only on Zigbee2MQTT with
+`mmWaveTargetInfoReport` turned on. On ZHA it has no such entity and is not
+offered; with reporting off it may still be offered but shows no targets.
+
+A sensor that only says someone is there, with no coordinates, does not go
+on the plan with this tool: add its occupancy `binary_sensor` to the room's
+inputs in the room setup's **Who is here** step instead.
 
 While it is selected, its targets show as pink dots, placed as the draft
 has it, refreshed every two seconds. Walk straight away from the sensor:
