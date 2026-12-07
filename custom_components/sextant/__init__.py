@@ -5079,7 +5079,7 @@ async def _robot_cycle(hass, layout):
             continue  # unavailable or unknown: publish nothing, and it goes quiet
         if not rs["inflight"] and now - rs["last_poll"] >= _tuning(layout, "robot_poll_secs"):
             rs["inflight"], rs["last_poll"] = True, now
-            hass.async_create_background_task(_robot_poll(hass, vac), f"sextant robot poll {vac}")
+            rs["task"] = hass.async_create_background_task(_robot_poll(hass, vac), f"sextant robot poll {vac}")
         # A fix older than the position timeout is not published again as fresh.
         if rs["map"] is not None and rs["at"] is not None and now - rs["at"] <= _position_timeout(layout):
             await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], state)
@@ -5150,7 +5150,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
                      or now - rs["last_poll"] >= _tuning(layout, "robot_poll_secs"))):
             rs["inflight"], rs["last_poll"] = True, now
             rs.update(poll_map_id=map_id, poll_rotation=rotation)
-            hass.async_create_background_task(
+            rs["task"] = hass.async_create_background_task(
                 _ecovacs_robot_poll(hass, vac, map_id, rotation, rs.get("epoch", 0)),
                 f"sextant Ecovacs position poll {vac}",
             )
@@ -5271,6 +5271,16 @@ async def _robot_poll(hass, vac):
         if isinstance(pos, dict) and isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
             rs["map"], rs["at"], rs["fails"] = (float(pos["x"]), float(pos["y"])), time.time(), 0
             rs["reads_ok"] = rs.get("reads_ok", 0) + 1
+            # Published now, not on the next timer pass: a short position_timeout could have expired it by then.
+            layout = get_layout(hass)
+            cfg = _robots(layout).get(vac)
+            st = hass.states.get(vac)
+            if (isinstance(cfg, dict) and (cfg.get("fit") or {}).get("transform") and cfg.get("floor")
+                    and st is not None and st.state in ROBOT_OUT_STATES):
+                try:
+                    await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], st.state)
+                except Exception as e:  # noqa: BLE001 - the read was good; the timer retries the publish
+                    _LOGGER.debug("Robot %s: read not published: %s", vac, e)
         else:
             rs["reads_failed"] = rs.get("reads_failed", 0) + 1
             rs["last_error"] = "no position in the answer"
@@ -10340,6 +10350,9 @@ async def async_setup_entry(hass, entry):
             if hass.data.pop("sextant_robot_tick_stop", None) is None:
                 return  # already stopped: unload does it first, the entry's callback is the backstop
             stop_timer()
+            for rs in _robot_state.values():  # reads still out must not publish after unload
+                if (read := rs.pop("task", None)) is not None:
+                    read.cancel()
             for task in list(_robot_tick_busy):
                 if task is not None:
                     task.cancel()  # a pass mid-await must not publish after unload

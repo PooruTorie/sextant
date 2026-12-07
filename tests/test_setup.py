@@ -120,3 +120,30 @@ def test_setup_and_unload_round_trip(tmp_path, monkeypatch):
     assert run(sextant.async_setup(hass, {})) is True
     assert hass.data["sextant_initialized"] and not hass.tasks[-1].cancelled and not hass.tasks[-2].cancelled
     hass.tasks[-1].cancel(); hass.tasks[-2].cancel()
+
+
+def test_unloading_cancels_robot_reads_still_out(tmp_path, monkeypatch):
+    entry = _Entry()
+    hass = _full_hass(tmp_path, entry)
+
+    async def register_panel(_hass, **kw):
+        pass
+
+    monkeypatch.setattr(sextant.panel_custom, "async_register_panel", register_panel)
+    hass.data["sextant"] = {}
+    run(st.save_layout(hass, {"floor": [], "tuning": {}}))
+    assert run(sextant.async_setup_entry(hass, entry)) is True
+
+    class _Read:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    read = _Read()
+    sextant._robot_state["vacuum.x"] = {"task": read}
+    try:
+        run(sextant.async_unload_entry(hass, entry))
+        assert read.cancelled and "sextant_robot_tick_stop" not in hass.data
+    finally:
+        sextant._robot_state.pop("vacuum.x", None)

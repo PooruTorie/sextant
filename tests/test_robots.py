@@ -168,6 +168,7 @@ def test_a_cleaning_robot_is_asked_in_the_background_then_placed(tmp_path):
     run(sextant._robot_cycle(hass, layout))
     assert len(tasks) == 1 and _row() is None, "nothing to place until it has answered"
     run(tasks.pop())
+    assert _row()["cords"] == [700.0, 200.0], "a good read is placed when it completes, not on the next pass"
     assert calls == [("roborock", "get_vacuum_current_position", {"entity_id": "vacuum.rocky"})]
     run(sextant._robot_cycle(hass, layout))
     assert tasks == [], "not asked again within robot_poll_secs"
