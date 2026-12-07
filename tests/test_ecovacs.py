@@ -487,3 +487,11 @@ def test_legacy_single_set_of_overrides_is_kept_when_the_map_changes():
     assert ecovacs.saved_overrides(cfg) == {"map-1": {"5": "Kitchen"}}
     assert ecovacs.scoped_overrides(cfg, "map-1") == {"5": "Kitchen"}
     assert ecovacs.scoped_overrides(cfg, "map-2") == {}
+
+
+def test_a_successful_read_is_published_when_it_completes(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))  # the read only; no timer pass after it
+    assert any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
+    assert sextant._robot_state["vacuum.eco"]["inflight"] is False

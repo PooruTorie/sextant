@@ -5223,26 +5223,37 @@ async def _ecovacs_robot_poll(hass, vac, map_id, rotation, epoch=0):
     """Fetch one live position through Home Assistant's Ecovacs action."""
     rs = _robot_state.setdefault(vac, _new_robot_state())
     try:
-        response = await hass.services.async_call(
-            "ecovacs", "raw_get_positions", {"entity_id": vac},
-            blocking=True, return_response=True,
-        )
-        position = ecovacs_mod.raw_position(response, vac, map_id, rotation)
-        if rs.get("epoch", 0) != epoch:
-            return  # the robot docked or undocked while this read was out
-        if position is None:
+        try:
+            response = await hass.services.async_call(
+                "ecovacs", "raw_get_positions", {"entity_id": vac},
+                blocking=True, return_response=True,
+            )
+            position = ecovacs_mod.raw_position(response, vac, map_id, rotation)
+            if rs.get("epoch", 0) != epoch:
+                return  # the robot docked or undocked while this read was out
+            if position is None:
+                rs["reads_failed"] = rs.get("reads_failed", 0) + 1
+                rs["last_error"] = "no valid Deebot position in the action response"
+                return
+            rs.update(map=position, map_id=map_id, map_rotation=rotation,
+                      at=time.time(), fails=0, last_error=None)
+            rs["reads_ok"] = rs.get("reads_ok", 0) + 1
+        except Exception as e:  # noqa: BLE001 - a failed read keeps the last good fix
+            rs["fails"] = rs.get("fails", 0) + 1
             rs["reads_failed"] = rs.get("reads_failed", 0) + 1
-            rs["last_error"] = "no valid Deebot position in the action response"
+            rs["last_error"] = str(e)[:200]
+            if rs["fails"] in (1, 10) or rs["fails"] % 100 == 0:
+                _LOGGER.info("Ecovacs robot %s: position not read (%d in a row): %s", vac, rs["fails"], e)
             return
-        rs.update(map=position, map_id=map_id, map_rotation=rotation,
-                  at=time.time(), fails=0, last_error=None)
-        rs["reads_ok"] = rs.get("reads_ok", 0) + 1
-    except Exception as e:  # noqa: BLE001 - a failed read keeps the last good fix
-        rs["fails"] = rs.get("fails", 0) + 1
-        rs["reads_failed"] = rs.get("reads_failed", 0) + 1
-        rs["last_error"] = str(e)[:200]
-        if rs["fails"] in (1, 10) or rs["fails"] % 100 == 0:
-            _LOGGER.info("Ecovacs robot %s: position not read (%d in a row): %s", vac, rs["fails"], e)
+        # Publish the read now (inflight still holds off a new poll), not on the next timer pass: a short
+        # position_timeout could have expired it by then.
+        try:
+            layout = get_layout(hass)
+            cfg = _robots(layout).get(vac)
+            if isinstance(cfg, dict) and cfg.get("provider") == "ecovacs" and await _ecovacs_robot_cycle(hass, layout, vac, cfg):
+                async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
+        except Exception as e:  # noqa: BLE001 - the timer retries it
+            _LOGGER.debug("Ecovacs robot %s: read not published: %s", vac, e)
     finally:
         rs["inflight"] = False
 
