@@ -369,6 +369,19 @@ def test_config_flow_discovers_sensor_and_aligns_ecovacs(tmp_path):
     assert conn.result["provider"] == "ecovacs"
     assert conn.result["fit"]["rms_m"] < 1e-6
 
+    # Overrides must name a room on the active map and a room on the floor.
+    class Bad(Conn):
+        def send_error(self, _msg_id, _code, message):
+            self.error = message
+
+    for overrides in ({"99": "Kitchen"}, {"5": "Nowhere"}):
+        bad = Bad()
+        _run(ws.ws_robot_align(hass, bad, {
+            "id": 3, "vacuum": "vacuum.eco", "floor": "F",
+            "map_entity": "sensor.eco_map_geometry", "room_overrides": overrides,
+        }))
+        assert "override" in bad.error
+
 
 def test_explicit_override_wins_over_an_earlier_automatic_match():
     box = lambda n: {"entity_id": n, "cords": [{"x": 0, "y": 0}, {"x": 100, "y": 0}, {"x": 100, "y": 100}, {"x": 0, "y": 100}]}
@@ -467,3 +480,10 @@ def test_room_with_bad_bounds_or_override_type_does_not_take_a_plan_room():
     ]
     assert [m[0] for m in robots.match_rooms(rooms, floor)] == ["Kitchen"]
     assert robots.match_rooms(rooms, floor, {"2": ["Kitchen"]}) == []
+
+
+def test_legacy_single_set_of_overrides_is_kept_when_the_map_changes():
+    cfg = {"map_id": "map-1", "room_overrides": {"5": "Kitchen"}}
+    assert ecovacs.saved_overrides(cfg) == {"map-1": {"5": "Kitchen"}}
+    assert ecovacs.scoped_overrides(cfg, "map-1") == {"5": "Kitchen"}
+    assert ecovacs.scoped_overrides(cfg, "map-2") == {}

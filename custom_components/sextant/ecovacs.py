@@ -111,12 +111,17 @@ def geometry(attributes):
 def scoped_overrides(cfg, map_id):
     """The room overrides saved for ``map_id``. They are keyed by the robot's room
     ids, which another map may reuse for other rooms, so each map keeps its own."""
+    mine = saved_overrides(cfg).get(map_id)
+    return mine if isinstance(mine, dict) else {}
+
+
+def saved_overrides(cfg):
+    """Every map's overrides: the per-map table, or the single set saved before there was one."""
     saved = cfg.get("map_overrides")
     if isinstance(saved, dict):
-        mine = saved.get(map_id)
-        return mine if isinstance(mine, dict) else {}
-    legacy = cfg.get("room_overrides")  # saved before overrides were kept per map
-    return legacy if cfg.get("map_id") == map_id and isinstance(legacy, dict) else {}
+        return saved
+    legacy = cfg.get("room_overrides")
+    return {cfg["map_id"]: legacy} if cfg.get("map_id") and isinstance(legacy, dict) and legacy else {}
 
 
 def alignment(data, floor, dock_plan=None, room_overrides=None, saved_overrides=None):

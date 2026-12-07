@@ -4651,6 +4651,7 @@ ROBOT_OUT_STATES = frozenset({"cleaning", "returning", "paused", "idle", "error"
 # "reads_ok", "reads_failed" (since start), "last_error"}
 _robot_state = {}
 ROBOT_TICK_SECS = 10
+_robot_rows_pushed = []   # the robot rows as the timer last saw them
 _robot_tick_busy = []   # the running robot pass's task, if any: a slow one is not stacked on, and unload cancels it
 
 
@@ -5112,7 +5113,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
                 return False
             aligned = ecovacs_mod.alignment(
                 data, floor, current_cfg.get("dock_plan"),
-                ecovacs_mod.scoped_overrides(current_cfg, data["map_id"]), current_cfg.get("map_overrides"),
+                ecovacs_mod.scoped_overrides(current_cfg, data["map_id"]), ecovacs_mod.saved_overrides(current_cfg),
             )
             current_cfg.update(aligned)
             await save_layout(hass, current)
@@ -10308,10 +10309,12 @@ async def async_setup_entry(hass, entry):
             if _robot_tick_busy:
                 return
             _robot_tick_busy.append(asyncio.current_task())
-            before = [_robot_position_signature(r) for r in apitricords if r.get("robot")]
             try:
                 await _robot_cycle(hass, get_layout(hass))
-                if before != [_robot_position_signature(r) for r in apitricords if r.get("robot")]:
+                # Against what the last pass saw, so a row the positioning loop pruned in between is pushed too.
+                rows = sorted((r["ent"], _robot_position_signature(r)) for r in apitricords if r.get("robot"))
+                if rows != _robot_rows_pushed[:]:
+                    _robot_rows_pushed[:] = rows
                     async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
             except Exception as e:  # noqa: BLE001 - a vacuum must never stop anything else
                 _LOGGER.debug("Robots not placed: %s", e)
