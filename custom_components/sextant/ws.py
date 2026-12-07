@@ -2228,7 +2228,7 @@ async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None
             cfg.pop("dock_plan", None)
         if dock_plan is not None:
             cfg["dock_plan"] = [round(float(dock_plan[0]), 2), round(float(dock_plan[1]), 2)]
-        overrides = room_overrides if isinstance(room_overrides, dict) else cfg.get("room_overrides", {})
+        overrides = room_overrides if isinstance(room_overrides, dict) else ecovacs_mod.scoped_overrides(cfg, data["map_id"])
         cfg.update(ecovacs_mod.alignment(data, floor, cfg.get("dock_plan"), overrides))
         cfg.update({"floor": floor_name, "map_entity": map_entity, "aligned_at": time.time()})
         table[vac] = cfg
@@ -2304,7 +2304,7 @@ async def _robot_align(hass, vac, floor_name, dock_plan=None, map_entity=None, r
     vol.Required("vacuum"): str,
     vol.Required("floor"): str,
     vol.Optional("map_entity"): str,
-    vol.Optional("room_overrides"): dict,
+    vol.Optional("room_overrides"): {str: str},
 })
 @websocket_api.require_admin
 @websocket_api.async_response

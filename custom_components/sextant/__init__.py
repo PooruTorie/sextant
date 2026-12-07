@@ -32,7 +32,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 import logging
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 import os
 import json
@@ -4136,6 +4136,12 @@ def _start_released(entity, now):
         _zone_state[entity] = _new_zone_state(None, now)
 
 
+def _position_timeout(layout):
+    """Seconds a thing may go unheard before its position is dropped."""
+    configured = layout.get("position_timeout") if isinstance(layout, dict) else None
+    return configured if isinstance(configured, (int, float)) and configured > 0 else STALE_POSITION_SECS
+
+
 async def prune_stale_positions(hass):
     """Drop things not detected by any receiver for the timeout period.
 
@@ -4143,12 +4149,8 @@ async def prune_stale_positions(hass):
     position forever, and the zone/floor sensors kept the stale values.
     """
     global apitricords
-    timeout = STALE_POSITION_SECS
     layout = get_layout(hass)
-    if isinstance(layout, dict):
-        configured = layout.get("position_timeout")
-        if isinstance(configured, (int, float)) and configured > 0:
-            timeout = configured
+    timeout = _position_timeout(layout)
 
     now = time.time()
     stale_ents = {e["ent"] for e in apitricords if now - e.get("updated", now) > timeout}
@@ -4631,10 +4633,7 @@ async def process_entities(hass, new_global_data, cycle=None):
         await election_log.get(hass).flush(hours, settings=(lambda: _election_log_settings(layout, version)) if hours else None)
     except Exception as e:  # noqa: BLE001 - a log must never stop the things'
         _LOGGER.debug("Election log not flushed: %s", e)
-    try:
-        await _robot_cycle(hass, get_layout(hass))
-    except Exception as e:  # noqa: BLE001 - a vacuum must never stop the things'
-        _LOGGER.debug("Robots not placed: %s", e)
+
 
 
 # --- Robot vacuums (robots.py) ------------------------------------------------
@@ -4651,6 +4650,8 @@ ROBOT_OUT_STATES = frozenset({"cleaning", "returning", "paused", "idle", "error"
 # vacuum entity -> {"inflight", "last_poll", "map" (x, y) mm, "at", "fails" (in a row),
 # "reads_ok", "reads_failed" (since start), "last_error"}
 _robot_state = {}
+ROBOT_TICK_SECS = 10
+_robot_tick_busy = []   # non-empty while a robot pass runs: a slow one is not stacked on
 
 
 def _new_robot_state():
@@ -5109,7 +5110,8 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             if floor is None:
                 return False
             aligned = ecovacs_mod.alignment(
-                data, floor, current_cfg.get("dock_plan"), current_cfg.get("room_overrides"),
+                data, floor, current_cfg.get("dock_plan"),
+                ecovacs_mod.scoped_overrides(current_cfg, data["map_id"]),
             )
             current_cfg.update(aligned)
             await save_layout(hass, current)
@@ -5129,6 +5131,8 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
         rs.update(map=None, map_id=None, map_rotation=None, at=None)
 
     if state == "docked":
+        if not rs.get("was_docked"):
+            rs["epoch"] = rs.get("epoch", 0) + 1  # a read begun before docking must not land after it
         rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None, was_docked=True)
         dock_map = cfg.get("dock_map")
         if not isinstance(dock_map, (list, tuple)) or len(dock_map) != 2:
@@ -5137,6 +5141,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
     else:
         if rs.pop("was_docked", False):
             rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None)
+            rs["epoch"] = rs.get("epoch", 0) + 1
         now = time.time()
         if (not rs["inflight"]
                 and (poll_context_changed
@@ -5144,7 +5149,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             rs["inflight"], rs["last_poll"] = True, now
             rs.update(poll_map_id=map_id, poll_rotation=rotation)
             hass.async_create_background_task(
-                _ecovacs_robot_poll(hass, vac, map_id, rotation),
+                _ecovacs_robot_poll(hass, vac, map_id, rotation, rs.get("epoch", 0)),
                 f"sextant Ecovacs position poll {vac}",
             )
         if (rs.get("map") is None or rs.get("map_id") != map_id
@@ -5156,30 +5161,35 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
     row_exists = any(r.get("ent") == robot_thing(vac) for r in apitricords)
     if rs.get("publishing"):
         return False
+    # When the robot was last heard: now at its dock, else when the last read came back.
+    # A fix older than the position timeout is not shown again as if it were fresh.
+    seen_at = time.time() if state == "docked" else rs.get("at")
+    if not isinstance(seen_at, (int, float)) or time.time() - seen_at > _position_timeout(layout):
+        return False
+    layout_version = get_layout_version(hass)
     if (rs.get("published_map") == map_xy and rs.get("published_map_id") == map_id
             and rs.get("published_rotation") == rotation
             and rs.get("published_state") == state
             and rs.get("published_transform") == transform
+            and rs.get("published_layout") == layout_version
             and rs.get("published_floor") == cfg["floor"] and row_exists):
         # Nothing moved, but the robot is still heard: keep it fresh so presence
         # and the stale-row sweep do not take a parked robot for gone.
-        seen_at = time.time() if state == "docked" else rs.get("at")
         row = next((r for r in apitricords if r.get("ent") == robot_thing(vac)), None)
-        if row is not None and isinstance(seen_at, (int, float)):
+        if row is not None:
             row["updated"] = seen_at
             _last_seen[robot_thing(vac)] = {**(_last_seen.get(robot_thing(vac)) or {}), "updated": seen_at}
         return False
     thing = robot_thing(vac)
     before = next((r for r in apitricords if r.get("ent") == thing), None)
     before_position = _robot_position_signature(before)
-    now = time.time()
     rs["publishing"] = True
     try:
-        await _publish_robot(hass, layout, vac, cfg, map_xy, now, state)
+        await _publish_robot(hass, layout, vac, cfg, map_xy, seen_at, state)
         after = next((r for r in apitricords if r.get("ent") == thing), None)
         rs.update(published_map=map_xy, published_map_id=map_id, published_rotation=rotation,
                   published_state=state, published_transform=transform,
-                  published_floor=cfg["floor"])
+                  published_layout=layout_version, published_floor=cfg["floor"])
         return before_position != _robot_position_signature(after)
     finally:
         rs["publishing"] = False
@@ -5207,7 +5217,7 @@ async def _ecovacs_source_changed(hass, event):
         async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
 
 
-async def _ecovacs_robot_poll(hass, vac, map_id, rotation):
+async def _ecovacs_robot_poll(hass, vac, map_id, rotation, epoch=0):
     """Fetch one live position through Home Assistant's Ecovacs action."""
     rs = _robot_state.setdefault(vac, _new_robot_state())
     try:
@@ -5216,6 +5226,8 @@ async def _ecovacs_robot_poll(hass, vac, map_id, rotation):
             blocking=True, return_response=True,
         )
         position = ecovacs_mod.raw_position(response, vac, map_id, rotation)
+        if rs.get("epoch", 0) != epoch:
+            return  # the robot docked or undocked while this read was out
         if position is None:
             rs["reads_failed"] = rs.get("reads_failed", 0) + 1
             rs["last_error"] = "no valid Deebot position in the action response"
@@ -10286,6 +10298,23 @@ async def async_setup_entry(hass, entry):
             await _ecovacs_source_changed(hass, event)
 
         entry.async_on_unload(hass.bus.async_listen("state_changed", _on_robot_source_change))
+
+        # On its own clock: the positioning cycle sleeps with fewer than three Bluetooth readings,
+        # and a vacuum is placed by asking it, not by those readings.
+        from homeassistant.helpers.event import async_track_time_interval  # noqa: PLC0415
+
+        async def _robot_tick(_now):
+            if _robot_tick_busy:
+                return
+            _robot_tick_busy.append(1)
+            try:
+                await _robot_cycle(hass, get_layout(hass))
+            except Exception as e:  # noqa: BLE001 - a vacuum must never stop anything else
+                _LOGGER.debug("Robots not placed: %s", e)
+            finally:
+                _robot_tick_busy.clear()
+
+        entry.async_on_unload(async_track_time_interval(hass, _robot_tick, timedelta(seconds=ROBOT_TICK_SECS)))
         # Marketplace raises its repair after it has written the files, so the check then sees the new Python.
         # Listening before the sweep, so a repair raised in between is not missed; a re-download updates it.
         async def _on_issue(event) -> None:

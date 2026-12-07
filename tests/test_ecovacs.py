@@ -1,4 +1,5 @@
 import asyncio
+import time
 import types
 
 import sextant
@@ -387,10 +388,59 @@ def test_parked_robot_stays_fresh_without_republishing(tmp_path):
     _run(sextant._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     row["updated"] = 1.0
-    sextant._robot_state["vacuum.eco"]["at"] = 5000.0
+    at = time.time() - 5
+    sextant._robot_state["vacuum.eco"]["at"] = at
     _run(sextant._robot_cycle(hass, layout))
-    assert row["updated"] == 5000.0
-    assert sextant._last_seen["vacuum_eco"]["updated"] == 5000.0
+    assert row["updated"] == at
+    assert sextant._last_seen["vacuum_eco"]["updated"] == at
+
+
+def test_expired_fix_is_not_shown_again_as_fresh(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    sextant._robot_state["vacuum.eco"]["at"] = time.time() - sextant.STALE_POSITION_SECS - 10
+    sextant.apitricords = []
+    _run(sextant._robot_cycle(hass, layout))
+    assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
+
+
+def test_floor_plan_edit_republishes_a_parked_robot(tmp_path, monkeypatch):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    _run(sextant._robot_cycle(hass, layout))
+    published = []
+    real = sextant._publish_robot
+
+    async def spy(*a, **k):
+        published.append(1)
+        return await real(*a, **k)
+
+    monkeypatch.setattr(sextant, "_publish_robot", spy)
+    _run(sextant._robot_cycle(hass, layout))
+    assert published == []
+    monkeypatch.setattr(sextant, "get_layout_version", lambda _h: "edited")
+    _run(sextant._robot_cycle(hass, layout))
+    assert published == [1]
+
+
+def test_read_begun_before_docking_is_discarded(tmp_path):
+    hass, states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    stale_read = tasks.pop(0)
+    states["vacuum.eco"].state = "docked"
+    _run(sextant._robot_cycle(hass, layout))
+    _run(stale_read)
+    assert sextant._robot_state["vacuum.eco"]["map"] is None
+
+
+def test_room_overrides_only_apply_to_the_map_they_describe():
+    cfg = {"map_id": "map-1", "room_overrides": {"5": "Kitchen"}, "room_overrides_map": "map-1"}
+    assert ecovacs.scoped_overrides(cfg, "map-1") == {"5": "Kitchen"}
+    assert ecovacs.scoped_overrides(cfg, "map-2") == {}
+    assert ecovacs.scoped_overrides({"map_id": "map-1", "room_overrides": {"5": "Kitchen"}}, "map-2") == {}
+
 
 
 def test_moved_charger_realigns_even_when_rooms_are_unchanged(tmp_path):
