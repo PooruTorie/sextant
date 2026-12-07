@@ -54,8 +54,9 @@ function head(hass, pet, name, icon, body, picture = null, big = false) {
 
 /** Where a person or pet is now (``d``, from chipDetail), as a short summary: the place in large type, then small
  *  facts with icons. The numbers behind "Confident" are in its tooltip, and written out under the facts when ``full``
- *  (the history sheet, where a phone has no hover). ``name`` heads it in the popup; the sheet's own title names them. */
-export function details(hass, d, pet = false, full = false, name = null, icon = null, onRoom = null) {
+ *  (the history sheet, where a phone has no hover). ``name`` heads it in the popup; the sheet's own title names them,
+ *  so the sheet passes ``who`` alone: a spot named after them ("David Bedside Table") drops the name either way. */
+export function details(hass, d, pet = false, full = false, name = null, icon = null, onRoom = null, who = name) {
   if (!d) return head(hass, pet, name, icon, html`<div class="hint">No Sextant location sensor found.</div>`, null, full);
 
   const away = awayPlace(d);
@@ -78,7 +79,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const why = d.conf == null ? "" : d.settled == null || pct(d.settled) === pct(d.conf) ? `Confidence ${pct(d.conf)}` : `Confidence ${pct(d.settled)} over the stay, ${pct(d.conf)} this moment`;
   const fact = (icon, text, colour, title = text) => text ? html`<span class="fact" style=${`--c: ${colour}`} title=${title}><ha-icon icon=${icon}></ha-icon>${text}</span>` : nothing;
   const place = html`
-        <div class="place">${onRoom && floor && room === d.room ? html`<button class="room" aria-label=${`${room}: history`} @click=${() => onRoom(d.room, d.floor)}>${room}</button>` : room}${d.spot && !d.outside ? html`<span class="muted"> · ${spotInRoom(d.spot, d.room, name)}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
+        <div class="place">${onRoom && floor && room === d.room ? html`<button class="room" aria-label=${`${room}: history`} @click=${() => onRoom(d.room, d.floor)}>${room}</button>` : room}${d.spot && !d.outside ? html`<span class="muted"> · ${spotInRoom(d.spot, d.room, who)}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
         ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`;
   const facts = html`<div class="facts">
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
@@ -678,7 +679,7 @@ class SextantHistory extends LitElement {
           <button class="iconbtn close" title="Close" aria-label="Close" @click=${() => this.close()}><ha-icon icon="mdi:close"></ha-icon></button></div>
         <div class="sb">
           ${s.kind === "person" ? html`<div class="now">${details(this.hass, d && s.picture ? { ...d, picture: s.picture } : d, s.pet, true, null, null,
-            (room, floor) => this._toRoom(room, floor))}</div>${this._mapBlock(s, this._view)}${this._awayMapBlock(d?.mapEntity)}` : nothing}
+            (room, floor) => this._toRoom(room, floor), s.name)}</div>${this._mapBlock(s, this._view)}${this._awayMapBlock(d?.mapEntity)}` : nothing}
           ${s.kind === "person" && h?.people ? this._person(s, h, now) : nothing}
           ${s.kind === "person" && h?.pid ? this._things(s, h, d) : nothing}
           ${filters}
