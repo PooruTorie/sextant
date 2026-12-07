@@ -956,6 +956,14 @@ class SextantDevices extends LitElement {
 
   async _loadRobots() {
     const r = await callWS(this, this.hass, { type: "sextant/robot/list" });
+    for (const robot of r?.robots || []) {
+      const previous = this._robots?.robots?.find((item) => item.vacuum === robot.vacuum);
+      if (previous && previous.map_id !== robot.map_id && this._robotOverrides?.[robot.vacuum]) {
+        const next = { ...this._robotOverrides };
+        delete next[robot.vacuum];
+        this._robotOverrides = next;
+      }
+    }
     this._robots = r;
   }
 
@@ -994,7 +1002,9 @@ class SextantDevices extends LitElement {
         const f = r.fit, busy = this._busy === `robot:${r.vacuum}`;
         const floor = this._robotFloor?.[r.vacuum] || r.floor || floors[0];
         const mapEntity = this._robotMap?.[r.vacuum] || r.map_entity || "";
-        const roomOverrides = this._robotOverrides?.[r.vacuum] || r.room_overrides || {};
+        const activeMap = this.hass?.states?.[mapEntity]?.attributes?.active_map_id;
+        const roomOverrides = activeMap != null && r.map_id != null && activeMap !== r.map_id
+          ? {} : this._robotOverrides?.[r.vacuum] || r.room_overrides || {};
         const floorZones = (this.data?.layout?.floor || []).find((item) => item.name === floor)?.zones || [];
         const roomOptions = floorZones.filter((z) => z.entity_id && !z.no_go)
           .map((z) => ({ value: z.entity_id, label: z.entity_id }));

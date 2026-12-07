@@ -2324,12 +2324,16 @@ async def update_tracked_entities(hass):
 
             if not unique_values:
                 _LOGGER.info("There are no devices present to track, sleep 10 seconds")
+                if await _robot_cycle(hass, get_layout(hass)):
+                    async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
                 _update_people(hass)
                 _maintain_dead_issues(hass)
                 await asyncio.sleep(10)
                 continue  # Skip and start over
             if num_points < 3:
                 _LOGGER.info("There are not enough things with available data to track, sleep 10 seconds")
+                if await _robot_cycle(hass, get_layout(hass)):
+                    async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
                 # Too few readings to solve, but a thing one proxy still hears is here, not leaving.
                 heard_now = _heard_now(hass, readings if tracked_prefixes is not None else None, tracked_entities)
                 for ent in heard_now & set(unique_values):
@@ -5058,12 +5062,13 @@ async def _robot_cycle(hass, layout):
     said it was, asking again every robot_poll_secs (in the background, so a
     slow map fetch never holds up the cycle)."""
     if not isinstance(layout, dict):
-        return
+        return False
     now = time.time()
+    changed = False
     for vac, cfg in _robots(layout).items():
         if isinstance(cfg, dict) and cfg.get("provider") == "ecovacs" and cfg.get("floor"):
             # Before the fit check: a robot saved without a fit realigns here.
-            await _ecovacs_robot_cycle(hass, layout, vac, cfg)
+            changed = await _ecovacs_robot_cycle(hass, layout, vac, cfg) or changed
             continue
         if not isinstance(cfg, dict) or not (cfg.get("fit") or {}).get("transform") or not cfg.get("floor"):
             continue
@@ -5072,6 +5077,7 @@ async def _robot_cycle(hass, layout):
         rs = _robot_state.setdefault(vac, _new_robot_state())
         if state == "docked" and cfg.get("dock_map"):
             await _publish_robot(hass, layout, vac, cfg, cfg["dock_map"], now, state)
+            changed = True
             continue
         if state not in ROBOT_OUT_STATES:
             continue  # unavailable or unknown: publish nothing, and it goes quiet
@@ -5080,10 +5086,21 @@ async def _robot_cycle(hass, layout):
             hass.async_create_background_task(_robot_poll(hass, vac), f"sextant robot poll {vac}")
         if rs["map"] is not None and rs["at"] is not None:
             await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], state)
+            changed = True
+    return changed
 
 
 async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
     """Align from geometry and publish the latest live Ecovacs position."""
+    state_obj = hass.states.get(vac)
+    state = state_obj.state if state_obj is not None else None
+    rs = _robot_state.setdefault(vac, _new_robot_state())
+    if state == "docked" and not rs.get("was_docked"):
+        rs["poll_generation"] = rs.get("poll_generation", 0) + 1
+        rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None, was_docked=True)
+    elif state in ROBOT_OUT_STATES and rs.pop("was_docked", False):
+        rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None)
+
     source = hass.states.get(cfg.get("map_entity"))
     if source is None or source.state in ("unknown", "unavailable"):
         return False
@@ -5108,20 +5125,16 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
                           if f.get("name") == current_cfg.get("floor")), None)
             if floor is None:
                 return False
-            aligned = ecovacs_mod.alignment(
-                data, floor, current_cfg.get("dock_plan"), current_cfg.get("room_overrides"),
-            )
+            overrides = current_cfg.get("room_overrides") if current_cfg.get("map_id") == data["map_id"] else {}
+            aligned = ecovacs_mod.alignment(data, floor, current_cfg.get("dock_plan"), overrides)
             current_cfg.update(aligned)
             await save_layout(hass, current)
         layout, cfg = current, current_cfg
     if not (cfg.get("fit") or {}).get("transform"):
         return False
-    state_obj = hass.states.get(vac)
-    state = state_obj.state if state_obj is not None else None
     if state != "docked" and state not in ROBOT_OUT_STATES:
         return False
 
-    rs = _robot_state.setdefault(vac, _new_robot_state())
     rotation, map_id = data["rotation"], data["map_id"]
     position_context_changed = rs.get("map_id") != map_id or rs.get("map_rotation") != rotation
     poll_context_changed = rs.get("poll_map_id") != map_id or rs.get("poll_rotation") != rotation
@@ -5129,14 +5142,11 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
         rs.update(map=None, map_id=None, map_rotation=None, at=None)
 
     if state == "docked":
-        rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None, was_docked=True)
         dock_map = cfg.get("dock_map")
         if not isinstance(dock_map, (list, tuple)) or len(dock_map) != 2:
             return False
         map_xy = tuple(dock_map)
     else:
-        if rs.pop("was_docked", False):
-            rs.update(last_poll=0.0, map=None, map_id=None, map_rotation=None, at=None)
         now = time.time()
         if (not rs["inflight"]
                 and (poll_context_changed
@@ -5144,15 +5154,20 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             rs["inflight"], rs["last_poll"] = True, now
             rs.update(poll_map_id=map_id, poll_rotation=rotation)
             hass.async_create_background_task(
-                _ecovacs_robot_poll(hass, vac, map_id, rotation),
+                _ecovacs_robot_poll(hass, vac, map_id, rotation, rs.get("poll_generation", 0)),
                 f"sextant Ecovacs position poll {vac}",
             )
         if (rs.get("map") is None or rs.get("map_id") != map_id
                 or rs.get("map_rotation") != rotation):
             return False
+        timeout = layout.get("position_timeout")
+        timeout = timeout if isinstance(timeout, (int, float)) and timeout > 0 else STALE_POSITION_SECS
+        if rs.get("at") is None or now - rs["at"] > timeout:
+            return False
         map_xy = tuple(rs["map"])
 
     transform = cfg["fit"]["transform"]
+    layout_version = get_layout_version(hass)
     row_exists = any(r.get("ent") == robot_thing(vac) for r in apitricords)
     if rs.get("publishing"):
         return False
@@ -5160,7 +5175,8 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             and rs.get("published_rotation") == rotation
             and rs.get("published_state") == state
             and rs.get("published_transform") == transform
-            and rs.get("published_floor") == cfg["floor"] and row_exists):
+            and rs.get("published_floor") == cfg["floor"]
+            and rs.get("published_layout_version") == layout_version and row_exists):
         # Nothing moved, but the robot is still heard: keep it fresh so presence
         # and the stale-row sweep do not take a parked robot for gone.
         seen_at = time.time() if state == "docked" else rs.get("at")
@@ -5172,14 +5188,14 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
     thing = robot_thing(vac)
     before = next((r for r in apitricords if r.get("ent") == thing), None)
     before_position = _robot_position_signature(before)
-    now = time.time()
+    seen_at = time.time() if state == "docked" else rs["at"]
     rs["publishing"] = True
     try:
-        await _publish_robot(hass, layout, vac, cfg, map_xy, now, state)
+        await _publish_robot(hass, layout, vac, cfg, map_xy, seen_at, state)
         after = next((r for r in apitricords if r.get("ent") == thing), None)
         rs.update(published_map=map_xy, published_map_id=map_id, published_rotation=rotation,
                   published_state=state, published_transform=transform,
-                  published_floor=cfg["floor"])
+                  published_floor=cfg["floor"], published_layout_version=layout_version)
         return before_position != _robot_position_signature(after)
     finally:
         rs["publishing"] = False
@@ -5207,7 +5223,7 @@ async def _ecovacs_source_changed(hass, event):
         async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
 
 
-async def _ecovacs_robot_poll(hass, vac, map_id, rotation):
+async def _ecovacs_robot_poll(hass, vac, map_id, rotation, generation):
     """Fetch one live position through Home Assistant's Ecovacs action."""
     rs = _robot_state.setdefault(vac, _new_robot_state())
     try:
@@ -5215,6 +5231,8 @@ async def _ecovacs_robot_poll(hass, vac, map_id, rotation):
             "ecovacs", "raw_get_positions", {"entity_id": vac},
             blocking=True, return_response=True,
         )
+        if rs.get("poll_generation", 0) != generation:
+            return
         position = ecovacs_mod.raw_position(response, vac, map_id, rotation)
         if position is None:
             rs["reads_failed"] = rs.get("reads_failed", 0) + 1

@@ -1,6 +1,7 @@
 import asyncio
 import types
 
+import pytest
 import sextant
 from sextant import ecovacs, robots, storage as st
 from conftest import make_hass
@@ -307,6 +308,110 @@ def test_failed_action_keeps_last_good_position_and_respects_poll_interval(tmp_p
     assert tasks == []
 
 
+def test_expired_fix_is_not_republished_after_failed_poll(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, response = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    _run(sextant._robot_cycle(hass, layout))
+    rs = sextant._robot_state["vacuum.eco"]
+    rs["at"] -= 400
+    next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["updated"] = rs["at"]
+    _run(sextant.prune_stale_positions(hass))
+    assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
+    response["value"] = RuntimeError("offline")
+    rs["last_poll"] -= 31
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    _run(sextant._robot_cycle(hass, layout))
+    assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
+
+
+def test_stationary_robot_room_recomputed_after_layout_save(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, _response = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    _run(sextant._robot_cycle(hass, layout))
+    row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
+    assert row["zone"] == "A"
+    seen_at = sextant.time.time() - 10
+    sextant._robot_state["vacuum.eco"]["at"] = seen_at
+    edited = st.get_layout_for_edit(hass)
+    edited["floor"][0]["zones"][0]["entity_id"] = "Renamed"
+    _run(st.save_layout(hass, edited))
+    _run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
+    assert row["zone"] == "Renamed" and row["updated"] == seen_at
+
+
+def test_overrides_cleared_on_active_map_change(tmp_path):
+    hass, _states, attrs, layout, tasks, _calls, _response = _runtime_setup(tmp_path)
+    layout["robots"]["vacuum.eco"]["room_overrides"] = {"1": "B"}
+    _run(st.save_layout(hass, layout))
+    attrs["active_map_id"] = "map-2"
+    attrs["maps"].append({"id": "map-2", "name": "Second", "rotation": 0})
+    _run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    assert st.get_layout(hass)["robots"]["vacuum.eco"]["room_overrides"] == {}
+    if tasks:
+        tasks.pop().close()
+
+
+def test_pending_poll_cannot_restore_position_after_dock_and_undock(tmp_path):
+    hass, states, _attrs, layout, tasks, _calls, _response = _runtime_setup(tmp_path)
+
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return _raw_response(x=1200, y=1000)
+
+        hass.services.async_call = delayed
+        await sextant._robot_cycle(hass, layout)
+        task = asyncio.create_task(tasks.pop())
+        await started.wait()
+        states["vacuum.eco"].state = "docked"
+        await sextant._ecovacs_source_changed(hass, types.SimpleNamespace(data={"entity_id": "vacuum.eco"}))
+        states["vacuum.eco"].state = "cleaning"
+        await sextant._ecovacs_source_changed(hass, types.SimpleNamespace(data={"entity_id": "vacuum.eco"}))
+        release.set()
+        await task
+        assert sextant._robot_state["vacuum.eco"]["map"] is None
+        await sextant._robot_cycle(hass, layout)
+        assert len(tasks) == 1
+        tasks.pop().close()
+        assert next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["cords"] == [150.0, -150.0]
+
+    _run(scenario())
+
+
+@pytest.mark.parametrize("readings", [[], ["sensor.phone_distance_to_proxy"]])
+def test_robot_cycle_runs_without_enough_bluetooth_readings(tmp_path, monkeypatch, readings):
+    hass, _states, _attrs, _layout, tasks, _calls, _response = _runtime_setup(tmp_path)
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def stop(_seconds):
+        raise asyncio.CancelledError
+
+    for clock in ("last_liveness", "last_selftest", "last_history_flush"):
+        monkeypatch.setattr(sextant.update_tracked_entities, clock, sextant.time.time(), raising=False)
+    monkeypatch.setattr(sextant, "prune_stale_positions", nothing)
+    monkeypatch.setattr(sextant.bermuda_source, "async_get_tracked_device_prefixes", lambda _h: None)
+    monkeypatch.setattr(sextant, "_bermuda_distance_sensor_ids", lambda _h: readings)
+    monkeypatch.setattr(sextant, "_update_people", lambda _h: None)
+    monkeypatch.setattr(sextant, "_maintain_dead_issues", lambda _h: None)
+    monkeypatch.setattr(sextant, "_heard_now", lambda *_args: set())
+    monkeypatch.setattr(sextant.asyncio, "sleep", stop)
+    with pytest.raises(asyncio.CancelledError):
+        _run(sextant.update_tracked_entities(hass))
+    assert len(tasks) == 1
+    _run(tasks.pop())
+    with pytest.raises(asyncio.CancelledError):
+        _run(sextant.update_tracked_entities(hass))
+    assert next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["cords"] == [100.0, -100.0]
+
+
 def test_source_changed_pushes_only_when_robot_position_row_changes(tmp_path, monkeypatch):
     hass, _states, _attrs, layout, tasks, _calls, _action_response = _runtime_setup(tmp_path)
     _run(sextant._robot_cycle(hass, layout))
@@ -369,6 +474,24 @@ def test_config_flow_discovers_sensor_and_aligns_ecovacs(tmp_path):
     assert conn.result["fit"]["rms_m"] < 1e-6
 
 
+def test_align_discards_previous_map_overrides_and_schema_requires_strings(tmp_path):
+    from homeassistant.helpers import entity_registry as er
+    from sextant import ws
+
+    hass, _states, attrs, layout, _tasks, _calls, _response = _runtime_setup(tmp_path)
+    er.async_get(hass).add("sensor.eco_map_geometry", platform="ecovacs_map_data", device_id="deebot")
+    layout["robots"]["vacuum.eco"]["room_overrides"] = {"1": "B"}
+    _run(st.save_layout(hass, layout))
+    attrs["active_map_id"] = "map-2"
+    attrs["maps"].append({"id": "map-2", "name": "Second", "rotation": 0})
+    cfg, error = _run(ws._ecovacs_robot_align(
+        hass, "vacuum.eco", "F", "sensor.eco_map_geometry", room_overrides={"1": "B"},
+    ))
+    assert error is None and cfg["room_overrides"] == {}
+    # The Home Assistant stub uses None for voluptuous's optional field keys.
+    assert ws.ws_robot_align._ws_schema[None] == {str: str}
+
+
 def test_explicit_override_wins_over_an_earlier_automatic_match():
     box = lambda n: {"entity_id": n, "cords": [{"x": 0, "y": 0}, {"x": 100, "y": 0}, {"x": 100, "y": 100}, {"x": 0, "y": 100}]}
     floor = {"zones": [box("Kitchen"), box("Pantry")]}
@@ -387,19 +510,22 @@ def test_parked_robot_stays_fresh_without_republishing(tmp_path):
     _run(sextant._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     row["updated"] = 1.0
-    sextant._robot_state["vacuum.eco"]["at"] = 5000.0
+    seen_at = sextant.time.time() - 1
+    sextant._robot_state["vacuum.eco"]["at"] = seen_at
     _run(sextant._robot_cycle(hass, layout))
-    assert row["updated"] == 5000.0
-    assert sextant._last_seen["vacuum_eco"]["updated"] == 5000.0
+    assert row["updated"] == seen_at
+    assert sextant._last_seen["vacuum_eco"]["updated"] == seen_at
 
 
 def test_moved_charger_realigns_even_when_rooms_are_unchanged(tmp_path):
-    hass, states, attrs, layout, _tasks, _calls, _resp = _runtime_setup(tmp_path)
+    hass, states, attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
     cfg = layout["robots"]["vacuum.eco"]
     old = list(cfg["dock_map"])
     attrs["positions"][1].update(x=1700, y=1500)
     _run(sextant._robot_cycle(hass, layout))
     assert st.get_layout(hass)["robots"]["vacuum.eco"]["dock_map"] != old
+    for task in tasks:
+        task.close()
 
 
 def test_room_with_bad_bounds_or_override_type_does_not_take_a_plan_room():
