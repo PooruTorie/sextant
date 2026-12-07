@@ -22,6 +22,7 @@ z then gives how high the target is, and from that a rough posture.
 This module holds the geometry and the pairing; it imports nothing from the
 rest of the package, so all of it is testable without Home Assistant.
 """
+import json
 import math
 import re
 
@@ -51,7 +52,7 @@ def to_metres(value, unit):
     """A reading in metres, or None when it is not a number in a length unit."""
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(v):
         return None
@@ -60,6 +61,8 @@ def to_metres(value, unit):
 
 
 _TARGET = re.compile(r"target_?(\d{1,2})_(x|y|z|speed|active)$")
+# One entity holding every target as a list (Inovelli VZM32-SN on Zigbee2MQTT).
+_TARGET_LIST = re.compile(r"mmwave_targets$")
 _RANGE = re.compile(r"(tracking_detection_range|max_distance|detection_range)$")
 _ANGLE = re.compile(r"(installation_angle|tracking_sensor_angle)$")
 
@@ -72,10 +75,13 @@ def device_spec(entity_ids):
     the device reports no target coordinates (a plain presence sensor).
     """
     targets = {}
-    range_entity = angle_entity = None
+    range_entity = angle_entity = list_entity = None
     for eid in sorted(entity_ids):
         obj = eid.split(".", 1)[-1]
         m = _TARGET.search(obj)
+        if eid.startswith("sensor.") and _TARGET_LIST.search(obj):
+            list_entity = eid
+            continue
         if m:
             domain = eid.split(".", 1)[0]
             if m.group(2) == "active" and domain != "binary_sensor":
@@ -89,6 +95,8 @@ def device_spec(entity_ids):
         {"x": t["x"], "y": t["y"], "z": t.get("z"), "speed": t.get("speed"), "active": t.get("active")}
         for _n, t in sorted(targets.items()) if "x" in t and "y" in t
     ]
+    if list_entity and not usable:  # shortcut: x/y pairs win when a device has both, none known
+        usable = [{"list": list_entity, "z": list_entity}]  # one marker: the list holds them all
     if not usable:
         return None
     return {"targets": usable, "has_z": any(t["z"] for t in usable),
@@ -105,6 +113,21 @@ def radar_range_m(spec, get_state):
     return DEFAULT_RANGE_M
 
 
+def _list_targets(st):
+    """The dicts in a target-list entity: a JSON list in its state, or a list
+    in one of its attributes. [] when there is none."""
+    if st.state in ("unknown", "unavailable"):
+        return []
+    try:
+        v = json.loads(st.state)
+    except (TypeError, ValueError):
+        v = None
+    if not isinstance(v, list):
+        attrs = st.attributes or {}
+        v = next((a for k in ("targets", "mmwave_targets") if isinstance(a := attrs.get(k), list)), [])
+    return [t for t in v if isinstance(t, dict)]
+
+
 def read_targets(spec, get_state, range_m=None):
     """The radar's current targets in its own frame:
     [(index, x_m, y_m, speed_ms, z_m)], z_m None unless the radar reports it.
@@ -116,6 +139,15 @@ def read_targets(spec, get_state, range_m=None):
     rng = range_m if range_m is not None else radar_range_m(spec, get_state)
     out = []
     for i, t in enumerate(spec.get("targets") or [], start=1):
+        if t.get("list"):
+            st = get_state(t["list"])
+            for n, it in enumerate(_list_targets(st) if st is not None else [], start=1):
+                x, y, z = (to_metres(it.get(k), "cm") for k in ("x", "y", "z"))
+                if x is None or y is None or (abs(x) < NO_TARGET_M and abs(y) < NO_TARGET_M
+                                             and (z is None or abs(z) < NO_TARGET_M)) or math.hypot(x, y) > rng + 0.5:
+                    continue
+                out.append((n, x, y, None, z))
+            continue
         if t.get("active"):
             act = get_state(t["active"])
             if act is None or act.state != "on":
