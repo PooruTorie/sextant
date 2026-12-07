@@ -63,7 +63,6 @@ def to_metres(value, unit):
 _TARGET = re.compile(r"target_?(\d{1,2})_(x|y|z|speed|active)$")
 # One entity holding every target as a list (Inovelli VZM32-SN on Zigbee2MQTT).
 _TARGET_LIST = re.compile(r"mmwave_targets$")
-LIST_SLOTS = 3  # shortcut: the list's length is not known up front, 3 like the LD2450
 _RANGE = re.compile(r"(tracking_detection_range|max_distance|detection_range)$")
 _ANGLE = re.compile(r"(installation_angle|tracking_sensor_angle)$")
 
@@ -97,7 +96,7 @@ def device_spec(entity_ids):
         for _n, t in sorted(targets.items()) if "x" in t and "y" in t
     ]
     if list_entity and not usable:  # shortcut: x/y pairs win when a device has both, none known
-        usable = [{"list": list_entity, "slot": n, "z": list_entity} for n in range(LIST_SLOTS)]
+        usable = [{"list": list_entity, "z": list_entity}]  # one marker: the list holds them all
     if not usable:
         return None
     return {"targets": usable, "has_z": any(t["z"] for t in usable),
@@ -139,21 +138,15 @@ def read_targets(spec, get_state, range_m=None):
     """
     rng = range_m if range_m is not None else radar_range_m(spec, get_state)
     out = []
-    lists = {}
     for i, t in enumerate(spec.get("targets") or [], start=1):
         if t.get("list"):
-            if t["list"] not in lists:
-                st = get_state(t["list"])
-                lists[t["list"]] = _list_targets(st) if st is not None else []
-            items = lists[t["list"]]
-            if t["slot"] >= len(items):
-                continue
-            it = items[t["slot"]]
-            x, y, z = (to_metres(it.get(k), "cm") for k in ("x", "y", "z"))
-            if x is None or y is None or (abs(x) < NO_TARGET_M and abs(y) < NO_TARGET_M
-                                         and (z is None or abs(z) < NO_TARGET_M)) or math.hypot(x, y) > rng + 0.5:
-                continue
-            out.append((i, x, y, None, z))
+            st = get_state(t["list"])
+            for n, it in enumerate(_list_targets(st) if st is not None else [], start=1):
+                x, y, z = (to_metres(it.get(k), "cm") for k in ("x", "y", "z"))
+                if x is None or y is None or (abs(x) < NO_TARGET_M and abs(y) < NO_TARGET_M
+                                             and (z is None or abs(z) < NO_TARGET_M)) or math.hypot(x, y) > rng + 0.5:
+                    continue
+                out.append((n, x, y, None, z))
             continue
         if t.get("active"):
             act = get_state(t["active"])
