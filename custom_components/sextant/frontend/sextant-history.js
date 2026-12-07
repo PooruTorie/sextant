@@ -3,7 +3,7 @@
 import { LitElement, html, css, nothing } from "./lit.js";
 import { sharedStyles, fmtAge, fmtLen, fmtDistance, classIcon, THING_CLASSES, thingName, mapUrlFor, subscribePositions } from "./sextant-ui.js";
 import { chipDetail, WHERE_SOURCE, WHERE_ICON, trackedPeople, staysFromHistory, subjectHistory, joinRepeats, modeStays, modeEntityOf,
-  awayPlace, clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName, occupancySensorOf } from "./sextant-occupancy-data.js";
+  awayPlace, clockAt, confidenceLevel, firstName, SHORT_VISIT_SECS, roomTime, hourModes, modeIcon, personTime, awaySpans, emptySpells, partOfDay, thingGroups, ownName, occupancySensorOf, spotInRoom } from "./sextant-occupancy-data.js";
 import { thingColor, SextantMap } from "./sextant-map.js";
 
 export const HISTORY_HOURS = 24;
@@ -78,7 +78,7 @@ export function details(hass, d, pet = false, full = false, name = null, icon = 
   const why = d.conf == null ? "" : d.settled == null || pct(d.settled) === pct(d.conf) ? `Confidence ${pct(d.conf)}` : `Confidence ${pct(d.settled)} over the stay, ${pct(d.conf)} this moment`;
   const fact = (icon, text, colour, title = text) => text ? html`<span class="fact" style=${`--c: ${colour}`} title=${title}><ha-icon icon=${icon}></ha-icon>${text}</span>` : nothing;
   const place = html`
-        <div class="place">${onRoom && floor && room === d.room ? html`<button class="room" aria-label=${`${room}: history`} @click=${() => onRoom(d.room, d.floor)}>${room}</button>` : room}${d.spot && !d.outside ? html`<span class="muted"> · ${d.spot}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
+        <div class="place">${onRoom && floor && room === d.room ? html`<button class="room" aria-label=${`${room}: history`} @click=${() => onRoom(d.room, d.floor)}>${room}</button>` : room}${d.spot && !d.outside ? html`<span class="muted"> · ${spotInRoom(d.spot, d.room, name)}${d.spotSince ? ` (${fmtAge((Date.now() - d.spotSince) / 1000)})` : ""}</span>` : nothing}</div>
         ${floor ? html`<div class="floorname">${floor}</div>` : nothing}`;
   const facts = html`<div class="facts">
       ${fact("mdi:clock-outline", d.since ? fmtAge((Date.now() - d.since) / 1000) : null, "var(--blue-color, #2196f3)", d.outside ? "Out for" : "Here for")}
@@ -602,7 +602,7 @@ class SextantHistory extends LitElement {
     const g = thingGroups(mine, d?.outside ? null : d?.room, d?.floor), first = firstName(s.name);
     const name = (t) => ownName(thingName(this._data, t.slug), s.name);
     const icon = (t) => classIcon(layout?.thing_classes?.[t.slug]) || "mdi:tag-outline";
-    const place = (t) => (t.spot ? `${t.room} · ${t.spot}` : t.room);
+    const place = (t) => (t.spot ? `${t.room} · ${spotInRoom(t.spot, t.room)}` : t.room);
     const now = Date.now() / 1000;
     return html`
       ${g.with.length ? html`<div class="withbox"><div class="lbl">With ${first} · ${d.room}</div><div class="facts">${g.with.map((t) => html`<span class="fact"

@@ -102,6 +102,7 @@ test("outsideNow lists people and pets whose location is Outside", async () => {
 test("a spot drops its room's name from its front, but never down to nothing", () => {
   assert.equal(spotInRoom("Eilee Bedside Table", "Eilee's Room"), "Bedside Table");
   assert.equal(spotInRoom("Kitchen Island", "Kitchen"), "Island");
+  assert.equal(spotInRoom("Great Room Christmas Tree", "Great Room", "Willow"), "Christmas Tree");
   assert.equal(spotInRoom("David Bedside Table", "Master Bedroom", "David"), "Bedside Table");
   assert.equal(spotInRoom("Meg's Cafe", "Catwalk", "Meg"), "Cafe");
   assert.equal(spotInRoom("Eilee Bedside Table", "Eilee's Room", "Eilee"), "Bedside Table");
