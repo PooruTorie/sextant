@@ -28,6 +28,7 @@ lookup:
 | `area_id`, `floor_id` | the linked Home Assistant area and floor, or `None` where unlinked |
 | `presence` | `here` (heard within `stale_after_secs`, 2 min), `quiet` (until `away_after_secs`, 15 min), `away` — on every one of the five sensors |
 | `activity` | on the **room**, **location** and pet sensors of a thing whose collar has motion slots (a Holy-IoT tag set to send another minor while Shake or Fall fires): `still` or `moving` from its latest frames, so a cat at the window reads `still`. A Holy-IoT collar whose slots send major 10770 says which slot fired: minor 1 is `still`, 2 `shake` (Shake) and 3 `fall` (Fall, the fast one); the sensors show it from the last 2 minutes: `fall` once 10% of the collar's cycles heard Fall, `shake` once 25% heard Shake, else `still` (the room election still uses each cycle's own frame); a collar that numbers its slots differently uses another major and gets `still` / `moving`. What it has learned about the collar is kept through restarts; after a code reload a 10770 collar says nothing until its scan response is heard again. Absent for any other tag. Recorded, so it can trigger an automation |
+| `shut_in` | on the **location** sensor only, and only while it holds: `true` while Sextant holds the thing in its room and on that floor because the door shut with it inside, and that door still reads closed. The hold ends as [occupancy](occupancy.md) describes under `door_leave_secs`. Never while it is outside. Kept while it is quiet; dropped when its position is cleared. The cards show "Shut in" |
 | `last_heard` | on the **location** sensor only: when the thing was last heard, ISO 8601 UTC, to within five minutes. While it is the only thing changing it is written every five minutes rather than every cycle, and exactly whenever the state or another attribute changes. Not recorded. The other four sensors write only when what they say changes |
 | `outside_m`, `rms_m`, `conf`, `n_prox`, `nearest_m` | on the **location** and person sensors: how far beyond the rooms the fix was, the fit's residual and confidence, how many proxies heard it and how near the nearest was. `settled_conf` is `conf` lifted by how long it has stayed in the room, spot moves included (at most half the way to 1, 63 % of that after ten minutes; none while it is only quiet, and none outside), what the Occupancy popup shows as Confidence. They wobble every cycle, so like `last_heard` they are written at once with any other change and otherwise every five minutes. Not recorded |
 
@@ -195,6 +196,7 @@ Each room also gets `binary_sensor.<room>_sextant_people_occupancy`, the same
 answer without the pets: a cat's or dog's tag alone leaves it `off`, so
 lights can switch off on it while the pets stay put. Radars, other sensors
 and the force switch cannot tell a pet from a person, so they turn it `on`.
+The exception is a radar track that a pet's tag is on: that one is the pet.
 
 After a Home Assistant restart a room that was `on` stays `on` for up to ten
 minutes while Sextant places things again, unless the first readings say it
@@ -226,7 +228,7 @@ sensor:
 | `count` | how many people-bearing things and pets |
 | `spots` | the spots they are in (the Couch, a bedside table) |
 | `presence` | `here` while any of them was heard within `stale_after_secs`, `quiet` while all have gone quiet (the sensor stays `on` until they are `away`), `None` when empty |
-| `radar` | how many people the mmWave sensors see in the room, held ones included; 1 when only the room's presence sensor says so |
+| `radar` | how many targets the mmWave sensors see in the room (pets and robots included), held ones included; 1 when only the room's presence sensor says so, one more when it is on beside only pets' tracks |
 | `unknown` | how many of the room's mmWave targets no tracked thing has claimed, held ones included: a guest, or someone without their phone. A pet's tag and a robot claim theirs; a pet without a tag counts. 0 when only the room's presence sensor says someone is there. It can read 1 while a phone's position lags its owner, so give an automation a `for:` |
 | `held` | `true` while the room is `on` only because its hold has not run out since the radar lost everyone |
 | `room`, `floor`, `area_id`, `floor_id` | the room, its floor, and the linked Home Assistant area and floor |
@@ -291,7 +293,12 @@ day (`none` before any has), with `day` and `week` ranking every cat (each
 by its person's name) by points: a minute of moving is one point, a minute
 of running about (the collar's fast slot) `fast_weight` (4). Only collars
 that send the motion slots earn points; a cat on an older collar shows 0.
-The points are kept by the hour for a week and survive a restart.
+The points are kept by the hour for a week and survive a restart. Each
+row's `person` is the cat's person entity.
+
+`sensor.sextant_holiday` is `new_year` on 31 December and 1 January,
+`christmas` on 24, 25 and 26 December and `none` otherwise, by the house's
+day. The cat board and where card show their holiday pictures by it.
 
 `sensor.sextant_habit_pauses` counts the habit pauses running
 (`sextant.pause_habits`, for a holiday: see [positioning](positioning.md)),
@@ -378,6 +385,7 @@ file in `config/sextant_maps/`) overrides the floor's plan.
 | `sextant.reset_corrections` | `floor` | remove a floor's corrections |
 | `sextant.set_auto_calibration` | `enabled` | continuous calibration on or off |
 | `sextant.set_receiver_heights` | `heights` (slug → m), `default` | proxy mount heights |
+| `sextant.update_layout` | `floor`, `kind` (`floor` or a list: `receivers`, `zones`, `subzones`, `pins`, `remarks`, `radars`, `access_points`), `item`, `changes` (key → value, null removes) | change a floor or one item on it without the editor, for scripts and MCP clients; same checks and room clipping as an editor save. Ids and keys Sextant writes itself are refused. Returns what changed |
 | `sextant.set_thing_heights` | `heights` (thing → m) | carry heights |
 | `sextant.set_floor_bias_field` | `floor`, `action` (`flat` / `paint` / `clear`), `value`, `area` or `points`, `mode`, `cell_m` | shape a floor's election bias by place; see [bias fields](positioning.md). Returns the field's shape |
 | `sextant.set_tuning` | `settings`, `reset` | any [tuning key](tuning.md#tuning-reference); an unknown key or out-of-range value is refused with the allowed range |

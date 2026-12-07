@@ -17,6 +17,24 @@ from pathlib import Path
 import pytest
 
 
+def _translated_error():
+    """HomeAssistantError that renders a bare translation_key from en.json, as Home Assistant does."""
+    messages = json.loads((Path(__file__).parent.parent / "custom_components/sextant/translations/en.json").read_text())["exceptions"]
+
+    class HomeAssistantError(Exception):
+        def __init__(self, *args, translation_domain=None, translation_key=None, translation_placeholders=None):
+            super().__init__(*args)
+            self.translation_key = translation_key
+            self.translation_placeholders = translation_placeholders
+            # As in Home Assistant: a positional message wins; only a bare key is rendered from en.json.
+            self._text = None if args or not translation_key else messages[translation_key]["message"].format(**(translation_placeholders or {}))
+
+        def __str__(self):
+            return self._text if self._text is not None else super().__str__()
+
+    return HomeAssistantError
+
+
 def _module(name, **attrs):
     mod = types.ModuleType(name)
     for key, value in attrs.items():
@@ -279,7 +297,7 @@ def _install_homeassistant_stubs():
         "homeassistant.core", HomeAssistant=object, ServiceCall=object, callback=lambda f: f,
         ServiceResponse=dict, SupportsResponse=types.SimpleNamespace(NONE="none", ONLY="only", OPTIONAL="optional"),
     )
-    _module("homeassistant.exceptions", HomeAssistantError=Exception, Unauthorized=type("Unauthorized", (Exception,), {"__init__": lambda self, **kw: Exception.__init__(self, kw)}))
+    _module("homeassistant.exceptions", HomeAssistantError=_translated_error(), Unauthorized=type("Unauthorized", (Exception,), {"__init__": lambda self, **kw: Exception.__init__(self, kw)}))
     # `from homeassistant.helpers import config_validation as cv` reads the
     # attribute off the parent package (like panel_custom above).
     helpers.config_validation = _module(
@@ -352,6 +370,7 @@ def _install_homeassistant_stubs():
     _module("homeassistant.config_entries", ConfigFlow=_FakeConfigFlow, OptionsFlow=_FakeOptionsFlow,
             AbortFlow=_AbortFlow, ConfigEntryState=enum.Enum("ConfigEntryState", "LOADED NOT_LOADED SETUP_ERROR SETUP_RETRY"))
     sys.modules["homeassistant.helpers.event"].async_call_later = lambda *a, **k: None
+    sys.modules["homeassistant.helpers.event"].async_track_time_interval = lambda *a, **k: (lambda: None)
     _module("homeassistant.const", UnitOfLength=types.SimpleNamespace(METERS="m"),
             PERCENTAGE="%", EntityCategory=types.SimpleNamespace(DIAGNOSTIC="diagnostic"),
             EVENT_HOMEASSISTANT_STOP="homeassistant_stop",

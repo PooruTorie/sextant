@@ -124,3 +124,68 @@ def layout_problem(layout) -> str | None:
     if layout.get("tuning") is not None and not isinstance(layout["tuning"], dict):
         return "layout.tuning must be an object"
     return None
+
+
+# How update_layout finds an item in each floor list: the first key it has.
+ITEM_KEYS = {
+    "receivers": ("entity_id",),
+    "zones": ("zone_id", "entity_id", "name"),
+    "subzones": ("sub_zone_id", "entity_id", "name"),
+    "pins": ("pin_id", "name"),
+    "remarks": ("remark_id",),
+    "radars": ("radar_id", "device_id"),
+    "access_points": ("ap_id", "mac"),
+}
+# Written by Sextant itself (calibration, auto-correction): never by hand.
+SERVER_KEYS = frozenset({"correction", "calibration", "bias_field"})
+
+
+def patch_layout(layout, floor, kind, item, changes) -> dict:
+    """Set or remove (value None) keys on one floor or one item on it, in place.
+
+    Returns {key: [old, new]} for the keys that changed. Raises ValueError
+    naming what was not found or not allowed. Identity keys and the keys
+    Sextant writes itself are refused; the caller runs layout_problem after.
+    """
+    floors = [f for f in (layout or {}).get("floor") or [] if isinstance(f, dict)]
+    target = next((f for f in floors if f.get("name") == floor), None)
+    if target is None:
+        raise ValueError(f"no floor named {floor!r}; floors: {', '.join(str(f.get('name')) for f in floors)}")
+    if kind != "floor":
+        keys = ITEM_KEYS.get(kind)
+        if keys is None:
+            raise ValueError(f"kind must be floor or one of {', '.join(ITEM_KEYS)}")
+        if not item:
+            raise ValueError(f"item is required for {kind}")
+        hits = [x for x in target.get(kind) or [] if isinstance(x, dict) and any(x.get(k) is not None and str(x.get(k)) == str(item) for k in keys)]
+        if len(hits) != 1:
+            raise ValueError(f"{len(hits)} {kind} on {floor} match {item!r} (by {', '.join(keys)})")
+        target = hits[0]
+        protected = SERVER_KEYS | set(keys)
+    else:
+        protected = SERVER_KEYS | {"name", *FLOOR_LISTS}
+    if not changes:
+        raise ValueError("changes is empty")
+    if bad := sorted(set(changes) & protected):
+        raise ValueError(f"cannot change {', '.join(bad)} here")
+    for key, new in changes.items():
+        old = target.get(key)
+        num = (int, float)
+        if new is None or old is None:
+            same = new is None or key != "address" or isinstance(new, str)
+        else:
+            same = type(new) is type(old) or (isinstance(new, num) and isinstance(old, num)
+                                                and not isinstance(new, bool) and not isinstance(old, bool))
+        if not same:
+            raise ValueError(f"{key} must be {type(old).__name__ if old is not None else 'text'}, got {type(new).__name__}")
+    changed = {}
+    for key, new in changes.items():
+        old = target.get(key)
+        if new is None:
+            if key in target:
+                del target[key]
+                changed[key] = [old, None]
+        elif old != new:
+            target[key] = new
+            changed[key] = [old, new]
+    return changed

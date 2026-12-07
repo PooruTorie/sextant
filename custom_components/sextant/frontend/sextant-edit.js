@@ -8,9 +8,10 @@
  * view, the one thing the websocket does not carry).
  */
 import { LitElement, html, css, nothing } from "./lit.js";
-import { SextantMap, polygonCentroid, snapToVertex, squareUp, thingHue, radarCalibration } from "./sextant-map.js";
+import { SextantMap, polygonCentroid, roundShape, snapToVertex, squareUp, thingHue, radarCalibration } from "./sextant-map.js";
+import { optionMatcher } from "./sextant-find.js";
 import { sharedStyles, widgetStyles, toast, callWS, confirmAsync, fmtNum, fmtLen, uiField, uiSelect, uiSwitch, uiButton, uiIconButton, uiMenu, uiSegmented, proxyName, lenUnit, toDisplayLen, fromDisplayLen, fmtScale, isImperial, THING_CLASSES, CLASS_FAMILIES, mapOverlayStyles, renderScaleBar, uiColour, mapUrlFor } from "./sextant-ui.js";
-import { lostShapes, planKey, freeName, sameName } from "./sextant-shapes.js";
+import { lostShapes, planKey, freeName, sameName, slugTwin } from "./sextant-shapes.js";
 import { ROOM_STEPS, areaEntities, suggestions, picked, toggled } from "./sextant-room-setup.js";
 
 // [id, label under the icon, icon, tooltip]
@@ -24,6 +25,7 @@ const TOOLS = [
   ["receiver", "Proxy", "mdi:access-point-plus", "Place a proxy: pick one Bermuda knows, then click the map"],
   ["zone", "Room", "mdi:vector-polygon", "Draw a room: click corners, close on the first one"],
   ["subzone", "Spot", "mdi:vector-rectangle", "Draw a spot (a couch, a desk, a bedside table) inside a room"],
+  ["circle", "Round spot", "mdi:circle-outline", "Draw a round spot (a Christmas tree, a dog bed): click the centre, then the edge"],
   ["nogo", "No-go", "mdi:cancel", "Draw an area things can never be in (a void, a wall)"],
   ["measure", "Scale", "mdi:ruler", "Set the map scale from a known distance"],
   ["pin", "Anchor", "mdi:crosshairs-gps", "Anchor a point that lines up through the house - an outside corner, a stair post. The same name on another floor says how the floors stack. It lands on a room corner when one is near; hold Alt to place it freely"],
@@ -100,7 +102,8 @@ class SextantEdit extends LitElement {
     _radarDevices: { state: true },   // devices reporting mmWave target coordinates
     _radarLive: { state: true },      // the selected radar's targets right now
     _calib: { state: true },          // lining the selected radar up: {stage: "freeze" | "place" | "done", ...}
-    _placingAp: { state: true },      // the Wi-Fi tool's access point, waiting for a click
+    _placingAp: { state: true },
+    _apFilter: { state: true },       // the Wi-Fi tool's search box      // the Wi-Fi tool's access point, waiting for a click
     _snapMode: { state: true },       // SNAP_MODES key, kept in localStorage
     _autosave: { state: true },       // save a moment after each change, kept in localStorage
   };
@@ -112,7 +115,9 @@ class SextantEdit extends LitElement {
     this._tool = "select";
     this._selection = null;
     this._placing = null; // scanner address chosen for the next receiver click
+    this._finds = new WeakMap(); // item -> what was typed in its device picker's Find box
     this._proxyFilter = "";
+    this._apFilter = "";
     this._proxyShow = "unplaced"; // proxy picker: unplaced = not placed and heard in the last 15 min; all
     this._placingAp = null; // access point MAC chosen for the next Wi-Fi click
     let snap = "all", autosave = false;
@@ -288,6 +293,7 @@ class SextantEdit extends LitElement {
       onChange: (kind) => { this._commitDragStep(); this._dirty = true; this._editedAt = performance.now(); this._tick++; if (kind === "pin") this._refreshAlignment(); this.requestUpdate(); },
       onDrawPoint: () => this.requestUpdate(),
       onDrawClose: () => this._closeDraft(),
+      fmtLen: (m) => fmtLen(m, this.hass, 2),   // the round spot's radius while it is drawn
       // The scale bar follows the zoom (onView fires every frame).
       onView: (v) => { const key = `${v.k}|${this._floorObj()?.scale}|${this._map?.isFit()}`; if (key !== this._scaleKey) { this._scaleKey = key; this.requestUpdate(); } },
       onContextMenu: (hit) => this._context(hit),
@@ -631,6 +637,11 @@ class SextantEdit extends LitElement {
       <div class="muted small">Applied changes go into the plan; Save keeps them. One spot is a rough answer - do it again from somewhere else to check.</div></div>`;
   }
 
+  /** uiSelect's Find box for this item's device picker; each item keeps its own text. */
+  _find(item) {
+    return { search: this._finds.get(item) || "", onSearch: (q) => { this._finds.set(item, q); this.requestUpdate(); } };
+  }
+
   _renderRadar(item) {
     const devices = this._radarDevices || [];
     const dev = devices.find((d) => d.device_id === item.device_id);
@@ -644,7 +655,7 @@ class SextantEdit extends LitElement {
     const zRef = item.z_ref || (ceiling ? "down" : "up");
     return html`<div class="card">
       <h4>mmWave sensor</h4>
-      <div class="row">${uiSelect({ label: "Device", value: item.device_id || "", options: [{ value: "", label: devices.length ? "pick one" : "no mmWave sensors found" }, ...devices.map((d) => ({ value: d.device_id, label: `${d.name}${d.model ? ` · ${d.model}` : ""}${placed.has(d.device_id) ? " (placed elsewhere)" : ""}` }))], onChange: (v) => { this._edit("device_id", v || null); this._pollRadar(); }, style: "flex: 1" })}</div>
+      <div class="row">${uiSelect({ label: "Device", value: item.device_id || "", options: [{ value: "", label: devices.length ? "pick one" : "no mmWave sensors found" }, ...devices.map((d) => ({ value: d.device_id, find: d.macs, label: `${d.name}${d.model ? ` · ${d.model}` : ""}${placed.has(d.device_id) ? " (placed elsewhere)" : ""}` }))], onChange: (v) => { this._edit("device_id", v || null); this._pollRadar(); }, style: "flex: 1", ...this._find(item) })}</div>
       <div class="row">
         ${uiSelect({ label: "Mounted", value: ceiling ? "ceiling" : "wall", style: "width: 180px",
           options: [{ value: "wall", label: "On the wall" }, { value: "ceiling", label: "On the ceiling" }],
@@ -704,10 +715,12 @@ class SextantEdit extends LitElement {
       ? "The UniFi controller lists no access points."
       : "No access points to place yet. They come from Home Assistant's UniFi Network integration: add it (or wait for it to finish starting), then reload this page."}</div>`;
     const left = aps.filter((a) => !placed.has(a.mac)).length;
+    const hit = optionMatcher(this._apFilter);
     return html`<div class="hint">
+      <input type="search" placeholder="Search access points…" aria-label="Search access points" .value=${this._apFilter || ""} @input=${(e) => { this._apFilter = e.target.value; }}>
       <select aria-label="Access point to place" @change=${(e) => { this._placingAp = e.target.value || null; }}>
         <option value="" ?selected=${!this._placingAp}>Pick an access point, then click the map…</option>
-        ${aps.map((a) => html`<option value=${a.mac} ?selected=${this._placingAp === a.mac} ?disabled=${placed.has(a.mac)}>${a.name}${placed.has(a.mac) ? ` (placed${placed.get(a.mac) !== this.floor ? ` on ${placed.get(a.mac)}` : ""})` : ""}${a.area_id && this.hass?.areas?.[a.area_id] ? ` · ${this.hass.areas[a.area_id].name}` : ""}</option>`)}
+        ${aps.filter((a) => a.mac === this._placingAp || hit({ label: a.name, find: a.mac })).map((a) => html`<option value=${a.mac} ?selected=${this._placingAp === a.mac} ?disabled=${placed.has(a.mac)}>${a.name}${placed.has(a.mac) ? ` (placed${placed.get(a.mac) !== this.floor ? ` on ${placed.get(a.mac)}` : ""})` : ""}${a.area_id && this.hass?.areas?.[a.area_id] ? ` · ${this.hass.areas[a.area_id].name}` : ""}</option>`)}
       </select>
       <span class="muted small">${left ? `${left} of ${aps.length} not placed yet` : `All ${aps.length} placed`}</span></div>`;
   }
@@ -746,7 +759,7 @@ class SextantEdit extends LitElement {
       <h4>Wi-Fi access point</h4>
       <div class="row">${uiSelect({ label: "Access point", value: item.mac || "", style: "flex: 1",
         options: [...(info || !item.mac ? [] : [{ value: item.mac, label: `${item.name || item.mac} (not found in UniFi)` }]),
-          ...aps.map((a) => ({ value: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))],
+          ...aps.map((a) => ({ value: a.mac, find: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))], ...this._find(item),
         onChange: (v) => { const a = aps.find((x) => x.mac === v); if (!a || others.has(v)) return toast(this, "That access point is already on the plan"); this._snapshot(); item.mac = a.mac; item.name = a.name; this._dirty = true; this._map.invalidate(); this.requestUpdate(); } })}</div>
       <div class="small">${info
         ? html`${info.online ? "Online" : html`<span class="warn">Offline</span>`}${info.clients != null ? html` · ${info.clients} client${info.clients === 1 ? "" : "s"} on it now` : nothing}${area ? html` · Home Assistant area ${area.name}` : nothing}`
@@ -776,6 +789,7 @@ class SextantEdit extends LitElement {
   // --- tools -------------------------------------------------------------------
 
   _setTool(tool) {
+    if ((tool === "circle") !== (this._tool === "circle")) this._map?.cancelDraft();   // a room's corners are not a round spot's centre
     this._tool = tool;
     this._measure = null;
     if (tool !== "receiver") this._placing = null;
@@ -847,15 +861,17 @@ class SextantEdit extends LitElement {
       f.zones.push({ zone_id: uid("zone"), entity_id: name, poly: true, cords: pts, type: "zone", ...(tool === "nogo" ? { no_go: true } : {}) });
       if (this._locks.zone) this._setLock("zone", false);   // you just drew one: you are editing rooms
       this._selection = { kind: "zone", index: f.zones.length - 1 };
-    } else if (tool === "subzone") {
+    } else if (tool === "subzone" || tool === "circle") {
       f.subzones = f.subzones || [];
       // A spot belongs to one room: the one under its first corner (the
       // centroid's if that corner sits outside every room). Save clips the
       // spot to that room.
       const rooms = (f.zones || []).filter((z) => !z.no_go);
-      const parent = rooms.find((z) => this._inside(pts[0], z.cords)) || rooms.find((z) => this._inside(polygonCentroid(pts), z.cords));
+      const probes = tool === "circle" ? [polygonCentroid(pts)] : [pts[0], polygonCentroid(pts)];   // a round spot's first corner is on its edge: its centre says the room
+      const parent = probes.map((q) => rooms.find((z) => this._inside(q, z.cords))).find(Boolean);
       f.subzones.push({ sub_zone_id: uid("subzone"), entity_id: freeName("Spot", f.subzones), parent: parent?.zone_id || null, poly: true,
         color: `hsl(${Math.floor(Math.random() * 360)}, 70%, 45%)`, cords: pts, type: "subzone" });
+      if (this._locks.subzone) this._setLock("subzone", false);   // you just drew one: you are editing spots
       this._selection = { kind: "subzone", index: f.subzones.length - 1 };
     }
     this._dirty = true;
@@ -1075,12 +1091,14 @@ class SextantEdit extends LitElement {
     const u = this._sizeUnit(), b = this._spotBox(item);
     const cur = { w: Math.round(((b.x1 - b.x0) / f.scale) * u.perM), d: Math.round(((b.y1 - b.y0) / f.scale) * u.perM) };
     const s = this._size?.id === item.sub_zone_id ? this._size : { id: item.sub_zone_id, corner: "tl" };
-    const set = (k, v) => { this._size = { ...s, [k]: v }; };
+    // From the latest edit, not this render's: Width then Depth typed before a render must both count.
+    const set = (k, v) => { this._size = { ...(this._size?.id === item.sub_zone_id ? this._size : s), [k]: v }; };
     return html`<div class="row">
       ${uiField({ label: `Width (${u.name}, across the plan)`, type: "number", step: 1, min: 1, value: s.w ?? cur.w, onChange: (v) => set("w", Number(v)), style: "width: 150px" })}
       ${uiField({ label: `Depth (${u.name}, up the plan)`, type: "number", step: 1, min: 1, value: s.d ?? cur.d, onChange: (v) => set("d", Number(v)), style: "width: 150px" })}
       ${uiSelect({ label: "Keep this corner", value: s.corner, options: [{ value: "tl", label: "Top left" }, { value: "tr", label: "Top right" }, { value: "bl", label: "Bottom left" }, { value: "br", label: "Bottom right" }], onChange: (v) => set("corner", v), style: "width: 140px" })}
       ${uiButton({ label: "Set size", icon: "mdi:ruler-square", onClick: () => this._resizeSpot(), title: "Make the spot an exact rectangle of this size, measured on the real furniture" })}
+      ${uiButton({ label: "Make round", icon: "mdi:circle-outline", onClick: () => this._resizeSpot(true), title: "Make the spot a circle (an oval if width and depth differ) of this size, around its centre: a Christmas tree, a round table" })}
     </div>`;
   }
 
@@ -1106,7 +1124,7 @@ class SextantEdit extends LitElement {
     <div class="muted small">Proxies sitting on or against the furniture (a nightstand, both ends of a couch): a thing one of them hears close by, and clearly closer than any proxy not on the spot, counts as here.${this.expert ? " Entry share: how much of a thing's likely position must fall in the spot to enter it; blank uses the Tuning page's value." : nothing}</div>`;
   }
 
-  _resizeSpot() {
+  _resizeSpot(round = false) {
     const sel = this._selection, f = this._floorObj();
     if (!sel || sel.kind !== "subzone" || !f?.scale) return;
     const item = f.subzones[sel.index], u = this._sizeUnit(), b = this._spotBox(item);
@@ -1118,7 +1136,8 @@ class SextantEdit extends LitElement {
     const x0 = corner[1] === "l" ? b.x0 : b.x1 - w, y0 = corner[0] === "t" ? b.y0 : b.y1 - d;
     const r = (v) => Math.round(v * 1000) / 1000;
     this._snapshot();
-    item.cords = [{ x: r(x0), y: r(y0) }, { x: r(x0 + w), y: r(y0) }, { x: r(x0 + w), y: r(y0 + d) }, { x: r(x0), y: r(y0 + d) }];
+    item.cords = round ? roundShape((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, w / 2, d / 2)
+      : [{ x: r(x0), y: r(y0) }, { x: r(x0 + w), y: r(y0) }, { x: r(x0 + w), y: r(y0 + d) }, { x: r(x0), y: r(y0 + d) }];
     item.poly = true;
     this._size = null;
     this._dirty = true;
@@ -1367,6 +1386,7 @@ class SextantEdit extends LitElement {
     this.toggleAttribute("list", listing);
     const scanners = Object.entries(this.data?.scanners || {}).sort((a, b) => (a[1].name || "").localeCompare(b[1].name || ""));
     const placedAddr = new Set((this._draft?.floor || []).flatMap((fl) => (fl.receivers || []).map((r) => r.address)));
+    const proxyHit = optionMatcher(this._proxyFilter);
     return html`
       <div class="modebar">
         ${uiSegmented({ value: listing ? "list" : "map", onChange: (v) => this._setList(v === "list"), options: [{ value: "list", label: "Rooms" }, { value: "map", label: "Map" }] })}
@@ -1415,7 +1435,7 @@ class SextantEdit extends LitElement {
             ${scanners
               .filter(([addr, s]) => addr === this._placing || this._proxyShow === "all"
                 || (!placedAddr.has(addr) && (s.last_seen_age ?? Infinity) < 900))
-              .filter(([addr, s]) => addr === this._placing || `${s.name || ""} ${s.slug || ""} ${s.area || ""} ${addr}`.toLowerCase().includes(this._proxyFilter.trim().toLowerCase()))
+              .filter(([addr, s]) => addr === this._placing || proxyHit({ label: `${s.name || ""} ${s.slug || ""} ${s.area || ""}`, find: [addr, s.wifi_mac] }))
               .sort((a, b) => placedAddr.has(a[0]) - placedAddr.has(b[0])) /* unplaced first; stable, so still by name */
               .map(([addr, s]) => html`<option value=${addr} ?selected=${addr === this._placing} ?disabled=${placedAddr.has(addr)}>${s.name || s.slug}${placedAddr.has(addr) ? " (placed)" : ""}${s.area ? ` · ${s.area}` : ""}</option>`)}
           </select></div>` : nothing}
@@ -1428,6 +1448,7 @@ class SextantEdit extends LitElement {
             : this._measure ? "Click the second point." : `Click two points a known distance apart. Current scale: ${fmtScale(f?.scale, this.hass)}`}
         </div>` : nothing}
         ${this._tool === "pin" ? html`<div class="hint">Click a point you can find on every floor: an outside corner, a stair post, a chimney. It lands on a room corner when one is near (Alt places it freely). Then switch floor and anchor the same points - the names carry over in order.${this._renderNextPin()}</div>` : nothing}
+        ${this._tool === "circle" ? html`<div class="hint">${this._map?.draft?.length ? "Click the edge: the radius is shown as you move." : "Click the centre."} It is saved as a 16-sided spot; to type its size, set Width and Depth on the spot and press Make round. ${uiButton({ label: "Cancel", kind: "text", onClick: () => { this._map.cancelDraft(); } })}</div>` : nothing}
         ${["zone", "subzone", "nogo"].includes(this._tool) ? html`<div class="hint">Click each corner, then the first corner again to close. Alt places a corner freely. ${uiButton({ label: "Cancel", kind: "text", onClick: () => { this._map.cancelDraft(); } })}</div>` : nothing}
       </div>
       <aside class="side">
@@ -1575,9 +1596,10 @@ class SextantEdit extends LitElement {
         ${uiField({ label: "Name", value: item.entity_id || "", onChange: (v) => this._edit("entity_id", v), style: "flex: 1" })}
       </div>
       ${sel.kind !== "receiver" && sameName(list, item) ? html`<div class="warn small">Another ${sel.kind === "zone" ? "room" : "spot"} on this floor is named ${item.entity_id}: the two act as one.</div>` : nothing}
+      ${sel.kind !== "receiver" && slugTwin(list, item) ? html`<div class="warn small">${item.entity_id} and ${slugTwin(list, item)} on this floor make the same sensor id, so both ids get a code added to tell them apart. Rename one to avoid that.</div>` : nothing}
       ${sel.kind === "receiver" ? html`
         <div class="row">
-          ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1" })}
+          ${uiSelect({ label: "Bermuda proxy", value: item.address || "", options: [{ value: "", label: "none" }, ...Object.entries(this.data?.scanners || {}).map(([addr, s]) => ({ value: addr, find: s.wifi_mac, label: `${s.name || s.slug} · ${addr}` }))], onChange: (v) => this._edit("address", v || undefined), style: "flex: 1", ...this._find(item) })}
         </div>
         <div class="row">
           ${uiField({ label: `Mount height (${lenUnit(this.hass)})`, type: "number", step: 0.05, min: 0, max: isImperial(this.hass) ? 33 : 10, value: toDisplayLen(item.height, this.hass), onChange: (v) => this._edit("height", v === "" ? "" : fromDisplayLen(v, this.hass)), style: "width: 150px" })}
@@ -1630,7 +1652,8 @@ class SextantEdit extends LitElement {
           <div class="classpick">${this._classPicker(item)}</div>
           <div class="muted small">A ringed group goes together: pick Person or Pet and its kinds count too, shown without the grey background.</div>
         </div>
-        ${this._renderSpotSize(item, f)}
+        ${uiSwitch({ label: "On (off: ignored everywhere, kept for next time - a Christmas tree in January)", checked: !item.off, onChange: (v) => this._edit("off", v ? undefined : true) })}
+        ${this._locks.subzone ? nothing : this._renderSpotSize(item, f)}
         <details class="more"><summary>More options</summary>${this._renderSpotEvidence(item, f)}</details>` : nothing}
       ${this._locks[sel.kind] && !this._listing ? html`<div class="muted small">Rooms are locked: settings can be changed here, the shape cannot be moved or deleted. Unlock rooms with the padlock in the toolbar.</div>` : nothing}
       <div class="row" ?hidden=${this._listing || this._locks[sel.kind]}><span class="muted small">${(item.cords?.length ?? 1)} point(s)</span><span class="grow"></span>${sel.kind === "zone" || sel.kind === "subzone" ? uiButton({ label: "Square up", icon: "mdi:vector-square", onClick: () => this._squareUp(), title: "Make every edge that is nearly horizontal, vertical or 45° exactly that. Other angles stay as drawn" }) : nothing}${uiButton({ label: "Delete", kind: "danger", onClick: () => this._deleteSelection() })}</div>

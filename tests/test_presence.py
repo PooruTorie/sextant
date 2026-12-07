@@ -277,3 +277,51 @@ def test_a_new_floor_map_is_taken_under_any_extension(tmp_path):
     (tmp_path / "Attic.png").write_bytes(b"x")
     assert sextant._map_taken(tmp_path, "attic.jpg") and sextant._map_taken(tmp_path, "Attic.png")
     assert not sextant._map_taken(tmp_path, "Basement.png")
+
+
+def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
+    ent = "thing"
+    hass = _hass_with_sensors(ent)
+    loc = hass.data["sextant_sensors"][f"sensor.{ent}_sextant_location"]
+    loc._attrs["shut_in"] = True   # restored over a restart, or the door opened while it was quiet
+    sextant._last_seen.clear(); sextant._presence_published.clear(); sextant._shut_in.clear(); sextant._zone_state.clear()
+    sextant._last_seen[ent] = {"updated": time.time() - 300}
+    import datetime, types
+    door = {"state": "off", "at": 1000.0}
+    hass.states = types.SimpleNamespace(get=lambda e: types.SimpleNamespace(
+        state=door["state"], last_changed=datetime.datetime.fromtimestamp(door["at"], datetime.timezone.utc)) if e == "binary_sensor.office_door" else None)
+    layout = {**LAYOUT, "floor": [{"name": "Ground", "zones": [{"entity_id": "Office", "cords": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 10}],
+                                                                     "door": "binary_sensor.office_door"}]}]}
+    lf = sextant.update_trilateration_and_zone.__dict__.setdefault("last_floor", {})
+    lf.pop(ent, None)
+    try:
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs, "no hold: the flag goes"
+        lf[ent] = "Ground"
+        sextant._zone_state[ent] = {"zone": "Office"}
+        sextant._shut_in[ent] = ("Ground", "Office", 1000.0)
+        sextant._publish_presence(hass, layout)
+        assert loc._attrs["shut_in"] is True, "held while quiet: the flag stays"
+        door["state"] = "unavailable"   # a brief outage: the chip hides, the hold stays for the election
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs and ent in sextant._shut_in
+        door["state"] = "off"
+        sextant._publish_presence(hass, layout)
+        assert loc._attrs["shut_in"] is True
+        door.update(state="off", at=2000.0)   # opened and shut again between two looks
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "not the shutting that held it: the hold ends too"
+        sextant._shut_in[ent] = ("Ground", "Office", None)   # a shutting no cycle saw: only the opening tells
+        sextant._publish_presence(hass, layout)
+        assert loc._attrs["shut_in"] is True
+        door["state"] = "on"
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs, "the door opened while it was quiet: no election saw it, the flag goes"
+        door["state"] = "off"
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "closing again does not bring the old hold back"
+        loc._attrs["kind"] = "outside"
+        sextant._publish_presence(hass, layout)
+        assert "shut_in" not in loc._attrs, "not outside"
+    finally:
+        lf.pop(ent, None); sextant._shut_in.clear(); sextant._zone_state.clear()

@@ -71,9 +71,10 @@ By contributing, you agree that your contributions will be licensed under its MI
 
 ## Releasing
 
-Bump the version in **both** `custom_components/sextant/manifest.json` and
-`custom_components/sextant/frontend/sextant-version.js` (a test fails when
-they differ). The frontend is served from disk, so a release that only
+Publish a GitHub release whose tag is the new version (`2026.12.2.8`, no
+`v`). The release workflow writes that version into `manifest.json` and
+`frontend/sextant-version.js` before it builds `sextant.zip`, so nothing is
+bumped by hand; the copies on `main` keep the last hand-set version. The frontend is served from disk, so a release that only
 touches `frontend/` needs a page reload, not a Home Assistant restart; the
 panel asks for a restart only when the Python sources on disk differ from
 the ones that were loaded.

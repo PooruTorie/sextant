@@ -110,10 +110,32 @@ export function chipDetail(states, name, ids, classes) {
     // conf lifted by the stay; only while heard, a quiet thing's last word is no fresh evidence.
     settled: a.presence === "here" && !outside ? a.settled_conf ?? null : null,
     accessPoint: a.access_point || null, gpsAccuracy: a.gps_accuracy ?? null,
+    // Away (kind "zone"): the GPS zone, how far from home, and what to put on a map: an entity at Sextant's own fix
+    // (the person for their face, else Sextant's tracker or the GPS source), none when there is no fix or none matches.
+    away: a.kind === "zone", zone: a.zone || null, homeDistance: a.distance_m ?? null,
+    mapEntity: a.kind === "zone" && a.zone !== "home" ? atFix(states, a, [person, slug && `device_tracker.${slug}_sextant`, a.tracker]) : null,
     heardAt: heard ? Date.parse(heard) : null,
     activity: activityOf(a),   // a motion collar's resting / moving / zoomies
+    shutIn: !!t.shut_in && !outside && t.room === a.room && t.floor === a.floor,   // its thing is held in this room by the closed door
     ...boardPlace(states, slug),
   };
+}
+
+/** The first of ``ids`` whose position is the location sensor's GPS fix (``a``), or null. */
+function atFix(states, a, ids) {
+  const lat = Number(a.latitude), lon = Number(a.longitude);
+  if (a.latitude == null || a.longitude == null || !isFinite(lat) || !isFinite(lon)) return null;
+  return ids.find((e) => {
+    const s = e && states[e]?.attributes;
+    return s && Math.abs(Number(s.latitude) - lat) < 1e-5 && Math.abs(Number(s.longitude) - lon) < 1e-5;
+  }) || null;
+}
+
+/** Where someone away is, from chipDetail's ``d``: their GPS zone ("Home" when GPS says home but no receiver
+ *  hears them), else "Away"; null when they are not away. */
+export function awayPlace(d) {
+  if (!d?.away || d.outside) return null;
+  return d.zone === "home" ? "Home" : d.zone && d.zone !== "not_home" ? d.zone : "Away";
 }
 
 /** The people and pets with Sextant room sensors: {id, name, pet, room, floor} (entity ids), by name. */
@@ -434,16 +456,18 @@ export const firstName = (name) => { const w = String(name ?? "").trim().split(/
 
 // A spot named after its room or the one in it ("Eilee Bedside Table" in Eilee's Room, "David Bedside Table"
 // for David) drops that name from its front: its words in order ("Room Divider" in Living Room stays),
-// room first, then the person, and never the whole spot.
+// room first, then the person, and never the whole spot. The room comes off whole, or up to its owner
+// ("Eilee" of Eilee's Room), so "Living Wall" in Living Room stays; a person's first name is enough.
 export function spotInRoom(spot, room, who) {
   const norm = (w) => w.toLowerCase().replace(/['’]s$/, "");
   const split = (s) => String(s ?? "").split(/[\s_]+/).filter(Boolean);
   let words = split(spot);
   for (const name of [room, who]) {
-    const lead = split(name).map(norm);
+    const raw = split(name), lead = raw.map(norm);
     let i = 0;
     while (i < words.length && i < lead.length && norm(words[i]) === lead[i]) i++;
-    if (i < words.length) words = words.slice(i);
+    const whole = name === who || i === lead.length || (i > 0 && /['’]s$/i.test(raw[i - 1]));
+    if (whole && i < words.length) words = words.slice(i);
   }
   return words.join(" ");
 }
@@ -452,11 +476,12 @@ export function spotInRoom(spot, room, who) {
 // only forwards what dashboards name would hide them. Ask it for them on each connection; without
 // Strimmer, Home Assistant answers unknown_command, which is ignored.
 export const STRIMMER_WANT = ["*_sextant_*", "person.*"];
-const askedConns = new WeakSet();
-export function askStrimmer(conn) {
-  if (!conn?.sendMessagePromise || askedConns.has(conn)) return;
-  askedConns.add(conn);
-  const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: STRIMMER_WANT }).catch(() => {});
+const asked = new WeakMap();   // connection -> the id lists already asked for on it
+export function askStrimmer(conn, ids = STRIMMER_WANT) {
+  const key = ids.join(","), done = conn && (asked.get(conn) || new Set());
+  if (!conn?.sendMessagePromise || done.has(key)) return;
+  asked.set(conn, done.add(key));
+  const ask = () => conn.sendMessagePromise({ type: "strimmer/want", entity_ids: ids }).catch(() => {});
   ask();
   conn.addEventListener?.("ready", ask);
 }
@@ -501,4 +526,11 @@ export function lastOccupants(rows) {
     if (names.length) return names;
   }
   return [];
+}
+
+/** A room's own occupancy sensor (not its people-only twin, a spot's or a thing class's): the one that carries its mode.
+ *  ``entities`` (hass.entities, the entity registry) narrows it to Sextant's own when given. */
+export function occupancySensorOf(states, room, floor, entities) {
+  return Object.keys(states || {}).find((id) => { const a = states[id]?.attributes || {};
+    return id.startsWith("binary_sensor.") && (!entities || entities[id]?.platform === "sextant") && a.room === room && a.floor === floor && a.spot == null && a.class == null && !a.people_only; }) || null;
 }

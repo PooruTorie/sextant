@@ -106,12 +106,13 @@ test("the strip folds same-class pets on a floor, people stay single", () => {
 
 test("Strimmer: the model reads only the entities the config names", () => {
   // Behind Strimmer a dashboard gets just the entity ids its config names; an id the card
-  // worked out for itself would read as missing. So no lookups beyond the config.
+  // worked out for itself would read as missing. So no lookups beyond the config, and the holiday sensor,
+  // which a card with holiday pictures asks Strimmer for.
   const read = new Set();
   const spy = new Proxy(states, { get: (t, k) => { read.add(k); return t[k]; }, ownKeys: () => { throw new Error("scanned hass.states"); } });
   const entities = [{ entity: "sensor.david_coulson_sextant_person_location", person: "person.david_coulson" }, "sensor.fry_sextant_pet_location"];
   groupRooms(whereRows(spy, entities, NOW), []);
-  assert.deepEqual([...read].sort(), ["person.david_coulson", "sensor.david_coulson_sextant_person_location", "sensor.fry_sextant_pet_location"]);
+  assert.deepEqual([...read].sort(), ["person.david_coulson", "sensor.david_coulson_sextant_person_location", "sensor.fry_sextant_pet_location", "sensor.sextant_holiday"]);
 });
 
 test("editor: a sensor picked in the editor brings its person, when there is one", () => {
@@ -364,9 +365,93 @@ test("the cat board reads the activity sensor with each cat's picture", async ()
     "person.leela": { attributes: { entity_picture: "/l.jpg" } },
   };
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity"), [
-    { slug: "leela", name: "Leela", points: 17.6, person: "person.leela", picture: "/l.jpg" },
-    { slug: "fry", name: "Fry", points: 0, person: "person.fry", picture: null },
+    { slug: "leela", name: "Leela", points: 17.6, person: "person.leela", location: "sensor.leela_sextant_pet_location", picture: "/l.jpg" },
+    { slug: "fry", name: "Fry", points: 0, person: "person.fry", location: "sensor.fry_sextant_pet_location", picture: null },
   ]);
   assert.deepEqual(catBoard(states, "sensor.sextant_cat_activity", "week"), []);
   assert.deepEqual(catBoard({}, "sensor.sextant_cat_activity"), []);
+});
+
+test("holiday pictures: New Year beats everything, Christmas by the sensor or a spot named for it", async () => {
+  const { catBoard, holidayPicture } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  assert.equal(holidayPicture("none", "Couch", "/ny", "/xm"), null);
+  assert.equal(holidayPicture("christmas", "Couch", "/ny", "/xm"), "/xm");
+  assert.equal(holidayPicture("none", "Morning Room CHRISTMAS Tree", "/ny", "/xm"), "/xm");
+  assert.equal(holidayPicture("new_year", "Morning Room Christmas Tree", "/ny", "/xm"), "/ny");   // New Year wins, at the tree too
+  assert.equal(holidayPicture("new_year", "Morning Room Christmas Tree", null, "/xm"), "/xm");    // no New Year one: the tree still counts
+  assert.equal(holidayPicture(undefined, "Couch", "/ny", "/xm"), null);                           // no sensor yet
+
+  const states = (holiday) => ({
+    "sensor.sextant_holiday": { state: holiday },
+    "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "leela", points: 3 }, { entity: "fry", points: 1 }] } },
+    "person.leela": { attributes: { entity_picture: "/l.jpg" } },
+    "person.fry": { attributes: { entity_picture: "/f.jpg" } },
+    "sensor.leela_sextant_pet_location": { state: "Morning Room Christmas Tree", attributes: { spot: "Morning Room Christmas Tree" } },
+    "sensor.fry_sextant_pet_location": { state: "Couch", attributes: { spot: "Couch" } },
+  });
+  const pictures = { christmas: { leela: "/lx.jpg", fry: "/fx.jpg" }, new_year: { leela: "/ln.jpg", fry: "/fn.jpg" } };
+  const pics = (st, p = pictures) => catBoard(st, "sensor.sextant_cat_activity", "day", p).map((r) => r.picture);
+  assert.deepEqual(pics(states("none")), ["/lx.jpg", "/f.jpg"]);   // only Leela is at the tree
+  assert.deepEqual(pics(states("christmas")), ["/lx.jpg", "/fx.jpg"]);
+  assert.deepEqual(pics(states("new_year")), ["/ln.jpg", "/fn.jpg"]);
+  assert.deepEqual(pics(states("christmas"), {}), ["/l.jpg", "/f.jpg"]);   // no holiday pictures: their own photos
+  // The map goes by the person's slug when the collar has another name; an inherited key is no picture.
+  const tagged = { ...states("none"), "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "leela_tag", person: "person.leela", points: 3 }] } } };
+  assert.deepEqual(catBoard(tagged, "sensor.sextant_cat_activity", "day", pictures).map((r) => [r.slug, r.picture]), [["leela", "/lx.jpg"]]);
+  assert.deepEqual(catBoard({ ...states("christmas"), "sensor.sextant_cat_activity": { attributes: { day: [{ entity: "constructor" }] } } },
+    "sensor.sextant_cat_activity", "day", { christmas: {} }).map((r) => r.picture), [null]);
+  // An unavailable sensor that kept the tree spot is no Christmas.
+  const gone = { ...states("none"), "sensor.leela_sextant_pet_location": { state: "unavailable", attributes: { spot: "Morning Room Christmas Tree" } } };
+  assert.deepEqual(pics(gone), ["/l.jpg", "/f.jpg"]);
+
+  // The where card: an entry's holiday pictures beat its resting_picture; away, only the day counts.
+  const pet = (attrs, holiday = "none") => ({ "sensor.sextant_holiday": { state: holiday },
+    "sensor.p_sextant_pet_location": { state: "x", attributes: { kind: "spot", activity: "still", ...attrs } } });
+  const entry = [{ entity: "sensor.p_sextant_pet_location", christmas_picture: "/local/p-xmas.jpg", new_year_picture: "/local/p-ny.jpg", resting_picture: "/local/p-sleepy.jpg" }];
+  const T = 1_000_000;
+  assert.equal(whereRows(pet({ spot: "Morning Room Christmas Tree" }), entry, T)[0].picture, "/local/p-xmas.jpg");
+  assert.equal(whereRows(pet({ spot: "Couch" }), entry, T)[0].picture, "/local/p-sleepy.jpg");
+  assert.equal(whereRows(pet({ spot: "Couch" }, "christmas"), entry, T)[0].picture, "/local/p-xmas.jpg");
+  assert.equal(whereRows(pet({ spot: "Morning Room Christmas Tree" }, "new_year"), entry, T)[0].picture, "/local/p-ny.jpg");
+  assert.equal(whereRows(pet({ kind: "zone", presence: "away", spot: "Morning Room Christmas Tree" }), entry, T)[0].picture, null);
+  assert.equal(whereRows(pet({ kind: "zone", presence: "away" }, "new_year"), entry, T)[0].picture, "/local/p-ny.jpg");
+  const stale = { "sensor.p_sextant_pet_location": { state: "unavailable", attributes: { spot: "Morning Room Christmas Tree" } } };
+  assert.notEqual(whereRows(stale, entry, T)[0].picture, "/local/p-xmas.jpg");
+});
+
+test("daySpans: a dog's day by place, a dash indoors between trips out is one trip", async () => {
+  const { daySpans, dayTrips, tripLine } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const T = 1_000_000, m = (x) => T + x * 60;
+  const loc = [{ s: "Great Room", lu: m(0) }, { s: "Outside", lu: m(60) }, { s: "Kitchen", lu: m(70) }, { s: "Outside", lu: m(71) },
+    { s: "unavailable", lu: m(80) }, { s: "Outside", lu: m(80.2) }, { s: "Foyer", lu: m(90) }, { s: "away", lu: m(120) }, { s: "Garage", lu: m(180) }];
+  const floor = [{ s: "Ground Floor", lu: m(0) }, { s: "unknown", lu: m(120) }, { s: "Ground Floor", lu: m(180.01) }];
+  const spans = daySpans(loc, floor, m(200), m(0));
+  assert.deepEqual(spans.map((s) => [s.kind, Math.round((s.start - T) / 60), Math.round((s.end - T) / 60), s.floor]), [
+    ["in", 0, 60, "Ground Floor"], ["out", 60, 90, null], ["in", 90, 120, "Ground Floor"], ["away", 120, 180, null], ["in", 180, 200, "Ground Floor"]]);
+  const t = dayTrips(spans, m(30));
+  assert.deepEqual([t.out.n, Math.round(t.out.secs / 60), t.away.n, Math.round(t.away.secs / 60)], [1, 30, 1, 60]);
+  assert.equal(tripLine(t), "Out 1× · away 1× today");
+  assert.equal(tripLine(dayTrips(spans.filter((s) => s.kind !== "away"), m(30))), "Out 1× today · 30m");
+  assert.equal(tripLine(dayTrips([], m(30))), "Home all day");
+  // A trip still under way runs to now; one that began before midnight counts its time from midnight.
+  const now = daySpans([{ s: "Kitchen", lu: m(0) }, { s: "Outside", lu: m(50) }], [{ s: "Ground Floor", lu: m(0) }], m(54), m(0));
+  assert.deepEqual(dayTrips(now, m(52)).out, { n: 1, secs: 120 });
+  // A unknown that is still the state shows as unknown, not as the place before it.
+  assert.equal(daySpans([{ s: "Kitchen", lu: m(0) }, { s: "unknown", lu: m(10) }], [{ s: "Ground Floor", lu: m(0) }], m(11), m(0)).at(-1).kind, null);
+});
+
+test("whereRows: a steps sensor's count, none when it is not a number", () => {
+  const st = { ...states, "sensor.primrose_daily_steps": loc("11612", {}), "sensor.bad_steps": loc("unavailable", {}) };
+  const [a, b] = whereRows(st, [{ entity: "sensor.meg_sextant_pet_location", steps: "sensor.primrose_daily_steps" }, { entity: "sensor.fry_sextant_pet_location", steps: "sensor.bad_steps" }], NOW);
+  assert.equal(a.steps, 11612); assert.equal(b.steps, null);
+});
+
+test("daySpans: a dash indoors across two floors between trips out is still one trip", async () => {
+  const { daySpans, dayTrips } = await import("../../custom_components/sextant/frontend/sextant-where.js");
+  const T = 2_000_000, m = (x) => T + x * 60;
+  const loc = [{ s: "Kitchen", lu: m(0) }, { s: "Outside", lu: m(10) }, { s: "Kitchen", lu: m(20) }, { s: "Landing", lu: m(21) }, { s: "Outside", lu: m(22) }, { s: "Kitchen", lu: m(30) }];
+  const floor = [{ s: "Ground Floor", lu: m(0) }, { s: "Second Floor", lu: m(21) }, { s: "Ground Floor", lu: m(22) }];
+  const spans = daySpans(loc, floor, m(40), m(0));
+  assert.deepEqual(spans.map((s) => s.kind), ["in", "out", "in"]);
+  assert.equal(dayTrips(spans, m(0)).out.n, 1);
 });

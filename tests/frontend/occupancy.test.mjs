@@ -47,6 +47,15 @@ test("chipDetail finds a pet's spot through its person, and a bare thing through
   states["sensor.fry_sextant_pet_location"].attributes.via_class = "cat";
   assert.equal(chipDetail(states, "Fry", {}).thingClass, "cat");
   assert.equal(chipDetail(states, "Fry", {}, { fry_tag: "dog" }).thingClass, "dog");
+  // Shut in: from its thing's location sensor, only while the thing is in the room the person is shown in.
+  assert.equal(fry.shutIn, false);
+  Object.assign(states["sensor.fry_tag_sextant_location"].attributes, { shut_in: true, floor: "Second Floor" });
+  assert.equal(chipDetail(states, "Fry", {}).shutIn, true);
+  states["sensor.fry_tag_sextant_location"].attributes.floor = "Ground";   // a same-named room on another floor
+  assert.equal(chipDetail(states, "Fry", {}).shutIn, false);
+  states["sensor.fry_tag_sextant_location"].attributes.floor = "Second Floor";
+  states["sensor.fry_tag_sextant_location"].attributes.room = "Office";
+  assert.equal(chipDetail(states, "Fry", {}).shutIn, false);
 });
 
 test("chipDetail marks a person tracked by a locked phone", async () => {
@@ -93,6 +102,7 @@ test("outsideNow lists people and pets whose location is Outside", async () => {
 test("a spot drops its room's name from its front, but never down to nothing", () => {
   assert.equal(spotInRoom("Eilee Bedside Table", "Eilee's Room"), "Bedside Table");
   assert.equal(spotInRoom("Kitchen Island", "Kitchen"), "Island");
+  assert.equal(spotInRoom("Great Room Christmas Tree", "Great Room", "Willow"), "Christmas Tree");
   assert.equal(spotInRoom("David Bedside Table", "Master Bedroom", "David"), "Bedside Table");
   assert.equal(spotInRoom("Meg's Cafe", "Catwalk", "Meg"), "Cafe");
   assert.equal(spotInRoom("Eilee Bedside Table", "Eilee's Room", "Eilee"), "Bedside Table");
@@ -104,6 +114,8 @@ test("a spot drops its room's name from its front, but never down to nothing", (
   assert.equal(spotInRoom("Bed by the Room door", "Eilee's Room"), "Bed by the Room door");
   assert.equal(spotInRoom("Room Divider", "Living Room"), "Room Divider");
   assert.equal(spotInRoom("Living Room Couch", "Living Room"), "Couch");
+  assert.equal(spotInRoom("Living Wall", "Living Room"), "Living Wall");
+  assert.equal(spotInRoom("Master Bath Sink", "Master Bedroom"), "Master Bath Sink");
   assert.equal(spotInRoom("Living Room", "Living Room"), "Living Room");
   assert.equal(spotInRoom("Eilee’s Desk", "Eilee's Room"), "Desk");
   assert.equal(spotInRoom(undefined, "Kitchen"), "");
@@ -159,6 +171,8 @@ test("askStrimmer asks once per connection, again on each reconnect, and swallow
   assert.deepEqual(sent[0], { type: "strimmer/want", entity_ids: STRIMMER_WANT });
   ready();
   assert.equal(sent.length, 2);
+  askStrimmer(conn, ["sensor.sextant_holiday"]); askStrimmer(conn, ["sensor.sextant_holiday"]);   // another list: once more
+  assert.deepEqual(sent.slice(2), [{ type: "strimmer/want", entity_ids: ["sensor.sextant_holiday"] }]);
   askStrimmer(undefined);
   await new Promise((r) => setTimeout(r, 0));   // the rejections must not surface as unhandled
 });
@@ -496,4 +510,41 @@ test("hourModes marks an hour with a mode on for at least half the time people w
   assert.deepEqual(hourModes(h, modes, peopled), ["Sleep", null, null, "Movie", null, "Sleep"]);
   assert.deepEqual(hourModes(h, undefined, peopled), [null, null, null, null, null, null]);
   assert.deepEqual(hourModes(h, [{ mode: "constructor", start: 0, end: 3600 }], peopled)[0], "constructor");
+});
+
+test("occupancySensorOf finds the room's own sensor, not its people-only twin or a spot", async () => {
+  const { occupancySensorOf } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  const st = {
+    "binary_sensor.office_people": { attributes: { room: "zone.office", floor: "Ground", people_only: true } },
+    "binary_sensor.office_desk": { attributes: { room: "zone.office", floor: "Ground", spot: "Desk" } },
+    "binary_sensor.office_sextant_occupancy": { attributes: { room: "zone.office", floor: "Ground", mode: "TV" } },
+  };
+  assert.equal(occupancySensorOf(st, "zone.office", "Ground"), "binary_sensor.office_sextant_occupancy");
+  assert.equal(occupancySensorOf(st, "zone.office", "Basement"), null);
+  assert.equal(occupancySensorOf(st, "zone.office", "Ground", { "binary_sensor.office_sextant_occupancy": { platform: "template" } }), null);
+});
+
+test("chipDetail and awayPlace name where someone away is, and what to map", async () => {
+  const { chipDetail, awayPlace } = await import("../../custom_components/sextant/frontend/sextant-occupancy-data.js");
+  // Sextant's fix is the phone's (41.2); the person entity may still sit elsewhere.
+  const at = (zone, { personLat = 41.2, fixLat = 41.2 } = {}) => ({
+    "person.robin": { state: zone, attributes: { friendly_name: "Robin", latitude: personLat, longitude: -81.7 } },
+    "device_tracker.robin_phone": { state: zone, attributes: { latitude: 41.2, longitude: -81.7 } },
+    "sensor.robin_sextant_person_location": { state: zone === "not_home" ? "away" : zone,
+      attributes: { kind: "zone", room: "unknown", floor: "unknown", zone, distance_m: 8657, tracker: "device_tracker.robin_phone", source: "gps", presence: "away",
+        latitude: fixLat, longitude: fixLat == null ? null : -81.7 } },
+  });
+  const away = chipDetail(at("not_home"), "Robin", {});
+  assert.equal(awayPlace(away), "Away"); assert.equal(away.homeDistance, 8657); assert.equal(away.mapEntity, "person.robin");
+  assert.equal(awayPlace(chipDetail(at("Kent State Dorm"), "Robin", {})), "Kent State Dorm");
+  // The person entity still at home: the map shows the GPS source at Sextant's fix, not the person.
+  assert.equal(chipDetail(at("not_home", { personLat: 41.4 }), "Robin", {}).mapEntity, "device_tracker.robin_phone");
+  // No usable fix: no map, whatever the entities still hold.
+  const lost = chipDetail(at("not_home", { fixLat: null }), "Robin", {});
+  assert.equal(lost.mapEntity, null); assert.equal(awayPlace(lost), "Away");
+  const gpsHome = chipDetail(at("home"), "Robin", {});
+  assert.equal(awayPlace(gpsHome), "Home"); assert.equal(gpsHome.mapEntity, null);   // home needs no street map
+  const inRoom = { "person.robin": { state: "home", attributes: { friendly_name: "Robin" } },
+    "sensor.robin_sextant_person_location": { state: "Kitchen", attributes: { kind: "room", room: "Kitchen", zone: "home" } } };
+  assert.equal(awayPlace(chipDetail(inRoom, "Robin", {})), null); assert.equal(chipDetail(inRoom, "Robin", {}).mapEntity, null);
 });

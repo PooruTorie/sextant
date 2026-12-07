@@ -506,6 +506,19 @@ def test_radar_discovery_names_an_unnamed_device_by_id(tmp_path, monkeypatch):
     monkeypatch.setattr(sextant.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
     specs = sextant._radar_specs(hass, now=sextant._radar_specs_cache["at"] + sextant.RADAR_SPECS_TTL_S + 1)
     assert specs["dev1"]["name"] == "dev1"
+    assert specs["dev1"]["macs"] == []
+
+
+def test_radar_discovery_lists_every_mac_for_the_find_box(tmp_path, monkeypatch):
+    hass = make_hass(tmp_path)
+    entries = [types.SimpleNamespace(device_id="dev1", disabled_by=None, entity_id=e)
+               for e in ("sensor.test_target_1_x", "sensor.test_target_1_y")]
+    monkeypatch.setattr(sextant.er, "async_get", lambda h: types.SimpleNamespace(entities=dict(enumerate(entries))))
+    device = types.SimpleNamespace(name_by_user=None, name="R_PRO-1", model=None, area_id=None, connections={
+        ("mac", "aa:bb:cc:dd:ee:02"), ("bluetooth", "aa:bb:cc:dd:ee:01"), ("zigbee", "00:11")})
+    monkeypatch.setattr(sextant.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
+    specs = sextant._radar_specs(hass, now=sextant._radar_specs_cache["at"] + sextant.RADAR_SPECS_TTL_S + 1)
+    assert specs["dev1"]["macs"] == ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]
 
 
 @pytest.mark.parametrize("z_state", [None, "unavailable", "unknown"])
@@ -679,6 +692,31 @@ def test_a_room_turns_on_for_a_track_and_off_after_the_hold(tmp_path):
     assert office.calls[-1][0] is False and office.calls[-1][1]["radar"] == 0
 
 
+def test_a_track_a_pets_tag_claims_keeps_the_people_sensor_off(tmp_path):
+    hass, states = _hass(tmp_path)
+    layout = st.get_layout(hass)
+    layout["thing_classes"] = {"willow": "cat", "phone": "phone"}
+    run(st.save_layout(hass, layout))
+    key = ("Office Floor", "Office")
+    office = _rooms(hass)[key]
+    people = _RoomSensor()
+    hass.data["sextant_room_people"] = {key: people}
+    at = time.time()
+    sextant.apitricords = [_thing("willow", (500, 810))]          # the cat on the track
+    _written(hass, at=at)
+    assert office.calls[-1][0] is True and office.calls[-1][1]["radar"] == 1, "the room sensor counts the cat"
+    assert people.calls[-1][0] is False and "radar" not in people.calls[-1][1]["sources"]
+    states["binary_sensor.t1a"] = state("off")                     # the radar loses her and her fix moves off
+    sextant.apitricords = []
+    _written(hass, at=at + 1.0)
+    assert office.calls[-1][1]["held"] is True and people.calls[-1][0] is False, "a held track keeps its pet claim"
+    assert office.calls[-1][1]["unknown"] == 0, "and is not a stranger"
+    states["binary_sensor.t1a"] = state("on")
+    sextant.apitricords = [_thing("phone", (500, 810))]           # a person on the track
+    _written(hass, at=at + 2.0)
+    assert people.calls[-1][0] is True and "radar" in people.calls[-1][1]["sources"]
+
+
 def test_a_rooms_own_hold_outlasts_the_tuning(tmp_path):
     hass, states = _hass(tmp_path)
     layout = st.get_layout(hass)
@@ -767,3 +805,32 @@ def test_a_presence_sensor_never_changes_a_count_the_tracks_made_or_a_room_never
     assert radars.presence_rooms({}, {key: False}, {}, 100.0) == {}
     gone = {key: 95.0}
     assert radars.presence_rooms({}, {}, gone, 100.0) == {} and gone == {}   # the room no longer has a sensor
+
+
+def test_a_presence_sensor_beside_only_pets_tracks_adds_a_person():
+    key = ("Office Floor", "Office")
+    cat = {key: {"count": 1, "held": 0, "unknown": 0, "pets": 1}}
+    assert radars.presence_rooms(cat, {key: True}, {}, 100.0)[key] == {"count": 2, "held": 0, "unknown": 0, "pets": 1}
+    both = {key: {"count": 2, "held": 0, "unknown": 1, "pets": 1}}
+    assert radars.presence_rooms(both, {key: True}, {}, 100.0) == both    # a person's track already fills it
+
+
+def test_an_auto_pin_takes_only_the_cycles_since_the_still_period_began(tmp_path):
+    from sextant import truth
+    hass, _ = _hass(tmp_path)
+    now = time.time()
+    buf = truth.Buffer()
+    jobs = [{"floor": "Office Floor", "weighted": ((0.0, 0.0, 5.0, 1.0, 5.0),), "bounds": None, "min_wr": 50.0, "scale": 100.0}]
+    for i in range(12):        # old spot, then five cycles at the new one
+        buf.remember("phone", jobs, {"a": 2.0, "b": 4.0, "c": 2.0}, 1.0, "fused", now=now - 150 + i * 5)
+    for i in range(5):
+        buf.remember("phone", jobs, {"a": 4.0, "b": 2.0, "c": 4.0}, 1.0, "fused", now=now - 80 + i * 15)
+    old, sextant._truth_buffer = sextant._truth_buffer, buf
+    try:
+        sextant._radar_still["phone"] = {"radar": ("r1",), "cords": (500.0, 500.0), "since": now - 90}
+        assert run(sextant._add_auto_pin(hass, "phone", {"floor": "Office Floor", "cords": (500.0, 500.0), "radars": ["r1"], "radar": "r1"}, 100.0, now))
+        mark = run(st.load_truth(hass))["marks"][0]
+        assert len(mark["samples"]) == 5 and all(s["thing_vec"]["a"] == 4.0 for s in mark["samples"])
+    finally:
+        sextant._truth_buffer = old
+        sextant._radar_still.clear()

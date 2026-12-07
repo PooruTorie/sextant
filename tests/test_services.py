@@ -75,6 +75,18 @@ def test_tuning_is_validated_and_reset(tmp_path):
     assert "zone_switch_secs" not in st.get_layout(hass).get("tuning", {})  # reset drops the key entirely
 
 
+def test_panel_save_keeps_class_windows(tmp_path):
+    hass, h = _hass(tmp_path)
+    run(h["set_tuning"](_Call(settings={"median_window_class_secs": {"phone": 10, "paw": 30}})))
+    with pytest.raises(Exception, match="map of class"):
+        run(h["set_tuning"](_Call(settings={"median_window_class_secs": {"phone": 1}})))
+    # The panel resets and resends only what it can edit.
+    run(sextant.async_apply_tuning(hass, {"zone_switch_secs": 45}, True, keep_maps=True))
+    assert st.get_layout(hass)["tuning"] == {"median_window_class_secs": {"phone": 10.0, "paw": 30.0}, "zone_switch_secs": 45}
+    run(sextant.async_apply_tuning(hass, {}, True))  # Restore defaults
+    assert "tuning" not in st.get_layout(hass)
+
+
 def test_calibration_refusals_become_service_errors(tmp_path):
     hass, h = _hass(tmp_path)
     with pytest.raises(Exception, match="No floor named"):
@@ -184,3 +196,31 @@ def test_a_full_set_of_pauses_refuses_rather_than_ending_one(tmp_path):
     with pytest.raises(Exception, match="already running"):
         run(h["pause_habits"](_Call(hours=1)))
     assert len(st.get_layout(hass)["habit_pauses"]) == 20
+
+
+def test_update_layout_sets_removes_and_refuses(tmp_path):
+    from sextant.layout_check import patch_layout
+    hass, h = _hass(tmp_path)
+    out = run(h["update_layout"](_Call(floor="F", kind="receivers", item="r1", changes={"height": 2.4, "nope": None})))
+    assert out["changed"] == {"height": [None, 2.4]} and _receivers(hass)["r1"]["height"] == 2.4
+    out = run(h["update_layout"](_Call(floor="F", kind="receivers", item="r1", changes={"height": None})))
+    assert "height" not in _receivers(hass)["r1"]
+    run(h["update_layout"](_Call(floor="F", kind="floor", changes={"level": 1})))
+    assert st.get_layout(hass)["floor"][0]["level"] == 1
+    for kw, msg in [
+        ({"floor": "G", "kind": "floor", "changes": {"a": 1}}, "no floor named"),
+        ({"floor": "F", "kind": "receivers", "item": "rx", "changes": {"a": 1}}, "0 receivers"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"entity_id": "x"}}, "cannot change entity_id"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"correction": 1}}, "cannot change correction"),
+        ({"floor": "F", "kind": "floor", "changes": {"receivers": []}}, "cannot change receivers"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"cords": {"x": float("nan"), "y": 0}}}, "Not saved"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"address": ["x"]}}, "address must be text"),
+        ({"floor": "F", "kind": "receivers", "item": "r0", "changes": {"cords": "here"}}, "cords must be dict"),
+    ]:
+        with pytest.raises(Exception, match=msg):
+            run(h["update_layout"](_Call(**kw)))
+    assert _receivers(hass)["r0"]["cords"] == {"x": 0, "y": 0}
+    with pytest.raises(ValueError, match="0 zones"):
+        patch_layout({"floor": [{"name": "F", "zones": [{"name": "A"}]}]}, "F", "zones", "None", {"x": 1})
+    with pytest.raises(ValueError, match="2 zones"):
+        patch_layout({"floor": [{"name": "F", "zones": [{"name": "A"}, {"name": "A"}]}]}, "F", "zones", "A", {"x": 1})

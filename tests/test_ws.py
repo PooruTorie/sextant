@@ -61,6 +61,16 @@ def test_layout_get_reports_layout_maps_and_tuning_spec(tmp_path):
     assert result["running_version"] == ws.RUNNING_VERSION
 
 
+def test_layout_get_gives_each_proxy_its_wifi_mac(tmp_path, monkeypatch):
+    """The Edit page's Find box matches a proxy by its Wi-Fi MAC as well as its Bluetooth address."""
+    hass = _hass_with_layout(tmp_path, _layout())
+    monkeypatch.setattr(ws.bermuda_source, "async_get_scanner_directory", lambda h: {
+        "aa:bb:cc:dd:ee:01": {"slug": "hall", "name": "Hall", "address_wifi_mac": "aa:bb:cc:dd:ee:00"}})
+    conn = _Conn()
+    run(ws.ws_layout_get(hass, conn, {"id": 1, "type": "sextant/layout/get"}))
+    assert conn.results[0][1]["scanners"]["aa:bb:cc:dd:ee:01"]["wifi_mac"] == "aa:bb:cc:dd:ee:00"
+
+
 def test_layout_save_validates_then_persists(tmp_path):
     hass = _hass_with_layout(tmp_path)
     conn = _Conn()
@@ -781,3 +791,29 @@ def test_thing_readings_show_the_stale_rule_giving_way_below_three_receivers(tmp
     assert stale() == [True, False, False, False]
     ages["r3"] = 60.0                                # two fresh receivers left: the solver keeps the 20 s one,
     assert stale() == [False, False, False, True]    # but nothing past reading_max_age
+
+
+def test_a_pin_refused_for_a_recent_move_saves_nothing(tmp_path, monkeypatch):
+    import math
+    import time as _time
+    from sextant import truth
+    layout = {"floor": [{"name": "F", "scale": 100.0, "receivers": [], "zones": [], "subzones": []}]}
+    hass = _hass_with_layout(tmp_path, layout)
+    buf = truth.Buffer()
+    monkeypatch.setattr(sextant, "_truth_buffer", buf)
+    weighted = [(0.0, 0.0, 5.0, 1.0, 5.0)]
+    now = _time.time()
+    for i in range(6):          # six cycles at one spot, then two at another
+        vec = {"a": 2.0, "b": 4.0, "c": 2.0} if i < 6 else {}
+        buf.remember("phone", [{"floor": "F", "weighted": weighted, "bounds": None, "min_wr": 50.0, "scale": 100.0}], vec, 1.0, "fused", now=now - 80 + i * 10)
+    for i in range(2):
+        buf.remember("phone", [{"floor": "F", "weighted": weighted, "bounds": None, "min_wr": 50.0, "scale": 100.0}], {"a": 4.0, "b": 2.0, "c": 4.0}, 1.0, "fused", now=now - 10 + i * 5)
+    conn = _Conn()
+    run(ws.ws_truth_mark(hass, conn, {"id": 1, "type": "sextant/truth/mark", "entity": "phone", "floor": "F", "x": 500.0, "y": 500.0, "window_secs": 300}))
+    assert conn.errors and "hold still" in conn.errors[0][2] and not conn.results
+    assert not (run(ws.load_truth(hass)).get("marks"))
+
+
+def test_mark_public_span_follows_the_current_samples():
+    assert ws._mark_public({"id": 1, "samples": [{"t": 10.0}, {"t": 40.0}]})["span_secs"] == 30
+    assert ws._mark_public({"id": 1, "samples": [{"t": 10.0}, {"t": 295.0}]})["span_secs"] == 285

@@ -218,6 +218,7 @@ export function slugLabel(slug) {
 import { html, nothing } from "./lit.js";
 import { distanceColour } from "./sextant-map.js";
 import { scaleBar } from "./sextant-geo.js";
+import { optionMatcher } from "./sextant-find.js";
 
 let _haReady = null;
 export function ensureHaComponents() {
@@ -245,25 +246,33 @@ const has = (tag) => !!customElements.get(tag);
 
 /** Text or number field. HA 2026.3+ ships ha-input (a Web Awesome input);
  *  older frontends ship ha-textfield; both emit a composed change event. */
-export function uiField({ label, value, type = "text", step, min, max, placeholder, onChange, disabled = false, style = "", suffix }) {
+export function uiField({ label, value, type = "text", step, min, max, placeholder, onChange, onInput, disabled = false, style = "", suffix }) {
   const v = value == null ? "" : String(value);
+  const typed = (e) => onInput?.(e.target.value);
   if (has("ha-input")) {
     return html`<ha-input .label=${label ?? ""} .value=${v} .type=${type} .step=${step ?? nothing} .min=${min ?? nothing} .max=${max ?? nothing}
         .placeholder=${placeholder ?? ""} ?disabled=${disabled} style=${style} withoutSpinButtons
-        @change=${(e) => onChange?.(e.target.value)}></ha-input>`;
+        @change=${(e) => onChange?.(e.target.value)} @input=${typed}></ha-input>`;
   }
   if (has("ha-textfield")) {
     return html`<ha-textfield .label=${label ?? ""} .value=${v} .type=${type} .step=${step ?? nothing} .min=${min ?? nothing} .max=${max ?? nothing}
         .placeholder=${placeholder ?? ""} .suffix=${suffix ?? nothing} ?disabled=${disabled} style=${style}
-        @change=${(e) => onChange?.(e.target.value)}></ha-textfield>`;
+        @change=${(e) => onChange?.(e.target.value)} @input=${typed}></ha-textfield>`;
   }
   return html`<label class="field" style=${style}>${label ?? ""}<input type=${type} step=${step ?? nothing} min=${min ?? nothing} max=${max ?? nothing}
-        placeholder=${placeholder ?? ""} .value=${v} ?disabled=${disabled} @change=${(e) => onChange?.(e.target.value)}></label>`;
+        placeholder=${placeholder ?? ""} .value=${v} ?disabled=${disabled} @change=${(e) => onChange?.(e.target.value)} @input=${typed}></label>`;
 }
 
-/** Dropdown. options: [{value, label, disabled?}] */
-export function uiSelect({ label, value, options, onChange, disabled = false, style = "" }) {
+/** Dropdown. options: [{value, label, disabled?, find?}]. With `onSearch` it
+ *  gets a Find box in front that narrows the list to options matching `search`
+ *  (see optionMatcher); the empty choice and the current one always stay. */
+export function uiSelect({ label, value, options, onChange, disabled = false, style = "", search, onSearch }) {
   const v = value == null ? "" : String(value);
+  if (onSearch) {
+    const hit = optionMatcher(search);
+    const shown = options.filter((o) => String(o.value) === "" || String(o.value) === v || hit(o));
+    return html`${uiField({ label: "Find", type: "search", value: search, placeholder: "name or MAC", onInput: onSearch, disabled, style: "width: 130px" })}${uiSelect({ label, value, options: shown, onChange, disabled, style })}`;
+  }
   const Sel = customElements.get("ha-select");
   const opts = options.map((o) => ({ value: String(o.value), label: o.label, disabled: !!o.disabled }));
   const fire = (e) => { const nv = e.detail?.value ?? e.target?.value; if (nv != null && String(nv) !== v) onChange?.(String(nv)); };
@@ -382,6 +391,13 @@ export function fmtLen(metres, hass, digits = 1) {
   if (ft < 2) return `${Math.round(ft * 12)} in`;      // under two feet reads better in inches
   if (ft >= 5) return `${Math.round(ft)} ft`;          // past five feet a decimal is noise
   return `${ft.toFixed(digits)} ft`;
+}
+/** A distance across town: "350 m", "8.7 km", "24 km", or feet then miles when imperial. */
+export function fmtDistance(metres, hass) {
+  if (metres == null || !isFinite(metres)) return "—";
+  const imp = isImperial(hass), big = imp ? metres / 1609.344 : metres / 1000;
+  if (big < (imp ? 0.1 : 1)) return imp ? `${Math.round(metres * 3.28084)} ft` : `${Math.round(metres)} m`;
+  return `${big < 10 ? big.toFixed(1) : Math.round(big)} ${imp ? "mi" : "km"}`;
 }
 /** Metres per second as the user's unit: "0.42 m/s", or mph when imperial.
  *  Miles per hour rather than feet per second: nobody has a feel for 4.6 ft/s,
@@ -590,5 +606,6 @@ export function subscribePositions(host, onPayload, onError, { detail = true } =
   };
   // detail: false asks for slim rows (no solver circles or fingerprint marks), a few KB a cycle instead of tens.
   host._unsub = host.hass.connection.subscribeMessage(onEvent, detail ? { type: "sextant/subscribe" } : { type: "sextant/subscribe", detail: false });
-  host._unsub.then(() => { host._subFailedAt = 0; }, (e) => { host._unsub = null; host._subFailedAt = Date.now(); onError?.(e); });
+  const sub = host._unsub;   // a failure clears only its own subscription, not one that has replaced it since
+  sub.then(() => { host._subFailedAt = 0; }, (e) => { if (host._unsub === sub) host._unsub = null; host._subFailedAt = Date.now(); onError?.(e); });
 }

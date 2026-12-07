@@ -69,6 +69,8 @@ def _tuning_spec_json(spec):
             out[key] = {"default": entry[0], "type": "bool"}
         elif kind is str:
             out[key] = {"default": entry[0], "type": "str", "choices": list(entry[2])}
+        elif kind is dict:
+            out[key] = {"default": entry[0], "type": "map", "min": entry[2], "max": entry[3]}
         else:
             out[key] = {"default": entry[0], "type": "int" if kind is int else "float", "min": entry[2], "max": entry[3]}
     return out
@@ -248,7 +250,8 @@ async def ws_layout_get(hass, connection, msg):
         "restart_needed": RUNNING_CODE is not None and await hass.async_add_executor_job(code_signature) != RUNNING_CODE,
         "scanners": {
             addr: {"slug": info.get("slug"), "name": info.get("name"), "area": info.get("area_name"),
-                   "is_remote": info.get("is_remote"), "last_seen_age": info.get("last_seen_age")}
+                   "is_remote": info.get("is_remote"), "last_seen_age": info.get("last_seen_age"),
+                   "wifi_mac": info.get("address_wifi_mac")}
             for addr, info in directory.items()
         },
         "offline_receivers": list(dom.get("rl_offline") or []),
@@ -331,35 +334,35 @@ async def ws_layout_save(hass, connection, msg):
     layout = msg["layout"]
     if (problem := layout_check.layout_problem(layout)) is not None:
         return _error(connection, msg, f"Not saved: {problem}")
-    remove_target = None
     remove = msg.get("remove_map")
-    if remove:
-        maps_path = maps_dir(hass)
-        remove_target = core._safe_maps_child(maps_path, remove, None)
-        if remove_target is None or remove_target.name in core._PROTECTED_MAPS_FILES:
-            return _error(connection, msg, "invalid map to remove")
+    # Every await stays under the lock: a save that lands in between would be overwritten,
+    # or calibration refreshed from this older layout after it.
     async with LAYOUT_LOCK:
+        remove_target = None
+        if remove:
+            remove_target = await hass.async_add_executor_job(core._safe_maps_child, maps_dir(hass), remove, None)
+            if remove_target is None or remove_target.name in core._PROTECTED_MAPS_FILES:
+                return _error(connection, msg, "invalid map to remove")
         layout = merge_editor_layout(get_layout(hass), layout)
         # A spot belongs to one room: clip each to its room before it is stored.
         confined = await hass.async_add_executor_job(_confine_spots, layout)
         losses = await save_layout(hass, layout)
-    if remove_target is not None and remove_target.exists():
+        if remove_target is not None and await hass.async_add_executor_job(remove_target.exists):
+            try:
+                await hass.async_add_executor_job(remove_target.unlink)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Could not remove map %s: %s", remove_target.name, e)
         try:
-            await hass.async_add_executor_job(remove_target.unlink)
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.warning("Could not remove map %s: %s", remove_target.name, e)
-    try:
-        core.refresh_receivers_from_coords(hass, layout)
-    except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
-        _LOGGER.debug("refresh_receivers_from_coords: %s", e)
-    connection.send_result(
-        msg["id"],
-        {"version": get_layout_version(hass), "confined": confined, "lost": losses},
-    )
+            core.refresh_receivers_from_coords(hass, layout)
+        except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
+            _LOGGER.debug("refresh_receivers_from_coords: %s", e)
+        version = get_layout_version(hass)
+    connection.send_result(msg["id"], {"version": version, "confined": confined, "lost": losses})
 
 
 @websocket_api.websocket_command({
     vol.Required("type"): "sextant/tuning/set",
+    vol.Optional("keep_maps"): bool,
     vol.Optional("settings", default=dict): dict,
     vol.Optional("reset", default=False): bool,
 })
@@ -368,7 +371,11 @@ async def ws_layout_save(hass, connection, msg):
 async def ws_tuning_set(hass, connection, msg):
     core = _core()
     try:
-        tuning = await core.async_apply_tuning(hass, msg.get("settings") or {}, bool(msg.get("reset")))
+        tuning = await core.async_apply_tuning(
+            hass, msg.get("settings") or {}, bool(msg.get("reset")),
+            # A save from the panel resets and resends what it shows, which
+            # leaves out the maps; Restore defaults does not ask to keep them.
+            keep_maps=bool(msg.get("keep_maps")))
     except Exception as e:  # noqa: BLE001 - HomeAssistantError or ValueError: message for the user
         return _error(connection, msg, e)
     connection.send_result(msg["id"], {"tuning": tuning})
@@ -587,7 +594,9 @@ def _zone_lookup(core, hass, data, entity, floor):
 
 
 def _mark_public(mark):
-    return {k: v for k, v in mark.items() if k not in ("samples", "origin")} | {"samples": len(mark.get("samples") or [])}
+    ss = mark.get("samples") or []
+    return {k: v for k, v in mark.items() if k not in ("samples", "origin")} | {
+        "samples": len(ss), "span_secs": round(ss[-1]["t"] - ss[0]["t"]) if ss else 0}
 
 
 def _mark_setup(hass, core, mark, exclude=()):
@@ -669,9 +678,11 @@ async def ws_truth_mark(hass, connection, msg):
         return _error(connection, msg, "x and y must be finite numbers")
     core = _core()
     since = time.time() - max(30.0, float(msg["window_secs"]))
-    samples = core._truth_buffer.samples(msg["entity"], since=since, floor=msg["floor"])
+    # Only the readings since it last moved: earlier ones describe another spot.
+    samples, moved_t = truth_mod.pin_samples(core._truth_buffer, msg["entity"], msg["floor"], since)
     if len(samples) < truth_mod.MIN_SAMPLES:
-        return _error(connection, msg, f"Only {len(samples)} recent cycle(s) placed this thing on {msg['floor']}; wait a minute with it in place and try again")
+        why = f"You moved {round(time.time() - moved_t)}s ago - hold still a bit longer" if moved_t else "Wait a minute with it in place"
+        return _error(connection, msg, f"{why} ({len(samples)} cycle(s) placed this thing on {msg['floor']} since, need {truth_mod.MIN_SAMPLES})")
     async with TRUTH_LOCK:
         store = await load_truth(hass)
         x, y = round(float(msg["x"]), 2), round(float(msg["y"]), 2)
@@ -2355,7 +2366,7 @@ async def ws_radar_devices(hass, connection, msg):
                 angle = float(st.state) if st else None
             except (TypeError, ValueError):
                 angle = None
-        out.append({"device_id": device_id, "name": spec.get("name"), "model": spec.get("model"),
+        out.append({"device_id": device_id, "name": spec.get("name"), "model": spec.get("model"), "macs": spec.get("macs") or [],
                     "area_id": spec.get("area_id"), "targets": len(spec.get("targets") or []),
                     "has_z": bool(spec.get("has_z")),
                     "range_m": core.radars_mod.radar_range_m(spec, hass.states.get),

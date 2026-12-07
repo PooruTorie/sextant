@@ -7,7 +7,7 @@ room's linked Home Assistant area when the device is first created (and
 left alone after that, so moving it in HA sticks).
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 import time
 
 from homeassistant.components.binary_sensor import (
@@ -18,9 +18,11 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .assist import expose
+from .calibration import get_calibration_state
 from .rooms import (CLASS_PREFIX, CLASS_SENSORS, HOUSE_ID, class_ids, floor_ids, ids_for, people_aggregate_ids, people_ids,
                     room_keys, spot_ids, spot_keys)
 from .storage import get_layout
@@ -31,6 +33,46 @@ UNIQUE_PREFIX = "sextant_room_occupancy_"
 PEOPLE_PREFIX = "sextant_room_people_"
 SPOT_PREFIXES = ("sextant_spot_occupancy_", "sextant_spot_people_")
 RESTORE_GRACE_S = 600.0
+CALIBRATING_CHECK = timedelta(seconds=5)
+CALIBRATING_ENTITY_ID = "binary_sensor.sextant_calibrating"
+
+
+class SextantCalibrating(BinarySensorEntity):
+    """On while a calibration run samples (manual or auto).
+
+    Light proxies follow it to forward the fleet's probe beacons only then
+    (ble_advert_filter ibeacon_rules_enabled). Re-read from the calibration
+    state on its own timer, so no start or stop path can leave it stale, and
+    HA's "disable polling" option cannot freeze it.
+    """
+
+    _attr_should_poll = False
+    _attr_icon = "mdi:tune-variant"
+
+    def __init__(self, hass):
+        self.hass = hass
+        self._attr_name = "Calibrating"
+        self._attr_unique_id = "sextant_calibrating"
+        self.entity_id = CALIBRATING_ENTITY_ID
+        self._attr_device_info = DeviceInfo(identifiers={("sextant", "sextant_system")}, name="Sextant",
+                                            manufacturer="Sextant", model="System")
+
+    @property
+    def is_on(self):
+        return get_calibration_state(self.hass)["state"] == "sampling"
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.published = self.is_on
+
+        @callback
+        def check(_now):
+            if self.is_on != self.published:
+                self.published = self.is_on
+                self.async_write_ha_state()
+
+        self.async_on_remove(async_track_time_interval(self.hass, check, CALIBRATING_CHECK))
+
 
 
 class SextantRoomOccupancy(BinarySensorEntity, RestoreEntity):
@@ -359,7 +401,9 @@ def link_room_areas(hass, layout):
         if not area_id:
             pending.discard(key)
             continue
-        identifier = next(iter(sensor._attr_device_info["identifiers"]))
+        info = sensor._attr_device_info
+        # A dataclass from HA 2026.11, where item access warns from 2026.12; a dict before
+        identifier = next(iter(info.identifiers if hasattr(info, "identifiers") else info["identifiers"]))
         device = _device(hass, dev_reg, identifier)
         if device is None:
             continue
@@ -394,4 +438,5 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     prune_room_sensors(hass, layout)
     ensure_room_sensors(hass, layout)
     ensure_aggregate_sensors(hass, layout)
+    async_add_entities([SextantCalibrating(hass)])
     return True

@@ -927,6 +927,21 @@ def test_tuning_reads_validated_values_and_falls_back():
     assert sextant._coerce_tuning("zone_hysteresis", False, None) is False
 
 
+def test_median_window_per_class():
+    layout = {"thing_classes": {"p": "phone", "c": "cat", "t": "tag"},
+              "tuning": {"median_window_secs": 20, "median_window_class_secs": {"phone": 10, "paw": 30}}}
+    assert sextant._median_window(layout, "p") == 10.0   # its own class
+    assert sextant._median_window(layout, "c") == 30.0   # its family
+    assert sextant._median_window(layout, "t") == 20.0   # not named
+    assert sextant._median_window(layout, "unclassed") == 20.0
+    layout["tuning"]["median_window_class_secs"]["cat"] = 12
+    assert sextant._median_window(layout, "c") == 12.0   # class beats family
+    assert sextant._coerce_tuning("median_window_class_secs", {"phone": 1}, None) is None
+    assert sextant._coerce_tuning("median_window_class_secs", {"phone": True}, None) is None
+    assert sextant._coerce_tuning("median_window_class_secs", [10], None) is None
+    assert sextant._median_window({"tuning": {"median_window_class_secs": "junk"}}, "p") == 15.0
+
+
 # ---------------------------------------------------------------------------
 # Nearest-receiver cap
 # ---------------------------------------------------------------------------
@@ -1461,6 +1476,88 @@ def test_full_cycle_floor_switches_on_proximity_when_fits_tie(monkeypatch):
         clock["t"] += 15
         seen.append(cycle(2.0, 5.0, "F")["floor"])
     assert seen[-1] == "F", seen
+
+
+def test_class_floor_settings_switch_a_phone_sooner(monkeypatch):
+    """floor_switch_class_* and floor_smoothing_class reach the election: a phone
+    with fast floor settings leaves the floor above in fewer cycles than the same
+    thing on the global settings, and a cat (no entry) keeps the global ones."""
+    import copy
+
+    def cycles_to_switch(classes, tuning):
+        _reset_thing_state()
+        hass = make_hass()
+        hass.data["sextant_sensors"] = {f"sensor.e_sextant_{k}": _Sensor() for k in ("zone", "nearest_zone", "floor", "sub_zone")}
+        layout = _square_layout({"stationary_secs": 600.0, "floor_switch_secs": 60.0, **tuning})
+        layout["thing_classes"] = classes
+        up = copy.deepcopy(layout["floor"][0]); up["name"] = "U"
+        for z in up["zones"]:
+            z["entity_id"] += " Up"; z["zone_id"] += "u"
+        layout["floor"].append(up)
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(sextant.time, "time", lambda: clock["t"])
+
+        def cycle(near_floor):
+            data = copy.deepcopy(layout)
+            for fl in data["floor"]:
+                for rx in fl["receivers"]:
+                    d = math.hypot(rx["cords"]["x"] / 100.0 - 2.0, rx["cords"]["y"] / 100.0 - 5.0)
+                    if fl["name"] != near_floor:
+                        d = math.hypot(d, 3.0)
+                    rx["distance"] = d
+                    rx["cords"]["r"] = d * 100.0
+            run(sextant.update_trilateration_and_zone(hass, [{"entity": "e", "data": data}], "e"))
+            return next(i for i in sextant.apitricords if i["ent"] == "e")["floor"]
+
+        for _ in range(3):
+            clock["t"] += 15
+            assert cycle("U") == "U"
+        for n in range(1, 100):
+            clock["t"] += 4
+            if cycle("F") == "F":
+                return n
+        return None
+
+    fast = {"floor_switch_class_secs": {"phone": 0}, "floor_switch_class_margin": {"phone": 0.0},
+            "floor_smoothing_class": {"phone": 0.0}}
+    slow = cycles_to_switch({"e": "phone"}, {})
+    quick = cycles_to_switch({"e": "phone"}, fast)
+    cat = cycles_to_switch({"e": "cat"}, fast)
+    assert quick is not None and slow is not None and quick < slow, (quick, slow)
+    assert cat == slow
+    # Each knob on its own is wired in.
+    for key, value in fast.items():
+        alone = cycles_to_switch({"e": "phone"}, {key: value})
+        assert alone is not None and alone < slow, (key, alone, slow)
+
+
+def test_floor_odds_keep_a_scored_floor_under_one_percent():
+    """A floor scored this cycle is never pruned, whatever the smoothing: at 0 a
+    solved incumbent would lose its standing (and skip the dwell), at 0.95 a
+    challenger's first small steps would be wiped every cycle."""
+    _reset_thing_state()
+    sextant._update_floor_probabilities("a", {"U": 1.0}, now=0.0, smoothing=0.0)
+    probs = sextant._update_floor_probabilities("a", {"U": 0.001, "F": 1.0}, now=4.0, smoothing=0.0)
+    assert "U" in probs
+    _reset_thing_state()
+    sextant._update_floor_probabilities("b", {"U": 1.0}, now=0.0, smoothing=0.95)
+    probs = sextant._update_floor_probabilities("b", {"U": 0.1, "F": 0.9}, now=1.0, smoothing=0.95)
+    assert 0 < probs["F"] < 0.01
+    probs = sextant._update_floor_probabilities("b", {"U": 0.1, "F": 0.9}, now=2.0, smoothing=0.95)
+    assert probs["F"] > 0.005
+    # A floor with no score still decays out.
+    probs = sextant._update_floor_probabilities("b", {"U": 1.0}, now=3.0, smoothing=0.95)
+    assert "F" not in probs
+
+
+def test_class_tuning_lookup():
+    layout = {"thing_classes": {"p": "phone", "c": "cat"},
+              "tuning": {"floor_switch_secs": 25, "floor_switch_class_secs": {"phone": 10, "paw": 40}}}
+    secs = lambda e: sextant._class_tuning(layout, e, "floor_switch_class_secs", sextant._tuning(layout, "floor_switch_secs"))
+    assert (secs("p"), secs("c"), secs("x")) == (10.0, 40.0, 25.0)
+    assert sextant._coerce_tuning("floor_switch_class_margin", {"phone": 0.6}, None) is None
+    assert sextant._coerce_tuning("floor_smoothing_class", {"phone": 1.0}, None) is None
+    assert sextant._coerce_tuning("floor_smoothing_class", {"phone": 0.5}, None) == {"phone": 0.5}
 
 
 def _void_election(monkeypatch, shape):
@@ -3060,6 +3157,7 @@ def _shut_room_walk(monkeypatch, plan, layout=None):
     """Elect a thing through ``plan``: (time, membership, closed rooms) per cycle; returns the rooms."""
     sextant._zone_state.clear()
     sextant._shut_in.clear()
+    sextant._away_since.clear()
     layout = layout or {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     out = []
     for t, shares, closed in plan:
@@ -3084,6 +3182,21 @@ def test_a_thing_shut_in_leaves_on_a_long_clear_lead_and_may_come_back(monkeypat
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (309.0, office, {"Hall"}),
                                         (310.0, office, {"Hall"}), (700.0, hall, {"Hall"}), (800.0, hall, {"Hall"})])
     assert got == ["Hall", "Hall", "Hall", "Office", "Office", "Hall"]
+
+
+def test_a_thing_shut_in_that_stayed_away_is_shut_out_like_any_other(monkeypatch):
+    """Willow, 2026-12-03 06:23: out of the Master Bedroom since 23:00, door shut all night; back
+    on the Catwalk she was placed in the bedroom again and held there (a false shut-in alert)."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (310.0, office, {"Hall"}),
+                                        (915.0, hall, {"Hall"}), (1000.0, hall, {"Hall"})])   # no reading between: the clock runs from 310
+    assert got[2] == "Office" and "Hall" not in got[3:]   # away DOOR_BACK_S: no way back in
+    assert "meg" not in sextant._shut_in
+    sextant._shut_in["meg"] = ("Up", "Hall", 0.0)                       # shut in on another floor, long away
+    sextant._away_since["meg"] = 0.0
+    sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, {"tuning": {}}, now=2000.0, closed=set())
+    assert "meg" not in sextant._shut_in
+    sextant._zone_state.clear(), sextant._away_since.clear()
 
 
 def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch):
@@ -3118,14 +3231,23 @@ def test_a_thing_shut_in_moves_into_another_shut_room_on_a_long_clear_lead(monke
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, both), (200.0, office, both),
                                         (309.0, office, both), (310.0, office, both)])
     assert got == ["Hall"] * 4 + ["Office"]   # door_leave_secs of clear lead, not a blip
-    proxied = lambda t, s, c: (monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(s)),
+    proxied = lambda t, s, c, p={"Hall"}: (monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(s)),
                                sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
                                                    {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0,
                                                                "stationary_secs": 99999.0}},
-                                                   now=t, closed=c, proxied={"Hall"})[0])[1]
+                                                   now=t, closed=c, proxied=p)[0])[1]
     sextant._zone_state.clear(), sextant._shut_in.clear()
     got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both) for i in range(1, 60)]
     assert got[-1] == "Office"   # a proxy in the room it was shut in hearing it through the wall does not hold it for good
+    # Nor one heard every other cycle: a miss does not restart the lead (David's phone, 2026-12-05 04:07, 104 min).
+    sextant._zone_state.clear(), sextant._shut_in.clear()
+    got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both, {"Hall"} if i % 2 else set()) for i in range(1, 60)]
+    assert got[-1] == "Office" and got[40] == "Hall"   # 120 s of the proxies' hold, then door_leave_secs
+    # Misses bridged for the shut Office give an open room's lead no head start (Codex review, PR 367).
+    sextant._zone_state.clear(), sextant._shut_in.clear()
+    got = [proxied(0.0, hall, {"Hall"})] + [proxied(10.0 * i, office, both, {"Hall"} if i % 2 else set()) for i in range(1, 13)]
+    got += [proxied(10.0 * i, {"Kitchen": 1.0}, both) for i in range(13, 51)]
+    assert got[-1] == "Hall"
     cat = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0},
            "thing_classes": {"meg": "cat"}}
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"})] + [(10.0 * i, office, both) for i in range(1, 60)], cat)
@@ -3150,6 +3272,108 @@ def test_being_shut_in_outlives_a_floor_blip(monkeypatch):
                               {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}},
                               now=50.0, closed={"Hall"}, new_floor=True)[0]
     assert got == "Hall"
+
+
+def _door_cat(monkeypatch, plan):
+    """Elect a cat through ``plan``: (time, membership, closed rooms, doors_shut) per cycle; returns the rooms."""
+    for table in (sextant._zone_state, sextant._shut_in, sextant._away_since, sextant._held_out):
+        table.clear()
+    layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+    out = []
+    for t, shares, closed, shut in plan:
+        monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
+        out.append(sextant._elect_zone("leela", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
+                                       now=t, closed=closed, doors_shut=shut)[0])
+    return out
+
+
+def test_a_thing_held_at_a_shut_door_gets_no_entry_grace(monkeypatch):
+    """Leela, 2026-12-04 06:35: read inside the shut Master Bedroom from the landing for minutes; an
+    8 s opening, then the entry grace let her in and the shutting held her there."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    shut = ({"Hall"}, {"Hall": 5.0})
+    plan = [(0.0, office, set(), {})] + [(t, hall, *shut) for t in range(10, 140, 10)]
+    plan += [(140.0, hall, set(), {}), (148.0, hall, set(), {"Hall": 147.0}), (160.0, hall, set(), {"Hall": 147.0}),
+             (200.0, hall, set(), {"Hall": 147.0}), (400.0, hall, {"Hall"}, {"Hall": 147.0})]   # shut again at 147
+    assert "Hall" not in _door_cat(monkeypatch, plan)
+    sextant._held_out.clear()
+
+
+def test_the_entry_grace_still_lets_in_one_that_walked_in(monkeypatch):
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    brief = [(0.0, office, set(), {})] + [(t, office, set(), {}) for t in range(10, 140, 10)]
+    brief += [(140.0, hall, set(), {}), (148.0, hall, set(), {"Hall": 147.0}), (160.0, hall, set(), {"Hall": 147.0})]
+    assert _door_cat(monkeypatch, brief)[-1] == "Hall"
+    # Read inside the shut room only briefly (under DOOR_HELD_MIN_S): someone at the door who opens it.
+    brief[10:13] = [(t, hall, {"Hall"}, {"Hall": 5.0}) for t in (100, 110, 120)]
+    assert _door_cat(monkeypatch, brief)[-1] == "Hall"
+    sextant._held_out.clear()
+
+
+def _elect_meg(monkeypatch, t, shares, **kw):
+    monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(shares))
+    return sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
+                               {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}, now=t, **kw)[0]
+
+
+def test_a_thing_shut_in_comes_back_inside_after_a_silence(monkeypatch):
+    """David's phone, 2026-12-04 05:08: quiet 7 min by the bed behind the shut door, the stale prune
+    forgot its room, and its first fix back (4 proxies, none in the room) put it outside for 37 min."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    _elect_meg(monkeypatch, 0.0, hall, closed=set())
+    _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": 5.0})
+    sextant._zone_state.pop("meg")   # the stale prune forgets the room, not the shutting
+    assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": 5.0}) == "Hall"
+    assert _elect_meg(monkeypatch, 510.0, office, closed={"Hall"}, doors_shut={"Hall": 5.0}) == "Hall"   # leaves only on door_leave_secs
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+
+
+def test_a_thing_shut_in_unseen_is_not_put_back_after_a_silence(monkeypatch):
+    """A door found shut at start (False) cannot say whether it opened while the thing was quiet."""
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    _elect_meg(monkeypatch, 0.0, hall, closed=set())
+    _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": False})
+    sextant._zone_state.pop("meg")
+    assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": False}) == "Office"
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+
+
+def test_a_thing_shut_in_is_not_put_back_after_the_door_shut_again(monkeypatch):
+    hall, office = {"Hall": 1.0}, {"Office": 1.0}
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    _elect_meg(monkeypatch, 0.0, hall, closed=set())
+    _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": 5.0})
+    assert sextant._shut_in["meg"] == ("F", "Hall", 5.0)
+    sextant._zone_state.pop("meg")
+    # Opened and shut while it was quiet: it may have walked out, and the opening forgets the shutting.
+    assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": 400.0}) == "Office"
+    assert "meg" not in sextant._shut_in
+    # Nor back from another floor with a trace of the room's evidence (the entering path).
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._shut_in["meg"] = ("F", "Hall", 5.0)
+    got = _elect_meg(monkeypatch, 600.0, {"Office": 0.99, "Hall": 0.01}, closed={"Hall"}, doors_shut={"Hall": 400.0}, new_floor=True)
+    assert got == "Office"
+    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+
+
+def test_the_stale_prune_keeps_a_thing_shut_in(monkeypatch):
+    import asyncio
+    async def nothing(*args, **kwargs):
+        return None
+    monkeypatch.setattr(sextant, "get_layout", lambda hass: {})
+    monkeypatch.setattr(sextant, "update_apitricords", nothing)
+    monkeypatch.setattr(sextant, "update_sextant_sensor_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sextant, "get_position_history", lambda hass: None)
+    monkeypatch.setattr(sextant.update_trilateration_and_zone, "last_floor", {}, raising=False)
+    for zone, kept in (("Hall", True), ("Office", False)):   # quiet inside: kept; already placed outside: not
+        monkeypatch.setattr(sextant, "apitricords", [{"ent": "meg", "updated": 0.0}])
+        sextant._shut_in["meg"] = ("F", "Hall", 5.0)
+        sextant._zone_state["meg"] = {**sextant._new_zone_state("F", 0.0), "zone": zone}
+        sextant.update_trilateration_and_zone.last_floor["meg"] = "F"
+        asyncio.run(sextant.prune_stale_positions(object()))
+        assert "meg" not in sextant._zone_state and (sextant._shut_in.pop("meg", None) is not None) == kept
 
 
 def test_being_shut_in_starts_when_the_door_shuts_not_after_the_entry_grace(monkeypatch):
@@ -3279,6 +3503,64 @@ def test_the_same_shutting_does_not_shut_it_in_again_but_a_new_one_does(monkeypa
     elect(30.0, 25.0)
     assert sextant._shut_in["p"] == ("F", "Hall", 25.0)
     for table in (sextant._shut_in, sextant._let_out, sextant._zone_state):
+        table.clear()
+
+
+def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(monkeypatch):
+    """Willow, 2026-12-02 22:53: out as the Master Bedroom door shut, anchored on a Catwalk
+    proxy for five minutes, published in the bedroom all the while (a false shut-in alert)."""
+    layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+    monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
+    tables = (sextant._shut_in, sextant._let_out, sextant._zone_state)
+
+    def walk(anchor_at, letting_go=False):
+        for table in tables:
+            table.clear()
+        sextant._anchor_state.pop("w", None)
+        if letting_go:
+            sextant._anchor_state["w"] = {"away_since": anchor_at - 5.0}
+        elect = lambda t, **kw: sextant._elect_zone("w", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
+                                                    now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
+        elect(0.0)
+        assert elect(10.0) == "Hall" and "w" in sextant._shut_in
+        return elect(anchor_at, anchor_point=Point(450, 50)), elect(anchor_at + 10.0)
+
+    assert walk(60.0) == ("Office", "Office")        # inside door_settle_secs: let out, and not shut in again
+    assert sextant._let_out["w"] == ("F", "Hall", 5.0)
+    assert walk(200.0) == ("Hall", "Hall")           # later, an outside proxy is a read through the wall
+    assert walk(60.0, letting_go=True) == ("Hall", "Hall")   # the proxy no longer reads it close
+    sextant._anchor_state.pop("w", None)
+    for table in tables:
+        table.clear()
+
+
+def test_a_phone_claimed_away_by_the_proxies_just_after_the_door_shut_was_not_shut_in(monkeypatch):
+    """David's watch, 2026-12-05 23:36: shut the Office door from the hall and walked back to the
+    Kitchen; only Kitchen proxies heard it, and the shut-in held it in the Office for 8 minutes."""
+    layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+    monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
+    tables = (sextant._shut_in, sextant._let_out, sextant._zone_state)
+
+    def walk(claim_at, heard_until=10.0, dot="Office", inside_until=0.0):
+        for table in tables:
+            table.clear()
+        elect = lambda t, z=dot, **kw: sextant._elect_zone("w", "F", z, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
+                                                           now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
+        elect(0.0, proxied={"Hall"})
+        assert elect(10.0, proxied={"Hall"}) == "Hall" and "w" in sextant._shut_in
+        t = 14.0
+        while t < claim_at:   # a cycle every 4 s: heard in the Hall until heard_until, its dot in it until inside_until
+            assert elect(t, "Hall" if t <= inside_until else dot, proxied={"Hall"} if t <= heard_until else set()) == "Hall"
+            t += 4.0
+        return elect(claim_at, claim="Office", proxied=set()), elect(claim_at + 4.0)
+
+    assert walk(42.0) == ("Office", "Office")                    # just shut, unheard in the Hall for 20 s+: let out
+    assert sextant._let_out["w"] == ("F", "Hall", 5.0) and "unheard" not in sextant._zone_state["w"]
+    assert walk(42.0, heard_until=30.0) == ("Hall", "Hall")      # a few missed cycles are a dropout, not a walk
+    assert walk(42.0, dot="Hall") == ("Hall", "Hall")            # its dot is still in the room
+    assert walk(42.0, inside_until=38.0) == ("Hall", "Hall")     # one noisy fix outside is not a walk
+    assert walk(200.0) == ("Hall", "Hall")                       # long after the shutting: a read through the wall
+    for table in tables:
         table.clear()
 
 
@@ -3602,6 +3884,40 @@ def test_a_claimed_room_moves_at_once_and_the_fix_does_not_take_it_back():
     assert "Kitchen" in [elect(200, t) for t in range(400, 520, 5)]          # no proxy of its room heard: the fix decides again
 
 
+def test_a_dot_well_out_of_its_room_for_long_enough_takes_the_dots_room():
+    rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+
+    def run(secs):
+        lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_circle_exit_secs": secs}, "thing_classes": {"e": "phone"}}
+
+        def elect(px, t, **kw):
+            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=20.0),
+                                       rooms, 100.0, lay, now=float(t), proxied={"Den"}, **kw)[0]
+        sextant._zone_state.clear()
+        for t in range(0, 65, 5):
+            assert elect(600, t) == "Den"
+        for t in range(65, 110, 5):
+            assert elect(350, t) == "Den"                          # 0.5 m out: not clear of the wall
+        for t in range(110, 155, 5):
+            assert elect(150, t) == "Den"                          # 2.5 m out, the clock runs ...
+        return elect(150, 155), elect(150, 160, claim="Den")
+
+    assert run(45.0) == ("Kitchen", "Kitchen")                     # ... 45 s: out, and the Den proxy may not claim it back
+    assert run(0.0) == ("Den", "Den")                              # off: the proxies hold it
+    # The dot's room shut: no exit, and a proxy claim for a third room still goes through.
+    rooms.append(("Hall", Polygon([(0, 400), (800, 400), (800, 800), (0, 800)]), 5.0, False))
+    lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_circle_exit_secs": 45.0}, "thing_classes": {"e": "phone"}}
+    elect = lambda px, t, **kw: sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=20.0),
+                                                    rooms, 100.0, lay, now=float(t), proxied={"Den"}, **kw)[0]
+    sextant._zone_state.clear()
+    for t in range(0, 65, 5):
+        elect(600, t)
+    for t in range(65, 115, 5):
+        assert elect(150, t, closed={"Kitchen"}) == "Den"
+    assert elect(150, 115, closed={"Kitchen"}, claim="Hall") == "Hall"
+
+
 def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
     """Sitting in A, whose only proxy has no floor vote (so is never passed in): B's steady proxy is no walk and no lead."""
     sextant._cross_state.clear()
@@ -3610,6 +3926,48 @@ def test_a_room_no_proxy_speaks_for_is_not_taken_by_a_steady_neighbour():
         assert got == ("F", "A") and not fired
     # walking up to B's proxy still claims it
     assert any(sextant._cross_over("p", [(0.5, ("F", "B"))], ("F", "A"), 4.0, 1120.0 + 3 * i)[1] for i in range(3))
+
+
+def test_the_anchor_proxys_last_reading_stands_in_while_it_drops_out():
+    """Michelle's watch on the Great Room lamp: the lamp missing from the readings is no walk to the Kitchen."""
+    rooms = [("Great", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
+             ("Kitchen", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
+    lay = {"floor": [{"name": "F", "receivers": [{"entity_id": "lamp", "cords": {"x": 390.0, "y": 200.0}},
+                                                 {"entity_id": "xiao", "cords": {"x": 600.0, "y": 200.0}}]}]}
+    G, K = ("F", "Great"), ("F", "Kitchen")
+
+    def run(carry, slug="lamp", room="Great", t0=0.0):
+        sextant._cross_state.clear()
+        memo, got = {}, []
+        for i in range(25):
+            t = t0 + 3 * i
+            heard = [("lamp", 0.5), ("xiao", 3.0)] if i < 20 else [("xiao", 1.9)]   # the lamp drops out at 60 s
+            rooms_heard = [(m, G if n == "lamp" else K) for n, m in heard]
+            if carry:
+                rooms_heard += sextant._anchor_carry(memo, "w", slug, heard, "F", rooms, room, lay, t)
+            got.append(sextant._cross_over("w", rooms_heard, G, 4.0, t))
+        return got
+
+    assert any(fired for _r, fired in run(False)[20:])                      # without it: the Kitchen, in 6 s
+    held = run(True)
+    assert not any(fired for _r, fired in held[20:25])                      # 12 s on the lamp's last reading
+    memo = {"w": ("lamp", 0.0, 0.5)}
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 15.0) == [(0.5, G)]
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 16.0) == []      # over CROSS_GAP_S
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Kitchen", lay, 5.0) == []     # not its published room
+    assert sextant._anchor_carry(memo, "w", "xiao", [("lamp", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # another anchor
+    assert sextant._anchor_carry({}, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0, seed=(3.0, 0.4)) == [(0.4, G)]   # adopted last cycle
+    lamp = lay["floor"][0]["receivers"][0]
+    lamp["distance"] = 13.0
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # heard, beyond the solve's range cap
+    del lamp["distance"]
+    lamp["cords"] = {}
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # unplaced
+    lamp["cords"] = {"x": 390.0, "y": 200.0}
+    lay["floor"][0]["receivers"][0]["near_only_m"] = 1.0
+    assert sextant._anchor_carry(memo, "w", "lamp", [("xiao", 1.9)], "F", rooms, "Great", lay, 5.0) == []       # a near-only proxy: no say
+    sextant._anchor_carry(memo, "w", None, [], "F", rooms, "Great", lay, 5.0)
+    assert memo == {}                                                       # not anchored: forgotten
 
 
 def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
@@ -3630,3 +3988,62 @@ def test_shown_activity_comes_from_the_share():
     assert sextant._share_activity({"n": 30, "shake": 0.2, "fall": 0.0}) == "still"
     assert sextant._share_activity({"n": 30, "shake": 0.6, "fall": 0.0}) == "shake"
     assert sextant._share_activity({"n": 30, "shake": 0.9, "fall": 0.13}) == "fall"
+
+
+def test_a_still_watch_keeps_the_floor_its_owners_phone_is_on(monkeypatch):
+    # Michelle's watch on the couch, 2026-12-02: a 0.02 Basement lead for two minutes took her downstairs.
+    layout = {"thing_classes": {"watch": "watch", "phone": "phone"}, "thing_owners": {"watch": "person.m", "phone": "person.m"},
+              "tuning": {"floor_companion_secs": 60.0}}
+    monkeypatch.setattr(sextant, "_zone_state", {"watch": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0},
+                                                 "phone": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0}})
+    monkeypatch.setattr(sextant, "_floor_challenge", {})
+    monkeypatch.setattr(sextant, "_outside_state", {})
+    carried = {"phone": True}
+    monkeypatch.setattr(sextant, "_carried", lambda hass, layout, ent: carried[ent])
+    holds = lambda: sextant._companion_holds_floor(None, layout, "watch", "Ground", 100.0)  # noqa: E731
+    assert holds()
+    carried["phone"] = False   # on its charger: it says nothing of where she is
+    assert not holds()
+    carried["phone"] = True
+    layout["thing_locates_owner"] = {"phone": False}   # a spare phone does not stand for her
+    assert not holds()
+    del layout["thing_locates_owner"]
+    # ...and a lead under the margin then never wins, however long; one over it wins after the dwell.
+    assert sextant._elect_floor({"B": 0.51, "Ground": 0.49}, "Ground", {"B", "Ground"}, {"floor": "B", "led": 0.0}, now=900.0, margin=0.1, shut_in=True)[0] == "Ground"
+    assert sextant._elect_floor({"B": 0.7, "Ground": 0.3}, "Ground", {"B", "Ground"}, {"floor": "B", "led": 0.0, "since": 0.0}, now=900.0, switch_secs=60.0, margin=0.1, shut_in=True)[0] == "B"
+    # Not while the phone's own floor is challenged (two things on the wrong floor must not hold each other),
+    # nor still too briefly, with the phone on another floor, for someone else's phone, or switched off.
+    sextant._floor_challenge["phone"] = {"floor": "B", "led": 90.0}
+    assert not holds()
+    sextant._floor_challenge.clear()
+    sextant._zone_state["watch"]["still_since"] = 80.0
+    assert not holds()
+    sextant._zone_state["watch"]["still_since"] = 0.0
+    sextant._zone_state["phone"]["floor"] = "B"
+    assert not holds()
+    sextant._zone_state["phone"]["floor"] = "Ground"
+    layout["thing_owners"]["phone"] = "person.d"
+    assert not holds()
+    layout["thing_owners"]["phone"] = "person.m"
+    layout["tuning"]["floor_companion_secs"] = 0.0
+    assert not holds()
+
+
+def test_a_door_shut_just_before_a_floor_arrival_does_not_keep_the_thing_out(monkeypatch):
+    monkeypatch.setitem(sextant._floor_arrived, "e", 1000.0)
+    shut = {"Bed": 1000.0 - 242, "Long ago": 1000.0 - 400, "After": 1010.0, "Unseen": False}
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == {"Bed"}
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1301.0) == set()
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {"door_arrival_secs": 0}}, 1100.0) == set()
+    # Let out of it as that door shut: not back in through the same shutting.
+    monkeypatch.setitem(sextant._let_out, "e", ("Up", "Bed", 1000.0 - 242))
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == set()
+    monkeypatch.setitem(sextant._let_out, "e", ("Up", "Bed", 1000.0 - 900))   # an older shutting
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == {"Bed"}
+    # Held at that door until just before it shut: not through it.
+    monkeypatch.setitem(sextant._held_out, "e", ["Up", "Bed", 1000.0 - 400, 1000.0 - 300])
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == set()
+    assert sextant._arrived_through("e", "Down", {"Bed": 1000.0 - 242}, {"tuning": {}}, 1100.0) == {"Bed"}
+    # A first sighting (or a restart) sets no arrival.
+    monkeypatch.delitem(sextant._floor_arrived, "e")
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == set()

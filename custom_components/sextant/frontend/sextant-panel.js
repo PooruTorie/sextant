@@ -752,7 +752,7 @@ class SextantLive extends LitElement {
   _renderMarkingPrompt(ent) {
     return html`
 <div class="marking">${this._robotOf(ent) ? html`Tap where ${this._label(ent)}'s dock is on the ${this.floor} plan (the robot need not be on it).` : html`Tap where ${this._label(ent)} really is on the ${this.floor} plan.`} Pinch to zoom, or zoom straight to a spot:
-          <div class="zoomto">${(this._floorObj()?.subzones || []).filter((s) => (s.cords || []).length >= 3)
+          <div class="zoomto">${(this._floorObj()?.subzones || []).filter((s) => (s.cords || []).length >= 3 && !s.off)
             .sort((a, b) => String(a.entity_id).localeCompare(String(b.entity_id)))
             .map((s) => uiButton({ label: s.entity_id, kind: "text", onClick: () => this._map?.zoomTo(s.cords) }))}
             ${uiButton({ label: "Whole floor", kind: "text", onClick: () => this._map?.fit() })}</div>
@@ -879,7 +879,7 @@ class SextantLive extends LitElement {
   _pinZoom() {
     if (this._pin?.step !== "where") return;
     const f = this._floorObj(), focus = this._pinFocus || {};
-    if (focus.spot) { const s = (f?.subzones || []).find((z) => z.entity_id === focus.spot); if (s?.cords?.length >= 3) return this._map?.zoomTo(s.cords, 0.55); }
+    if (focus.spot) { const s = (f?.subzones || []).find((z) => z.entity_id === focus.spot && !z.off); if (s?.cords?.length >= 3) return this._map?.zoomTo(s.cords, 0.55); }
     if (focus.room) { const z = (f?.zones || []).find((z) => z.entity_id === focus.room); if (z?.cords?.length >= 3) return this._map?.zoomTo(z.cords, 0.1); }
     this._map?.fit();
   }
@@ -893,7 +893,7 @@ class SextantLive extends LitElement {
     const m = this._map.toMap({ x: rect.width / 2, y: rect.height / 2 });
     const f = this._floorObj();
     const inside = (list) => (list || []).find((z) => !z.no_go && (z.cords || []).length >= 3 && pointInPolygon(m, z.cords));
-    return { m, room: inside(f?.zones)?.entity_id || null, spot: inside(f?.subzones)?.entity_id || null };
+    return { m, room: inside(f?.zones)?.entity_id || null, spot: inside((f?.subzones || []).filter((s) => !s.off))?.entity_id || null };
   }
 
   /** The map redrew (a pan, a pinch): refresh the ring's caption without a re-render per frame. */
@@ -1003,7 +1003,7 @@ class SextantLive extends LitElement {
     // The spots of the room in view first - that is where the finger is going.
     const roomPoly = (f?.zones || []).find((z) => z.entity_id === focus.room)?.cords;
     const inRoom = (sz) => roomPoly?.length >= 3 && pointInPolygon(polygonCentroid(sz.cords), roomPoly) ? 0 : 1;
-    const spots = (f?.subzones || []).filter((s) => (s.cords || []).length >= 3)
+    const spots = (f?.subzones || []).filter((s) => (s.cords || []).length >= 3 && !s.off)
       .sort((a, b) => inRoom(a) - inRoom(b) || String(a.entity_id).localeCompare(String(b.entity_id))).map((s) => s.entity_id);
     const chip = (label, on, onClick, cls = "") => html`<button class="pinchip ${cls} ${on ? "on" : ""}" aria-pressed=${on} @click=${onClick}>${label}</button>`;
     const go = (next) => () => { this._pinFocus = next; this._pinZoom(); this.requestUpdate(); };
@@ -1033,7 +1033,7 @@ class SextantLive extends LitElement {
     return html`<div class="pinsheet" role="dialog" aria-label="Quick pin: done">
       <div class="pinhead">
         <span class="pincheck"><ha-icon icon="mdi:check"></ha-icon></span>
-        <div><div class="muted small">Pin ${t.mark.id} · from ${t.mark.samples} cycle${t.mark.samples === 1 ? "" : "s"}</div><h3>${name} · ${where}</h3></div>
+        <div><div class="muted small">Pin ${t.mark.id} · from ${t.mark.samples} cycle${t.mark.samples === 1 ? "" : "s"}${t.mark.span_secs != null ? ` (${t.mark.span_secs} s)` : ""}</div><h3>${name} · ${where}</h3></div>
       </div>
       <div class="pinbody">
         ${rows.length ? html`
@@ -1130,7 +1130,7 @@ class SextantLive extends LitElement {
       const r = await callWS(this, this.hass, { type: "sextant/truth/mark", entity: ent, floor: this.floor, x: m.x, y: m.y });
       if (!r) return;
       this._truth = r;
-      toast(this, `Pin ${r.mark.id} recorded from ${r.mark.samples} cycles`);
+      toast(this, `Pin ${r.mark.id} recorded from ${r.mark.samples} cycles${r.mark.span_secs != null ? ` (${r.mark.span_secs} s)` : ""}`);
       this._loadMarks(ent);
       this.dispatchEvent(new CustomEvent("layout-changed"));
     })();

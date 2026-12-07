@@ -15,6 +15,7 @@ its own state, so nothing the live loop reads is touched from the thread.
 """
 import copy
 import json
+import math
 import os
 import time
 import types
@@ -31,7 +32,7 @@ ROOM_KEYS = (
     "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "stationary_speed", "stationary_secs",
     "zone_lock_warmup_secs", "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs",
     "zone_anchor_inset_m", "habit_margin_gain", "motion_settle_secs", "motion_hold_secs",
-    "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs", "zone_cross_secs", "zone_cross_floor", "zone_cross_stay_secs",
+    "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs", "zone_cross_secs", "zone_cross_floor", "zone_cross_stay_secs", "zone_circle_exit_m", "zone_circle_exit_secs",
 )
 
 
@@ -80,7 +81,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
     out = {}
     moved = {}   # the replay's own _last_moving
     cross = types.FunctionType(core._cross_over.__code__, {**vars(core), "_cross_state": {}}, "_cross_over")
-    last = {}
+    last, carried = {}, {}
     mute = {(f.get("name"), str(rx.get("entity_id"))) for f in lay.get("floor") or [] for rx in f.get("receivers") or [] if rx.get("floor_vote") is False}
 
     def still_hold(ent, activity, t, lay):
@@ -112,6 +113,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
             rooms = [(m, (r["floor"], room)) for name, m in heard if (r["floor"], str(name)) not in mute
                      for room in [next((zid for zid, poly, _b, no_go in polys if not no_go and str(name) in proxies and poly.covers(proxies[str(name)])), None)]
                      if room is not None]
+            rooms += core._anchor_carry(carried, r["ent"], r.get("anchor"), heard, r["floor"], polys, last.get(r["ent"]), lay, r["t"])
             got, fired = cross(r["ent"], rooms, (r["floor"], last.get(r["ent"])), secs, r["t"])
             claim, proxied = (got[1] if fired else None), {key[1] for _m, key in rooms}
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
@@ -185,3 +187,181 @@ def compare(core, layout, rows, tuning, habits=None) -> dict:
         "trial": {**_stats(trial), "same_as_base": _same(trial, base)},
         "things_changed": dict(sorted(per.items(), key=lambda kv: -abs(kv[1]["trial"]["switches"] - kv[1]["base"]["switches"]))[:8]),
     }
+
+
+# --- Re-solving a logged cycle (the row's "rp" block, election_log.py) -------
+
+def _bound(core, fn, **state):
+    """``fn`` from the integration reading ``state`` in place of its module tables."""
+    return types.FunctionType(fn.__code__, {**vars(core), **state}, fn.__name__, fn.__defaults__)
+
+
+def _readings(core, layout, ent, rp):
+    """The thing's working copy of ``layout`` with this row's readings on its
+    receivers, as update_receiver_radii leaves them: each receiver's own
+    correction, then the trim and range scale, the mount height's leg and
+    the projected radius, in the same order (so the same floats)."""
+    thing_h = core._thing_height(layout, ent)
+    factor = core._thing_distance_factor(layout, ent) * rp.get("rs", 1.0)
+    fade = core._close_fade_params(layout)
+    quality = rp.get("q") or {}
+    out = core._thing_layout(layout)
+    for floor in out["floor"]:
+        scale = floor.get("scale")
+        for rx in floor.get("receivers") or []:
+            key = core._replay_key(rx)
+            d = rp["raw"].get(key) if key else None
+            if d is None or scale is None or not core._placed(rx):
+                continue
+            c = rx.get("correction")
+            if isinstance(c, (int, float)) and c > 0:
+                d = d * core._close_range_correction(float(c), d, layout, fade)
+            d = d * factor
+            horizontal = d
+            h = rx.get("height")
+            if isinstance(h, (int, float)) and 0 <= h <= 10:
+                dz = float(h) - thing_h
+                if thing_h <= core.UNDER_LEG_THING_MAX_M and not rx.get("near_only_m") \
+                        and dz >= core.UNDER_LEG_MIN_M and d < core.UNDER_LEG_SHARE * dz:
+                    continue
+                horizontal = math.sqrt(max(d * d - dz * dz, min(d * d, core.MIN_WEIGHT_RADIUS_M * core.MIN_WEIGHT_RADIUS_M)))
+            rx["cords"]["r"] = scale * horizontal
+            rx["distance"] = d
+            rx["quality"] = quality.get(key, 1.0)
+    return out
+
+
+def fp_references(core, layout, ent, gain, vectors, mark_refs):
+    """{floor: references} as the live cycle builds them for ``ent``, from a log's
+    ``fp`` and ``settings`` lines (the probe vectors and the truth marks')."""
+    scoped = _bound(core, core._mark_refs, _all_mark_refs=lambda _lay: mark_refs or None)
+    return core.fingerprint.build_references(layout, vectors, gain, extra=scoped(layout, ent))
+
+
+def resolve(core, layout, row, tuning=None, refs=None):
+    """Redo one logged cycle under ``layout`` (a ``settings`` line's, edited or
+    not) with ``tuning`` laid over its own: the floors are rebuilt from the
+    raw readings, chosen for a solve as the live cycle chooses them and solved
+    again, then scored, folded into the odds and elected from the elector's
+    logged state.
+
+    The fingerprint half blends the match the cycle logged, unless ``refs``
+    ({floor: references}, see fp_references) are given to match again: needed
+    once corrections or the fingerprint settings change, and then up to
+    SETTINGS_FP_SECS stale. Returns None for a row without replay inputs, else
+    {"floors": {floor: {fix, conf, rms_m, prox, score}}, "probs", "pick" (the
+    floor election's), "floor" (after the logged cross-over, which is not replayed)}.
+    """
+    rp = row.get("rp")
+    if not rp:
+        return None
+    ent = row["ent"]
+    lay = {**layout, "tuning": {**(layout.get("tuning") or {}), **(tuning or {})}}
+    thing = _readings(core, lay, ent, rp)
+    ranked = core.extract_candidate_floors([{"entity": ent, "data": thing}], ent)
+    cands = {c["name"]: c for c in ranked}
+    zones, _proxies = _floors(core, lay)
+    estimator = core._thing_estimator(lay, ent)
+    own = core._thing_fp_weight(lay, ent)
+    thing_vec = core.fingerprint.thing_vector(thing) if refs else {}
+    if refs is None:   # the floors that had references live
+        fp_floors = set(rp.get("fpf") or ()) if estimator != "geometric" else set()
+    else:
+        fp_floors = set(refs) if thing_vec and estimator != "geometric" else set()
+    el = rp.get("el") or {}
+    jobs = []
+    # The live choice of floors, so an edit can admit one the cycle did not solve.
+    for cand in core._floors_to_solve(ranked, el.get("inc"), fp_floors):
+        name = cand["name"]
+        f = rp["f"].get(name)
+        # A floor solved live has its weights (jump times quality) by receiver; one
+        # the cycle did not solve has no jump history, so its readings' quality alone.
+        logged = (f.get("w") or {}) if f is not None else None
+        weighted = [(x, y, r, q if logged is None else logged.get(eid, 1.0), slant)
+                    for (x, y, r, slant, q), (eid, _m) in zip(cand["cords"], cand["heard"])]
+        polys, scale = zones.get(name, ([], None))
+        spec = None
+        if name in fp_floors:
+            spec = {
+                "mode": estimator, "thing": thing_vec,
+                "refs": (refs or {}).get(name), "k": core._tuning(lay, "fingerprint_k"),
+                "missing_m": core._tuning(lay, "fingerprint_missing_m"),
+                "weight": own if own is not None else core._tuning(lay, "fingerprint_weight"),
+                "floor_weight": own if own is not None else core._tuning(lay, "fingerprint_floor_weight"),
+                "gain": rp.get("g", 1.0),
+            }
+            if refs is None:
+                if f is None or "fpm" not in f:
+                    spec = None   # no match logged for a floor the cycle did not solve: geometric only
+                else:
+                    fpm = f["fpm"]
+                    spec["match"] = None if fpm is None else {"x": fpm[0], "y": fpm[1], "conf": fpm[2], "ratio": fpm[3], "score": 0.0, "refs": []}
+        jobs.append({
+            "floor": name, "weighted": weighted, "bounds": core._floor_bounds(weighted, polys),
+            "heard": cand.get("heard") or [], "no_vote": cand.get("no_vote") or set(),
+            "min_wr": core.MIN_WEIGHT_RADIUS_M * scale if scale else 1e-3,
+            "stable_hint": tuple(f["hint"]) if f and f.get("hint") else None,
+            "scale": scale, "zone_polys": polys, "fingerprint": spec,
+        })
+    solved = {}
+    for job, outcome in zip(jobs, core._solve_floor_jobs(jobs)):
+        if outcome is not None:
+            solved[job["floor"]] = {"fix": outcome[0], "conf": outcome[1], "rms_m": outcome[2]}
+    prox = core._proximity_weighted_scores(
+        {f: s["conf"] for f, s in solved.items()},
+        {c["name"]: c.get("near_k_m", c.get("nearest_m")) for c in cands.values()},
+        core._tuning(lay, "floor_proximity_weight"), core._tuning(lay, "floor_proximity_blend"),
+        {c["name"]: c.get("near_k_any_m") for c in cands.values()},
+    )
+    logged_cands = row.get("floor_cands") or {}
+    # Wi-Fi and habit factors are as logged: neither is in the row's inputs.
+    scores = {f: s * core._floor_bias(lay, f, solved[f]["fix"]) * (logged_cands.get(f) or {}).get("wifi", 1.0)
+              * (logged_cands.get(f) or {}).get("habit", 1.0) for f, s in prox.items()}
+    out = {"floors": {f: {"fix": [float(s["fix"][0]), float(s["fix"][1])], "conf": s["conf"], "rms_m": s["rms_m"],
+                          "prox": prox[f], "score": scores[f]} for f, s in solved.items()},
+           "probs": {}, "pick": None, "floor": None}
+    if not el or not scores:
+        return out
+    now = el["now"]
+    update = _bound(core, core._update_floor_probabilities, _floor_probability={ent: dict(el.get("p") or {})},
+                    _floor_probability_at={ent: el["pa"]} if el.get("pa") is not None else {})
+    probs = update(ent, scores, {f.get("name") for f in lay.get("floor") or []}, now=now,
+                   smoothing=core._class_tuning(lay, ent, "floor_smoothing_class", core.FLOOR_PROB_SMOOTHING))
+    since = el.get("since")
+    margin, switch_secs = core._floor_margin(lay, ent, max(0.0, now - (now if since is None else since)), el.get("door"))
+    pick, _challenge = core._elect_floor(probs, el.get("inc"), solved, el.get("ch"), now=now, switch_secs=switch_secs,
+                                         margin=margin, scores=scores, held=bool(el.get("held")),
+                                         shut_in=bool(el.get("door") or el.get("comp")), parked=bool(el.get("park")))
+    out.update(probs=probs, pick=pick, floor=el["xo"] if el.get("xo") in solved else pick)
+    return out
+
+
+def resolve_rows(core, rows, tuning=None, edit=None, rematch=False):
+    """(row, resolve's result) for each row with replay inputs, in log order,
+    under the ``settings`` line in force at it (rows before the first one are
+    skipped). ``edit(layout)`` changes a copy of each settings layout first
+    (a correction, a vote); ``rematch`` matches the fingerprint again from the
+    ``fp`` lines instead of blending the logged match.
+
+        rows = election_log.iter_rows(log_dir)
+        for row, got in resolve_rows(sextant, rows, edit=lambda lay: ...):
+            ...
+    """
+    layout = marks = None
+    vectors = {}
+    for r in rows:
+        if "settings" in r:
+            layout, marks = r["settings"].get("layout"), r["settings"].get("mark_refs")
+            if edit is not None and layout:
+                layout = edit(copy.deepcopy(layout)) or layout
+            continue
+        if "fp" in r:
+            vectors = r["fp"].get("vectors") or {}
+            continue
+        if not layout or not r.get("rp"):
+            continue
+        refs = None
+        if rematch:
+            lay = {**layout, "tuning": {**(layout.get("tuning") or {}), **(tuning or {})}}
+            refs = fp_references(core, lay, r["ent"], r["rp"].get("g", 1.0), vectors, marks)
+        yield r, resolve(core, layout, r, tuning, refs)

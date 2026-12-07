@@ -85,6 +85,53 @@ set_auto_calibration:
       selector:
         boolean:
 
+update_layout:
+  name: Update the layout
+  description: >-
+    Change settings on one floor, or on one proxy, room, spot, pin, note,
+    radar or access point on it, without opening the editor. For scripts and
+    MCP clients. The same checks and room clipping as a save from the editor
+    apply. A value must have the type of the one it replaces. Returns what
+    changed (the values asked for: spots named in confined were clipped to
+    their room after) and the new layout version.
+  fields:
+    floor:
+      name: Floor
+      description: The floor's name as the editor shows it.
+      required: true
+      example: Ground Floor
+      selector:
+        text:
+    kind:
+      name: What to change
+      description: >-
+        floor for the floor itself, or the list the item is in: receivers,
+        zones, subzones, pins, remarks, radars or access_points.
+      required: true
+      example: zones
+      selector:
+        select:
+          options: [floor, receivers, zones, subzones, pins, remarks, radars, access_points]
+    item:
+      name: Item
+      description: >-
+        Which item, by its id or entity id (receivers by entity_id; zones by
+        zone_id, entity_id or name; pins by pin_id or name; radars by radar_id
+        or device_id; access points by ap_id or mac). Not used for floor.
+      required: false
+      example: Office
+      selector:
+        text:
+    changes:
+      name: Changes
+      description: >-
+        Keys to set. A null value removes the key. Ids and the keys Sextant
+        writes itself (correction, calibration, bias_field) are refused.
+      required: true
+      example: '{"mode_entity": "binary_sensor.office_tv_watching", "mode_label": "TV"}'
+      selector:
+        object:
+
 set_receiver_heights:
   name: Set proxy mount heights
   description: >-
@@ -159,7 +206,8 @@ set_tuning:
   description: >-
     Change the positioning tuning live, without a restart or a code change.
     Values are stored with the floor plan and survive restarts. Keys:
-    distance_estimator ("bermuda" or "median"), median_window_secs,
+    distance_estimator ("bermuda" or "median"), median_window_secs, median_window_class_secs (a map of class to seconds),
+    floor_switch_class_secs, floor_switch_class_margin, floor_smoothing_class (maps of class to value),
     median_min_samples, solver_max_receivers, solver_max_range,
     solver_near_always, zone_hysteresis, zone_prob_smoothing,
     zone_switch_margin, zone_switch_secs, stationary_speed, stationary_secs,

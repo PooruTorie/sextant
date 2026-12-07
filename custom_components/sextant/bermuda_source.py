@@ -219,7 +219,7 @@ def async_get_tracked_device_prefixes(hass) -> set[str] | None:
     if api is None:
         return None
     if "tracked_devices" in _features(api):
-        tracked = api.async_get_tracked_devices(hass)
+        tracked = async_get_tracked_devices(hass)
         if tracked is None:
             return None
         prefixes = {device["slug"] for device in tracked.values() if device.get("slug")}
@@ -521,7 +521,56 @@ def async_get_tracked_devices(hass) -> dict | None:
     api = _bermuda_api()
     if api is None or "tracked_devices" not in _features(api):
         return None
-    return api.async_get_tracked_devices(hass)
+    return _settle_placeholder_slugs(hass, api.async_get_tracked_devices(hass))
+
+
+def _settle_placeholder_slugs(hass, tracked):
+    """Give a device Bermuda has not heard since a reload its real slug back.
+
+    Until its first advert a tracked device (an iBeacon car that is away, say)
+    carries Bermuda's placeholder name ``bermuda_<address>``, so its slug flips
+    to that and back. Sextant keys a thing's sensors and settings by slug, so
+    the flip deleted the real thing's sensors and revived a placeholder one.
+    The real slug is the last one Bermuda gave it while HA has run, else the
+    one its Bermuda tracker entity was created under (after a restart). A slug
+    another device reports stays unborrowed: one thing's sensors are not two's.
+    """
+    if not tracked:
+        return tracked
+    data = getattr(hass, "data", None)
+    memo = data.setdefault("sextant_bermuda_real_slugs", {}) if isinstance(data, dict) else {}
+
+    def placeholder(address, dev):
+        return dev.get("slug") == "bermuda_" + "".join(c if c.isalnum() else "_" for c in str(address).lower())
+
+    placeholders = {}
+    for address, dev in tracked.items():
+        if placeholder(address, dev):
+            placeholders[address] = dev
+        elif dev.get("slug"):
+            memo[dev.get("unique_id") or address] = dev["slug"]
+    if not placeholders:
+        return tracked
+    head, tail = "device_tracker.", "_bermuda_tracker"
+    try:
+        from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+
+        registry = {
+            e.unique_id: e.entity_id[len(head):-len(tail)]
+            for e in er.async_get(hass).entities.values()
+            if e.platform == "bermuda" and e.entity_id.startswith(head) and e.entity_id.endswith(tail)
+        }
+    except Exception:  # noqa: BLE001 - no registry: the memo alone
+        registry = {}
+    taken = {dev.get("slug") for dev in tracked.values()}
+    out = dict(tracked)
+    for address, dev in placeholders.items():
+        uid = dev.get("unique_id") or address
+        slug = memo.get(uid) or registry.get(uid)
+        if slug and slug not in taken:
+            out[address] = {**dev, "slug": slug}
+            taken.add(slug)
+    return out
 
 
 def async_get_tracked_unique_ids(hass, devices=None) -> dict[str, str] | None:
