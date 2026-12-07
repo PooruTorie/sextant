@@ -10169,6 +10169,10 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     """Remove a configuration entry"""
     _LOGGER.info("Attempting to offload platforms for entry: %s", entry.entry_id)
 
+    # The robot timer first: a pass must not publish into platforms torn down below.
+    if stop_robots := hass.data.get("sextant_robot_tick_stop"):
+        stop_robots()
+
     # Everything setup attached to: the state listener, Bermuda's coordinator
     # (and a retry still waiting for it), and the start event when Home
     # Assistant had not started yet - each would otherwise outlive the unload.
@@ -10322,12 +10326,15 @@ async def async_setup_entry(hass, entry):
                 _robot_tick_busy.clear()
 
         def _stop_robot_tick():
+            if hass.data.pop("sextant_robot_tick_stop", None) is None:
+                return  # already stopped: unload does it first, the entry's callback is the backstop
             stop_timer()
             for task in list(_robot_tick_busy):
                 if task is not None:
                     task.cancel()  # a pass mid-await must not publish after unload
 
         stop_timer = async_track_time_interval(hass, _robot_tick, timedelta(seconds=ROBOT_TICK_SECS))
+        hass.data["sextant_robot_tick_stop"] = _stop_robot_tick
         entry.async_on_unload(_stop_robot_tick)
         # Marketplace raises its repair after it has written the files, so the check then sees the new Python.
         # Listening before the sweep, so a repair raised in between is not missed; a re-download updates it.
