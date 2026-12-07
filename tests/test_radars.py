@@ -834,3 +834,14 @@ def test_an_auto_pin_takes_only_the_cycles_since_the_still_period_began(tmp_path
     finally:
         sextant._truth_buffer = old
         sextant._radar_still.clear()
+
+
+def test_target_list_entity_is_a_radar_in_cm():
+    spec = radars.device_spec(["sensor.kitchen_smart_dimmer_mmwave_targets", "light.kitchen_smart_dimmer"])
+    assert spec and spec["targets"][0]["list"] == "sensor.kitchen_smart_dimmer_mmwave_targets"
+    payload = '[{"dop": 0, "id": 2, "x": -2, "y": 213, "z": 33}]'
+    got = radars.read_targets(spec, lambda e: state(payload), 6.0)
+    assert [(i, round(x, 2), round(y, 2)) for i, x, y, _s, _z in got] == [(1, -0.02, 2.13)]
+    assert radars.read_targets(spec, lambda e: state("[]"), 6.0) == []
+    attr = types.SimpleNamespace(state="3", attributes={"targets": [{"x": 100, "y": 200}]})
+    assert len(radars.read_targets(spec, lambda e: attr, 6.0)) == 1
