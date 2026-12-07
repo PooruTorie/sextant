@@ -456,16 +456,18 @@ export const firstName = (name) => { const w = String(name ?? "").trim().split(/
 
 // A spot named after its room or the one in it ("Eilee Bedside Table" in Eilee's Room, "David Bedside Table"
 // for David) drops that name from its front: its words in order ("Room Divider" in Living Room stays),
-// room first, then the person, and never the whole spot.
+// room first, then the person, and never the whole spot. The room comes off whole, or up to its owner
+// ("Eilee" of Eilee's Room), so "Living Wall" in Living Room stays; a person's first name is enough.
 export function spotInRoom(spot, room, who) {
   const norm = (w) => w.toLowerCase().replace(/['’]s$/, "");
   const split = (s) => String(s ?? "").split(/[\s_]+/).filter(Boolean);
   let words = split(spot);
   for (const name of [room, who]) {
-    const lead = split(name).map(norm);
+    const raw = split(name), lead = raw.map(norm);
     let i = 0;
     while (i < words.length && i < lead.length && norm(words[i]) === lead[i]) i++;
-    if (i < words.length) words = words.slice(i);
+    const whole = name === who || i === lead.length || (i > 0 && /['’]s$/i.test(raw[i - 1]));
+    if (whole && i < words.length) words = words.slice(i);
   }
   return words.join(" ");
 }
