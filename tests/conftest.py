@@ -231,7 +231,8 @@ def _install_homeassistant_stubs():
     # `from homeassistant.helpers.storage import Store` — expose the submodule
     # on its parent (as done for panel_custom above).
     helpers.storage = sys.modules["homeassistant.helpers.storage"]
-    _module("homeassistant.helpers.event", async_track_state_change_event=lambda *a, **k: None)
+    _module("homeassistant.helpers.event", async_track_state_change_event=lambda *a, **k: None,
+            async_track_time_interval=lambda *a, **k: (lambda: None))
     # The repairs registry: {(domain, issue_id): the create call's keywords} in hass.data.
     _module(
         "homeassistant.helpers.issue_registry",

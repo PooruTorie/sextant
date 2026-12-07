@@ -959,15 +959,16 @@ class SextantDevices extends LitElement {
     this._robots = r;
   }
 
-  async _alignRobot(vacuum, floor, mapEntity, roomOverrides) {
+  async _alignRobot(vacuum, floor, mapEntity, roomOverrides, mapId) {
     this._busy = `robot:${vacuum}`;
     const r = await callWS(this, this.hass, {
       type: "sextant/robot/align", vacuum, floor,
       ...(mapEntity ? { map_entity: mapEntity } : {}),
-      ...(roomOverrides ? { room_overrides: roomOverrides } : {}),
+      ...(roomOverrides ? { room_overrides: roomOverrides, map_id: mapId } : {}),
     });
     this._busy = null;
     if (!r) return;
+    if (roomOverrides) { const { [vacuum]: _done, ...rest } = this._robotOverrides || {}; this._robotOverrides = rest; }
     const f = r.fit;
     toast(this, f ? `${r.name}: ${f.pairs.length} point${f.pairs.length === 1 ? "" : "s"} agree to ${fmtNum(f.rms_m, 2)} m` : `${r.name}: fewer than two rooms match by name`);
     this._loadRobots();
@@ -1001,7 +1002,7 @@ class SextantDevices extends LitElement {
         return html`<div class="robot" style="padding: 8px 0; border-top: 1px solid var(--divider-color)">
           <div class="row"><b>${r.name}</b><span class="muted small">${r.state || "unknown"}${r.map_name ? ` · map "${r.map_name}"` : ""}</span><span class="grow"></span>
             ${uiSelect({ label: "Floor", value: floor, options: floors.map((n) => ({ value: n, label: n })), onChange: (v) => { this._robotFloor = { ...(this._robotFloor || {}), [r.vacuum]: v }; }, style: "width: 180px" })}
-            ${uiButton({ label: busy ? "Reading its map…" : f ? "Line up again" : "Line up", kind: "primary", icon: "mdi:vector-link", disabled: busy || (r.provider === "roborock" && !this._robots?.action_available) || (r.provider === "ecovacs" && !mapEntity), onClick: () => this._alignRobot(r.vacuum, floor, mapEntity, r.provider === "ecovacs" ? roomOverrides : null) })}
+            ${uiButton({ label: busy ? "Reading its map…" : f ? "Line up again" : "Line up", kind: "primary", icon: "mdi:vector-link", disabled: busy || (r.provider === "roborock" && !this._robots?.action_available) || (r.provider === "ecovacs" && !mapEntity), onClick: () => this._alignRobot(r.vacuum, floor, mapEntity, r.provider === "ecovacs" ? this._robotOverrides?.[r.vacuum] || null : null, r.map_id) })}
             ${r.floor ? html`<button class="iconbtn danger" title="Stop placing ${r.name}" aria-label="Stop placing ${r.name}" @click=${() => this._removeRobot(r.vacuum, r.name)}><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>` : nothing}
           </div>
           ${r.provider === "ecovacs" ? html`<div class="row" style="padding-top: 6px">

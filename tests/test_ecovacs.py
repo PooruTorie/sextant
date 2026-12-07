@@ -1,4 +1,5 @@
 import asyncio
+import time
 import types
 
 import sextant
@@ -368,6 +369,19 @@ def test_config_flow_discovers_sensor_and_aligns_ecovacs(tmp_path):
     assert conn.result["provider"] == "ecovacs"
     assert conn.result["fit"]["rms_m"] < 1e-6
 
+    # Overrides must name a room on the active map and a room on the floor.
+    class Bad(Conn):
+        def send_error(self, _msg_id, _code, message):
+            self.error = message
+
+    for overrides in ({"99": "Kitchen"}, {"5": "Nowhere"}):
+        bad = Bad()
+        _run(ws.ws_robot_align(hass, bad, {
+            "id": 3, "vacuum": "vacuum.eco", "floor": "F",
+            "map_entity": "sensor.eco_map_geometry", "room_overrides": overrides,
+        }))
+        assert "override" in bad.error
+
 
 def test_explicit_override_wins_over_an_earlier_automatic_match():
     box = lambda n: {"entity_id": n, "cords": [{"x": 0, "y": 0}, {"x": 100, "y": 0}, {"x": 100, "y": 100}, {"x": 0, "y": 100}]}
@@ -387,10 +401,66 @@ def test_parked_robot_stays_fresh_without_republishing(tmp_path):
     _run(sextant._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     row["updated"] = 1.0
-    sextant._robot_state["vacuum.eco"]["at"] = 5000.0
+    at = time.time() - 5
+    sextant._robot_state["vacuum.eco"]["at"] = at
     _run(sextant._robot_cycle(hass, layout))
-    assert row["updated"] == 5000.0
-    assert sextant._last_seen["vacuum_eco"]["updated"] == 5000.0
+    assert row["updated"] == at
+    assert sextant._last_seen["vacuum_eco"]["updated"] == at
+
+
+def test_expired_fix_is_not_shown_again_as_fresh(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    sextant._robot_state["vacuum.eco"]["at"] = time.time() - sextant.STALE_POSITION_SECS - 10
+    sextant.apitricords = []
+    _run(sextant._robot_cycle(hass, layout))
+    assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
+
+
+def test_floor_plan_edit_republishes_a_parked_robot(tmp_path, monkeypatch):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    _run(sextant._robot_cycle(hass, layout))
+    published = []
+    real = sextant._publish_robot
+
+    async def spy(*a, **k):
+        published.append(1)
+        return await real(*a, **k)
+
+    monkeypatch.setattr(sextant, "_publish_robot", spy)
+    _run(sextant._robot_cycle(hass, layout))
+    assert published == []
+    monkeypatch.setattr(sextant, "get_layout_version", lambda _h: "edited")
+    _run(sextant._robot_cycle(hass, layout))
+    assert published == [1]
+
+
+def test_read_begun_before_docking_is_discarded(tmp_path):
+    hass, states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    stale_read = tasks.pop(0)
+    states["vacuum.eco"].state = "docked"
+    _run(sextant._robot_cycle(hass, layout))
+    _run(stale_read)
+    assert sextant._robot_state["vacuum.eco"]["map"] is None
+
+
+def test_room_overrides_are_kept_per_map():
+    cfg = {"map_id": "map-1", "map_overrides": {"map-1": {"5": "Kitchen"}}}
+    assert ecovacs.scoped_overrides(cfg, "map-1") == {"5": "Kitchen"}
+    assert ecovacs.scoped_overrides(cfg, "map-2") == {}
+    assert ecovacs.scoped_overrides({"map_id": "map-1", "room_overrides": {"5": "Kitchen"}}, "map-2") == {}
+    attrs = _attributes()
+    data = ecovacs.geometry(attrs)
+    floor = {"name": "F", "scale": 100.0, "zones": []}
+    out = ecovacs.alignment(data, floor, None, {}, cfg["map_overrides"])
+    assert out["map_overrides"] == {"map-1": {}}
+    data["map_id"] = "map-2"
+    assert ecovacs.alignment(data, floor, None, {}, cfg["map_overrides"])["map_overrides"] == {"map-1": {"5": "Kitchen"}, "map-2": {}}
+
 
 
 def test_moved_charger_realigns_even_when_rooms_are_unchanged(tmp_path):
@@ -410,3 +480,65 @@ def test_room_with_bad_bounds_or_override_type_does_not_take_a_plan_room():
     ]
     assert [m[0] for m in robots.match_rooms(rooms, floor)] == ["Kitchen"]
     assert robots.match_rooms(rooms, floor, {"2": ["Kitchen"]}) == []
+
+
+def test_legacy_single_set_of_overrides_is_kept_when_the_map_changes():
+    cfg = {"map_id": "map-1", "room_overrides": {"5": "Kitchen"}}
+    assert ecovacs.saved_overrides(cfg) == {"map-1": {"5": "Kitchen"}}
+    assert ecovacs.scoped_overrides(cfg, "map-1") == {"5": "Kitchen"}
+    assert ecovacs.scoped_overrides(cfg, "map-2") == {}
+
+
+def test_a_successful_read_is_published_when_it_completes(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))  # the read only; no timer pass after it
+    assert any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
+    assert sextant._robot_state["vacuum.eco"]["inflight"] is False
+
+
+def test_a_robot_row_outlives_a_position_timeout_shorter_than_the_robot_timer(monkeypatch):
+    async def nothing(*args, **kwargs):
+        return None
+    monkeypatch.setattr(sextant, "get_layout", lambda hass: {"position_timeout": 5})
+    monkeypatch.setattr(sextant, "update_apitricords", nothing)
+    monkeypatch.setattr(sextant, "update_sextant_sensor_state", lambda *a, **k: None)
+    monkeypatch.setattr(sextant, "get_position_history", lambda hass: None)
+    monkeypatch.setattr(sextant.update_trilateration_and_zone, "last_floor", {}, raising=False)
+    now = time.time()
+    monkeypatch.setattr(sextant, "apitricords", [
+        {"ent": "vacuum_eco", "robot": "vacuum.eco", "updated": now - 12},
+        {"ent": "meg", "updated": now - 12},
+    ])
+    _run(sextant.prune_stale_positions(object()))
+    assert [r["ent"] for r in sextant.apitricords] == ["vacuum_eco"]
+
+
+def test_submitted_overrides_must_be_for_the_active_map(tmp_path):
+    from homeassistant.helpers import entity_registry as er
+    from sextant import ws
+
+    hass, _states, _attrs, _layout, _tasks, _calls, _resp = _runtime_setup(tmp_path)
+    registry = er.async_get(hass)
+    registry.add("vacuum.eco", platform="ecovacs", device_id="deebot")
+    registry.add("sensor.eco_map_geometry", platform="ecovacs_map_data", device_id="deebot")
+    hass.services.has_service = lambda *_: False
+
+    class Conn:
+        error = result = None
+
+        def send_result(self, _id, result=None):
+            self.result = result
+
+        def send_error(self, _id, _code, message):
+            self.error = message
+
+    base = {"id": 1, "vacuum": "vacuum.eco", "floor": "F", "map_entity": "sensor.eco_map_geometry",
+            "room_overrides": {}}
+    for msg in (base, {**base, "map_id": "map-0"}):  # none, or another map than the active one
+        conn = Conn()
+        _run(ws.ws_robot_align(hass, conn, msg))
+        assert conn.error and "active map changed" in conn.error
+    conn = Conn()
+    _run(ws.ws_robot_align(hass, conn, {**base, "map_id": "map-1"}))
+    assert conn.error is None and conn.result["map_id"] == "map-1"
