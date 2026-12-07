@@ -435,11 +435,18 @@ def test_read_begun_before_docking_is_discarded(tmp_path):
     assert sextant._robot_state["vacuum.eco"]["map"] is None
 
 
-def test_room_overrides_only_apply_to_the_map_they_describe():
-    cfg = {"map_id": "map-1", "room_overrides": {"5": "Kitchen"}, "room_overrides_map": "map-1"}
+def test_room_overrides_are_kept_per_map():
+    cfg = {"map_id": "map-1", "map_overrides": {"map-1": {"5": "Kitchen"}}}
     assert ecovacs.scoped_overrides(cfg, "map-1") == {"5": "Kitchen"}
     assert ecovacs.scoped_overrides(cfg, "map-2") == {}
     assert ecovacs.scoped_overrides({"map_id": "map-1", "room_overrides": {"5": "Kitchen"}}, "map-2") == {}
+    attrs = _attributes()
+    data = ecovacs.geometry(attrs)
+    floor = {"name": "F", "scale": 100.0, "zones": []}
+    out = ecovacs.alignment(data, floor, None, {}, cfg["map_overrides"])
+    assert out["map_overrides"] == {"map-1": {}}
+    data["map_id"] = "map-2"
+    assert ecovacs.alignment(data, floor, None, {}, cfg["map_overrides"])["map_overrides"] == {"map-1": {"5": "Kitchen"}, "map-2": {}}
 
 
 

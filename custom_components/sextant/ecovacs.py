@@ -109,14 +109,17 @@ def geometry(attributes):
 
 
 def scoped_overrides(cfg, map_id):
-    """The stored room overrides, only while they describe ``map_id``: they are
-    keyed by the robot's room ids, which another map may reuse for other rooms."""
-    mine = cfg.get("room_overrides_map") or cfg.get("map_id")
-    overrides = cfg.get("room_overrides")
-    return overrides if mine == map_id and isinstance(overrides, dict) else {}
+    """The room overrides saved for ``map_id``. They are keyed by the robot's room
+    ids, which another map may reuse for other rooms, so each map keeps its own."""
+    saved = cfg.get("map_overrides")
+    if isinstance(saved, dict):
+        mine = saved.get(map_id)
+        return mine if isinstance(mine, dict) else {}
+    legacy = cfg.get("room_overrides")  # saved before overrides were kept per map
+    return legacy if cfg.get("map_id") == map_id and isinstance(legacy, dict) else {}
 
 
-def alignment(data, floor, dock_plan=None, room_overrides=None):
+def alignment(data, floor, dock_plan=None, room_overrides=None, saved_overrides=None):
     """Fit the active Ecovacs map using Sextant's existing room-and-dock fit."""
     if not data:
         return None
@@ -133,7 +136,7 @@ def alignment(data, floor, dock_plan=None, room_overrides=None):
         "map_rotation": data["rotation"],
         "map_rooms": data["rooms"],
         "room_overrides": room_overrides or {},
-        "room_overrides_map": data["map_id"],
+        "map_overrides": {**(saved_overrides if isinstance(saved_overrides, dict) else {}), data["map_id"]: room_overrides or {}},
         "fit": fit,
         "dock_map": list(dock_map) if dock_map else None,
         "unmatched": {

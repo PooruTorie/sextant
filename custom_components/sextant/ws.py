@@ -2229,7 +2229,7 @@ async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None
         if dock_plan is not None:
             cfg["dock_plan"] = [round(float(dock_plan[0]), 2), round(float(dock_plan[1]), 2)]
         overrides = room_overrides if isinstance(room_overrides, dict) else ecovacs_mod.scoped_overrides(cfg, data["map_id"])
-        cfg.update(ecovacs_mod.alignment(data, floor, cfg.get("dock_plan"), overrides))
+        cfg.update(ecovacs_mod.alignment(data, floor, cfg.get("dock_plan"), overrides, cfg.get("map_overrides")))
         cfg.update({"floor": floor_name, "map_entity": map_entity, "aligned_at": time.time()})
         table[vac] = cfg
         classes = layout.setdefault("thing_classes", {})

@@ -4651,7 +4651,7 @@ ROBOT_OUT_STATES = frozenset({"cleaning", "returning", "paused", "idle", "error"
 # "reads_ok", "reads_failed" (since start), "last_error"}
 _robot_state = {}
 ROBOT_TICK_SECS = 10
-_robot_tick_busy = []   # non-empty while a robot pass runs: a slow one is not stacked on
+_robot_tick_busy = []   # the running robot pass's task, if any: a slow one is not stacked on, and unload cancels it
 
 
 def _new_robot_state():
@@ -5079,7 +5079,8 @@ async def _robot_cycle(hass, layout):
         if not rs["inflight"] and now - rs["last_poll"] >= _tuning(layout, "robot_poll_secs"):
             rs["inflight"], rs["last_poll"] = True, now
             hass.async_create_background_task(_robot_poll(hass, vac), f"sextant robot poll {vac}")
-        if rs["map"] is not None and rs["at"] is not None:
+        # A fix older than the position timeout is not published again as fresh.
+        if rs["map"] is not None and rs["at"] is not None and now - rs["at"] <= _position_timeout(layout):
             await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], state)
 
 
@@ -5111,7 +5112,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
                 return False
             aligned = ecovacs_mod.alignment(
                 data, floor, current_cfg.get("dock_plan"),
-                ecovacs_mod.scoped_overrides(current_cfg, data["map_id"]),
+                ecovacs_mod.scoped_overrides(current_cfg, data["map_id"]), current_cfg.get("map_overrides"),
             )
             current_cfg.update(aligned)
             await save_layout(hass, current)
@@ -10306,15 +10307,25 @@ async def async_setup_entry(hass, entry):
         async def _robot_tick(_now):
             if _robot_tick_busy:
                 return
-            _robot_tick_busy.append(1)
+            _robot_tick_busy.append(asyncio.current_task())
+            before = [_robot_position_signature(r) for r in apitricords if r.get("robot")]
             try:
                 await _robot_cycle(hass, get_layout(hass))
+                if before != [_robot_position_signature(r) for r in apitricords if r.get("robot")]:
+                    async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
             except Exception as e:  # noqa: BLE001 - a vacuum must never stop anything else
                 _LOGGER.debug("Robots not placed: %s", e)
             finally:
                 _robot_tick_busy.clear()
 
-        entry.async_on_unload(async_track_time_interval(hass, _robot_tick, timedelta(seconds=ROBOT_TICK_SECS)))
+        def _stop_robot_tick():
+            stop_timer()
+            for task in list(_robot_tick_busy):
+                if task is not None:
+                    task.cancel()  # a pass mid-await must not publish after unload
+
+        stop_timer = async_track_time_interval(hass, _robot_tick, timedelta(seconds=ROBOT_TICK_SECS))
+        entry.async_on_unload(_stop_robot_tick)
         # Marketplace raises its repair after it has written the files, so the check then sees the new Python.
         # Listening before the sweep, so a repair raised in between is not missed; a re-download updates it.
         async def _on_issue(event) -> None:
