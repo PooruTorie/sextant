@@ -52,7 +52,7 @@ def to_metres(value, unit):
     """A reading in metres, or None when it is not a number in a length unit."""
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(v):
         return None
@@ -96,8 +96,8 @@ def device_spec(entity_ids):
         {"x": t["x"], "y": t["y"], "z": t.get("z"), "speed": t.get("speed"), "active": t.get("active")}
         for _n, t in sorted(targets.items()) if "x" in t and "y" in t
     ]
-    if list_entity and not usable:
-        usable = [{"list": list_entity, "slot": n, "z": None} for n in range(LIST_SLOTS)]
+    if list_entity:  # carries every target, so it wins over a lone or unavailable x/y pair
+        usable = [{"list": list_entity, "slot": n, "z": list_entity} for n in range(LIST_SLOTS)]
     if not usable:
         return None
     return {"targets": usable, "has_z": any(t["z"] for t in usable),
@@ -117,12 +117,16 @@ def radar_range_m(spec, get_state):
 def _list_targets(st):
     """The dicts in a target-list entity: a JSON list in its state, or a list
     in one of its attributes. [] when there is none."""
+    if st.state in ("unknown", "unavailable"):
+        return []
     try:
         v = json.loads(st.state)
     except (TypeError, ValueError):
         v = None
     if not isinstance(v, list):
-        v = next((a for a in (st.attributes or {}).values() if isinstance(a, list)), [])
+        attrs = st.attributes or {}
+        v = next((a for k in ("targets", "mmwave_targets") if isinstance(a := attrs.get(k), list)),
+                 next((a for a in attrs.values() if isinstance(a, list) and a), []))
     return [t for t in v if isinstance(t, dict)]
 
 
@@ -145,10 +149,12 @@ def read_targets(spec, get_state, range_m=None):
             items = lists[t["list"]]
             if t["slot"] >= len(items):
                 continue
-            x, y = to_metres(items[t["slot"]].get("x"), "cm"), to_metres(items[t["slot"]].get("y"), "cm")
-            if x is None or y is None or (abs(x) < NO_TARGET_M and abs(y) < NO_TARGET_M) or math.hypot(x, y) > rng + 0.5:
+            it = items[t["slot"]]
+            x, y, z = (to_metres(it.get(k), "cm") for k in ("x", "y", "z"))
+            if x is None or y is None or (abs(x) < NO_TARGET_M and abs(y) < NO_TARGET_M
+                                         and (z is None or abs(z) < NO_TARGET_M)) or math.hypot(x, y) > rng + 0.5:
                 continue
-            out.append((i, x, y, None, None))
+            out.append((i, x, y, None, z))
             continue
         if t.get("active"):
             act = get_state(t["active"])

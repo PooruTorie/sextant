@@ -845,3 +845,15 @@ def test_target_list_entity_is_a_radar_in_cm():
     assert radars.read_targets(spec, lambda e: state("[]"), 6.0) == []
     attr = types.SimpleNamespace(state="3", attributes={"targets": [{"x": 100, "y": 200}]})
     assert len(radars.read_targets(spec, lambda e: attr, 6.0)) == 1
+
+
+def test_target_list_edge_cases():
+    spec = radars.device_spec(["sensor.k_mmwave_targets", "sensor.k_target_1_x", "sensor.k_target_1_y"])
+    assert spec["targets"][0].get("list") and spec["has_z"]
+    read = lambda st: radars.read_targets(spec, lambda e: st, 6.0)
+    stale = types.SimpleNamespace(state="unavailable", attributes={"targets": [{"x": 100, "y": 200}]})
+    assert read(stale) == []
+    both = types.SimpleNamespace(state="2", attributes={"other": [], "targets": [{"x": 100, "y": 200, "z": 90}]})
+    assert [(round(x, 1), round(y, 1), z) for _i, x, y, _s, z in read(both)] == [(1.0, 2.0, 0.9)]
+    assert len(read(state('[{"x": %d, "y": 5}, {"x": 100, "y": 200}]' % 10**400))) == 1
+    assert len(read(state('[{"x": 0, "y": 0, "z": 80}]'))) == 1
