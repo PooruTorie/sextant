@@ -5061,10 +5061,11 @@ async def _robot_cycle(hass, layout):
         return
     now = time.time()
     for vac, cfg in _robots(layout).items():
-        if not isinstance(cfg, dict) or not (cfg.get("fit") or {}).get("transform") or not cfg.get("floor"):
-            continue
-        if cfg.get("provider") == "ecovacs":
+        if isinstance(cfg, dict) and cfg.get("provider") == "ecovacs" and cfg.get("floor"):
+            # Before the fit check: a robot saved without a fit realigns here.
             await _ecovacs_robot_cycle(hass, layout, vac, cfg)
+            continue
+        if not isinstance(cfg, dict) or not (cfg.get("fit") or {}).get("transform") or not cfg.get("floor"):
             continue
         st = hass.states.get(vac)
         state = st.state if st is not None else None
@@ -5089,9 +5090,11 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
     data = ecovacs_mod.geometry(source.attributes)
     if data is None:
         return False
+    charger = data["positions"].get("charger")
     map_changed = (
         cfg.get("map_id") != data["map_id"]
         or cfg.get("map_rotation") != data["rotation"]
+        or cfg.get("dock_map") != (list(charger) if charger else None)
     )
     if map_changed or cfg.get("map_rooms") != data["rooms"]:
         async with LAYOUT_LOCK:
@@ -5158,6 +5161,13 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             and rs.get("published_state") == state
             and rs.get("published_transform") == transform
             and rs.get("published_floor") == cfg["floor"] and row_exists):
+        # Nothing moved, but the robot is still heard: keep it fresh so presence
+        # and the stale-row sweep do not take a parked robot for gone.
+        seen_at = time.time() if state == "docked" else rs.get("at")
+        row = next((r for r in apitricords if r.get("ent") == robot_thing(vac)), None)
+        if row is not None and isinstance(seen_at, (int, float)):
+            row["updated"] = seen_at
+            _last_seen[robot_thing(vac)] = {**(_last_seen.get(robot_thing(vac)) or {}), "updated": seen_at}
         return False
     thing = robot_thing(vac)
     before = next((r for r in apitricords if r.get("ent") == thing), None)

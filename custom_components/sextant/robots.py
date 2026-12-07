@@ -63,20 +63,31 @@ def match_rooms(robot_rooms, floor, overrides=None):
             if key and key not in by_key:
                 by_key[key] = (name, centre)
     overrides = overrides if isinstance(overrides, dict) else {}
-    used, out = set(), []
+    plan = {name: centre for name, _area, centre in plan_rooms(floor)}
+    rooms = []  # (room, map centre): a room with unusable bounds is out before it can take a plan room
     for room in robot_rooms or []:
-        override = (overrides or {}).get(str(room.get("id")))
-        key = norm(override or room.get("name"))
+        try:
+            rooms.append((room, ((float(room["x0"]) + float(room["x1"])) / 2, (float(room["y0"]) + float(room["y1"])) / 2)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    used, picked = set(), {}
+    # An explicit override is the user's say: it gets its plan room (by exact
+    # id) before any automatic match can take it.
+    for i, (room, _c) in enumerate(rooms):
+        target = overrides.get(str(room.get("id")))
+        if isinstance(target, str) and target in plan and target not in used:
+            used.add(target)
+            picked[i] = (target, plan[target])
+    for i, (room, _c) in enumerate(rooms):
+        if i in picked or str(room.get("id")) in overrides:
+            continue
+        key = norm(room.get("name"))
         hit = by_key.get(key)
         if not key or hit is None or hit[0] in used:
             continue
-        try:
-            centre = ((float(room["x0"]) + float(room["x1"])) / 2, (float(room["y0"]) + float(room["y1"])) / 2)
-        except (KeyError, TypeError, ValueError):
-            continue
         used.add(hit[0])
-        out.append((room.get("name"), hit[0], centre, hit[1]))
-    return out
+        picked[i] = hit
+    return [(rooms[i][0].get("name"), picked[i][0], rooms[i][1], picked[i][1]) for i in sorted(picked)]
 
 
 def _fit(pairs, px_per_mm, reflect):

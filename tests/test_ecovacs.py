@@ -367,3 +367,46 @@ def test_config_flow_discovers_sensor_and_aligns_ecovacs(tmp_path):
     }))
     assert conn.result["provider"] == "ecovacs"
     assert conn.result["fit"]["rms_m"] < 1e-6
+
+
+def test_explicit_override_wins_over_an_earlier_automatic_match():
+    box = lambda n: {"entity_id": n, "cords": [{"x": 0, "y": 0}, {"x": 100, "y": 0}, {"x": 100, "y": 100}, {"x": 0, "y": 100}]}
+    floor = {"zones": [box("Kitchen"), box("Pantry")]}
+    rooms = [
+        {"id": 1, "name": "Kitchen", "x0": 0, "y0": 0, "x1": 10, "y1": 10},
+        {"id": 2, "name": "Cupboard", "x0": 0, "y0": 0, "x1": 10, "y1": 10},
+    ]
+    got = robots.match_rooms(rooms, floor, {"2": "Kitchen"})
+    assert [(m[0], m[1]) for m in got] == [("Cupboard", "Kitchen")]
+
+
+def test_parked_robot_stays_fresh_without_republishing(tmp_path):
+    hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
+    _run(sextant._robot_cycle(hass, layout))
+    _run(tasks.pop(0))
+    _run(sextant._robot_cycle(hass, layout))
+    row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
+    row["updated"] = 1.0
+    sextant._robot_state["vacuum.eco"]["at"] = 5000.0
+    _run(sextant._robot_cycle(hass, layout))
+    assert row["updated"] == 5000.0
+    assert sextant._last_seen["vacuum_eco"]["updated"] == 5000.0
+
+
+def test_moved_charger_realigns_even_when_rooms_are_unchanged(tmp_path):
+    hass, states, attrs, layout, _tasks, _calls, _resp = _runtime_setup(tmp_path)
+    cfg = layout["robots"]["vacuum.eco"]
+    old = list(cfg["dock_map"])
+    attrs["positions"][1].update(x=1700, y=1500)
+    _run(sextant._robot_cycle(hass, layout))
+    assert st.get_layout(hass)["robots"]["vacuum.eco"]["dock_map"] != old
+
+
+def test_room_with_bad_bounds_or_override_type_does_not_take_a_plan_room():
+    floor = {"zones": [{"entity_id": "Kitchen", "cords": [{"x": 0, "y": 0}, {"x": 100, "y": 0}, {"x": 100, "y": 100}, {"x": 0, "y": 100}]}]}
+    rooms = [
+        {"id": 1, "name": "Kitchen", "x0": None, "y0": 0, "x1": 10, "y1": 10},
+        {"id": 2, "name": "Kitchen", "x0": 0, "y0": 0, "x1": 10, "y1": 10},
+    ]
+    assert [m[0] for m in robots.match_rooms(rooms, floor)] == ["Kitchen"]
+    assert robots.match_rooms(rooms, floor, {"2": ["Kitchen"]}) == []
