@@ -261,3 +261,12 @@ def test_reads_are_counted_ok_and_failed(tmp_path):
     from sextant import ws
     pub = ws._robot_public(hass, "vacuum.rocky", st.get_layout(hass)["robots"]["vacuum.rocky"])
     assert pub["reads"]["ok"] == 1 and pub["reads"]["failed"] == 1
+
+
+def test_a_roborock_read_is_pushed_to_live_when_it_completes(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(sextant, "async_dispatcher_send", lambda *a, **k: sent.append(a[1]))
+    hass, _calls, tasks = _hass_with_robot(tmp_path, "cleaning", position=(7000.0, 2000.0))
+    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(tasks.pop())
+    assert sent == [sextant.SIGNAL_BPS_UPDATE]

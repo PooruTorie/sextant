@@ -2176,6 +2176,7 @@ def _robot_public(hass, vac, cfg):
         "fit": cfg.get("fit"),
         "dock_marked": bool(cfg.get("dock_plan")),
         "map_name": cfg.get("map_name"),
+        "map_id": cfg.get("map_id"),
         "rooms": [{"id": r.get("id"), "name": r.get("name")} for r in (cfg.get("map_rooms") or [])],
         "room_overrides": cfg.get("room_overrides") or {},
         "unmatched": cfg.get("unmatched"),
@@ -2202,7 +2203,7 @@ async def ws_robot_list(hass, connection, msg):
     })
 
 
-async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None, room_overrides=None):
+async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None, room_overrides=None, map_id=None):
     from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
 
     sensor = er.async_get(hass).async_get(map_entity) if isinstance(map_entity, str) else None
@@ -2229,6 +2230,8 @@ async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None
         if dock_plan is not None:
             cfg["dock_plan"] = [round(float(dock_plan[0]), 2), round(float(dock_plan[1]), 2)]
         if isinstance(room_overrides, dict):
+            if map_id != data["map_id"]:
+                return None, "The robot's active map changed since this page loaded; reload and set the overrides again"
             robot_ids = {str(r.get("id")) for r in data["rooms"]}
             plan_names = {n for n, _a, _c in robots_mod.plan_rooms(floor)}
             if any(k not in robot_ids or v not in plan_names for k, v in room_overrides.items()):
@@ -2245,7 +2248,7 @@ async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None
     return cfg, None
 
 
-async def _robot_align(hass, vac, floor_name, dock_plan=None, map_entity=None, room_overrides=None):
+async def _robot_align(hass, vac, floor_name, dock_plan=None, map_entity=None, room_overrides=None, map_id=None):
     """Read the robot's map, match its rooms to the floor's, fit, and store.
     Returns (config, error). ``dock_plan`` replaces the stored dock mark."""
     layout = get_layout(hass) or {}
@@ -2255,7 +2258,7 @@ async def _robot_align(hass, vac, floor_name, dock_plan=None, map_entity=None, r
         if not sensor:
             return None, "No Ecovacs Map Data geometry sensor was found; select one first"
         return await _ecovacs_robot_align(
-            hass, vac, floor_name, sensor, dock_plan, room_overrides,
+            hass, vac, floor_name, sensor, dock_plan, room_overrides, map_id,
         )
     try:
         resp = await hass.services.async_call(
@@ -2312,6 +2315,7 @@ async def _robot_align(hass, vac, floor_name, dock_plan=None, map_entity=None, r
     vol.Required("floor"): str,
     vol.Optional("map_entity"): str,
     vol.Optional("room_overrides"): {str: str},
+    vol.Optional("map_id"): str,  # the map the overrides were edited for
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -2328,7 +2332,7 @@ async def ws_robot_align(hass, connection, msg):
         return _error(connection, msg, "The Roborock integration has no get_vacuum_map_rooms action; install the roborock override 2026.9.3.2 or later")
     cfg, err = await _robot_align(
         hass, vac, str(msg["floor"]), map_entity=msg.get("map_entity"),
-        room_overrides=msg.get("room_overrides"),
+        room_overrides=msg.get("room_overrides"), map_id=msg.get("map_id"),
     )
     if err:
         return _error(connection, msg, err)

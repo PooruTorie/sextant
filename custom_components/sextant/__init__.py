@@ -4142,6 +4142,12 @@ def _position_timeout(layout):
     return configured if isinstance(configured, (int, float)) and configured > 0 else STALE_POSITION_SECS
 
 
+def _robot_timeout(layout):
+    """The position timeout for a robot, never shorter than a few timer passes: it is refreshed
+    every ROBOT_TICK_SECS, and a row must not lapse between two of them."""
+    return max(_position_timeout(layout), 3 * ROBOT_TICK_SECS)
+
+
 async def prune_stale_positions(hass):
     """Drop things not detected by any receiver for the timeout period.
 
@@ -4153,7 +4159,8 @@ async def prune_stale_positions(hass):
     timeout = _position_timeout(layout)
 
     now = time.time()
-    stale_ents = {e["ent"] for e in apitricords if now - e.get("updated", now) > timeout}
+    stale_ents = {e["ent"] for e in apitricords
+                  if now - e.get("updated", now) > (max(timeout, _robot_timeout(layout)) if e.get("robot") else timeout)}
     # State restored over a restart for a thing not heard since has no row
     # here, and would otherwise keep its incumbency (and be saved again)
     # forever. It is as old as the last time the thing was seen.
@@ -5081,7 +5088,7 @@ async def _robot_cycle(hass, layout):
             rs["inflight"], rs["last_poll"] = True, now
             rs["task"] = hass.async_create_background_task(_robot_poll(hass, vac), f"sextant robot poll {vac}")
         # A fix older than the position timeout is not published again as fresh.
-        if rs["map"] is not None and rs["at"] is not None and now - rs["at"] <= _position_timeout(layout):
+        if rs["map"] is not None and rs["at"] is not None and now - rs["at"] <= _robot_timeout(layout):
             await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], state)
 
 
@@ -5166,7 +5173,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
     # When the robot was last heard: now at its dock, else when the last read came back.
     # A fix older than the position timeout is not shown again as if it were fresh.
     seen_at = time.time() if state == "docked" else rs.get("at")
-    if not isinstance(seen_at, (int, float)) or time.time() - seen_at > _position_timeout(layout):
+    if not isinstance(seen_at, (int, float)) or time.time() - seen_at > _robot_timeout(layout):
         return False
     layout_version = get_layout_version(hass)
     if (rs.get("published_map") == map_xy and rs.get("published_map_id") == map_id
@@ -5278,7 +5285,11 @@ async def _robot_poll(hass, vac):
             if (isinstance(cfg, dict) and (cfg.get("fit") or {}).get("transform") and cfg.get("floor")
                     and st is not None and st.state in ROBOT_OUT_STATES):
                 try:
+                    thing = robot_thing(vac)
+                    before = _robot_position_signature(next((r for r in apitricords if r.get("ent") == thing), None))
                     await _publish_robot(hass, layout, vac, cfg, rs["map"], rs["at"], st.state)
+                    if before != _robot_position_signature(next((r for r in apitricords if r.get("ent") == thing), None)):
+                        async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
                 except Exception as e:  # noqa: BLE001 - the read was good; the timer retries the publish
                     _LOGGER.debug("Robot %s: read not published: %s", vac, e)
         else:
@@ -10324,7 +10335,7 @@ async def async_setup_entry(hass, entry):
         async def _on_robot_source_change(event):
             await _ecovacs_source_changed(hass, event)
 
-        entry.async_on_unload(hass.bus.async_listen("state_changed", _on_robot_source_change))
+        stop_source = hass.bus.async_listen("state_changed", _on_robot_source_change)
 
         # On its own clock: the positioning cycle sleeps with fewer than three Bluetooth readings,
         # and a vacuum is placed by asking it, not by those readings.
@@ -10349,6 +10360,7 @@ async def async_setup_entry(hass, entry):
         def _stop_robot_tick():
             if hass.data.pop("sextant_robot_tick_stop", None) is None:
                 return  # already stopped: unload does it first, the entry's callback is the backstop
+            stop_source()  # first: a source change must not publish while the reads are being cancelled
             stop_timer()
             for rs in _robot_state.values():  # reads still out must not publish after unload
                 if (read := rs.pop("task", None)) is not None:

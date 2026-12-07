@@ -110,7 +110,7 @@ def test_setup_and_unload_round_trip(tmp_path, monkeypatch):
 
     hass.data["sextant_trackers"], hass.data["sextant_tracker_add"] = {"jack": object()}, object()   # as the tracker platform leaves them
     assert run(sextant.async_unload_entry(hass, entry)) is True
-    assert entry.unloaded == [["sensor", "binary_sensor", "switch", "device_tracker", "button"]] and len(entry.on_unload) == 4   # options, robot state-change, robot timer, and Marketplace repair listeners
+    assert entry.unloaded == [["sensor", "binary_sensor", "switch", "device_tracker", "button"]] and len(entry.on_unload) == 3   # options, robot (source listener + timer), and Marketplace repair listeners
     assert hass.tasks[-1].cancelled and hass.tasks[-2].cancelled
     for key in ("sextant_initialized", "sextant_sensors", "sextant_add_entities", "sextant_update_task", "sextant_radar_task",
                 "sextant_trackers", "sextant_tracker_add"):
@@ -122,9 +122,11 @@ def test_setup_and_unload_round_trip(tmp_path, monkeypatch):
     hass.tasks[-1].cancel(); hass.tasks[-2].cancel()
 
 
-def test_unloading_cancels_robot_reads_still_out(tmp_path, monkeypatch):
+def test_unloading_stops_the_source_listener_then_cancels_robot_reads(tmp_path, monkeypatch):
     entry = _Entry()
     hass = _full_hass(tmp_path, entry)
+    order = []
+    hass.bus.async_listen = lambda event, cb: (lambda: order.append("listener stopped") if event == "state_changed" else None)
 
     async def register_panel(_hass, **kw):
         pass
@@ -135,15 +137,13 @@ def test_unloading_cancels_robot_reads_still_out(tmp_path, monkeypatch):
     assert run(sextant.async_setup_entry(hass, entry)) is True
 
     class _Read:
-        cancelled = False
-
         def cancel(self):
-            self.cancelled = True
+            order.append("read cancelled")
 
-    read = _Read()
-    sextant._robot_state["vacuum.x"] = {"task": read}
+    sextant._robot_state["vacuum.x"] = {"task": _Read()}
     try:
         run(sextant.async_unload_entry(hass, entry))
-        assert read.cancelled and "sextant_robot_tick_stop" not in hass.data
+        assert order == ["listener stopped", "read cancelled"]
+        assert "sextant_robot_tick_stop" not in hass.data
     finally:
         sextant._robot_state.pop("vacuum.x", None)

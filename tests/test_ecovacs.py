@@ -495,3 +495,50 @@ def test_a_successful_read_is_published_when_it_completes(tmp_path):
     _run(tasks.pop(0))  # the read only; no timer pass after it
     assert any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
     assert sextant._robot_state["vacuum.eco"]["inflight"] is False
+
+
+def test_a_robot_row_outlives_a_position_timeout_shorter_than_the_robot_timer(monkeypatch):
+    async def nothing(*args, **kwargs):
+        return None
+    monkeypatch.setattr(sextant, "get_layout", lambda hass: {"position_timeout": 5})
+    monkeypatch.setattr(sextant, "update_apitricords", nothing)
+    monkeypatch.setattr(sextant, "update_sextant_sensor_state", lambda *a, **k: None)
+    monkeypatch.setattr(sextant, "get_position_history", lambda hass: None)
+    monkeypatch.setattr(sextant.update_trilateration_and_zone, "last_floor", {}, raising=False)
+    now = time.time()
+    monkeypatch.setattr(sextant, "apitricords", [
+        {"ent": "vacuum_eco", "robot": "vacuum.eco", "updated": now - 12},
+        {"ent": "meg", "updated": now - 12},
+    ])
+    _run(sextant.prune_stale_positions(object()))
+    assert [r["ent"] for r in sextant.apitricords] == ["vacuum_eco"]
+
+
+def test_submitted_overrides_must_be_for_the_active_map(tmp_path):
+    from homeassistant.helpers import entity_registry as er
+    from sextant import ws
+
+    hass, _states, _attrs, _layout, _tasks, _calls, _resp = _runtime_setup(tmp_path)
+    registry = er.async_get(hass)
+    registry.add("vacuum.eco", platform="ecovacs", device_id="deebot")
+    registry.add("sensor.eco_map_geometry", platform="ecovacs_map_data", device_id="deebot")
+    hass.services.has_service = lambda *_: False
+
+    class Conn:
+        error = result = None
+
+        def send_result(self, _id, result=None):
+            self.result = result
+
+        def send_error(self, _id, _code, message):
+            self.error = message
+
+    base = {"id": 1, "vacuum": "vacuum.eco", "floor": "F", "map_entity": "sensor.eco_map_geometry",
+            "room_overrides": {}}
+    for msg in (base, {**base, "map_id": "map-0"}):  # none, or another map than the active one
+        conn = Conn()
+        _run(ws.ws_robot_align(hass, conn, msg))
+        assert conn.error and "active map changed" in conn.error
+    conn = Conn()
+    _run(ws.ws_robot_align(hass, conn, {**base, "map_id": "map-1"}))
+    assert conn.error is None and conn.result["map_id"] == "map-1"
