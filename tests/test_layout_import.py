@@ -398,3 +398,12 @@ def test_an_own_room_cannot_take_a_sextant_rooms_area_and_editor_saves_keep_map_
     stale = copy.deepcopy(layout)
     stale["floor"][0]["map_sha"] = "old"
     assert merge_editor_layout(st.get_layout(hass), stale)["floor"][0]["map_sha"] == "new"
+
+
+def test_an_addressless_proxy_is_matched_by_slug(tmp_path, monkeypatch):
+    old = {"entity_id": "kitchen_proxy", "cords": {"x": 5, "y": 5}}
+    mine = {"name": "Ground", "floor_id": "ground_floor", "scale": 100.0, "receivers": [old]}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    out = run(imp(_Call(source="df", floors=[_floor(adopt=True)])))
+    rx = _ground(hass)["receivers"]
+    assert len(rx) == 1 and rx[0]["address"] == MAC.lower() and out["floors"][0]["proxies"]["updated"] == [MAC.lower()]

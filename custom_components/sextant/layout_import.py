@@ -169,6 +169,7 @@ def _rooms(floor, rooms, source, adopt, report):
         zones.remove(z)
         out["removed"].append(z.get("entity_id"))
     _unique([z.get("entity_id") for z in zones if not z.get("no_go")], "rooms", floor)
+    _unique([z.get("area_id") for z in zones if not z.get("no_go") and z.get("area_id")], "HA areas of rooms", floor)
     return {z.get("zone_id") for z in gone}
 
 
@@ -213,17 +214,19 @@ def _proxies(floor, proxies, source, adopt, scanners, report):
     receivers = _list(floor, "receivers")
     scale = float(floor.get("scale") or 0) or None
     here = {_mac(r.get("address")): r for r in receivers if isinstance(r, dict) and r.get("address")}
+    # Placed before proxies carried their MAC: known only by the scanner's slug.
+    bare = {r.get("entity_id"): r for r in receivers if isinstance(r, dict) and not r.get("address")}
     sent = set()
     for proxy in proxies:
         mac = _mac(proxy["address"])
         sent.add(mac)
-        hit = here.get(mac)
+        slug = (scanners or {}).get(mac, {}).get("slug") or mac.replace(":", "_")
+        hit = here.get(mac) or bare.get(slug)
         if hit is not None and not _mine(hit, source) and not adopt:
             out["skipped"].append({"address": mac, "reason": "placed on this floor in Sextant"})
             continue
         cords = {"x": float(proxy["x"]), "y": float(proxy["y"])}
         if hit is None:
-            slug = (scanners or {}).get(mac, {}).get("slug") or mac.replace(":", "_")
             hit = here[mac] = {"entity_id": slug, "cords": cords, "type": "receiver", "address": mac}
             receivers.append(hit)
             out["created"].append(mac)
@@ -239,6 +242,7 @@ def _proxies(floor, proxies, source, adopt, scanners, report):
             if mac not in out["updated"] and mac not in out["created"]:
                 out["updated"].append(mac)
         if hit.get("source") != {"integration": source, "id": mac}:
+            hit["address"] = mac
             hit["source"] = {"integration": source, "id": mac}
             if mac not in out["updated"] and mac not in out["created"]:
                 out["updated"].append(mac)
