@@ -155,7 +155,9 @@ def _rooms(floor, rooms, source, adopt, report):
                "source": {"integration": source, "id": room["id"]}}
         if room.get("area_id"):
             new["area_id"] = room["area_id"]
-        if any(hit.get(k) != v for k, v in new.items()):
+        unlinked = not room.get("area_id") and "area_id" in hit   # a room's fields are sent whole
+        if unlinked or any(hit.get(k) != v for k, v in new.items()):
+            hit.pop("area_id", None)
             hit.update(new)
             out["updated"].append(room["name"])
     gone = [z for z in zones if _mine(z, source) and _marker(z, source) not in wanted]

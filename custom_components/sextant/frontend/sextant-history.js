@@ -242,7 +242,7 @@ class SextantHistory extends LitElement {
     // A Wi-Fi or GPS place has no thing, so no position: the room alone.
     const row = d.thing ? (this._positions || []).find((p) => p.ent === d.thing && p.floor === d.floor && p.cords) : null;
     const radii = this._mapBig && Array.isArray(row?.radii) ? row.radii : [];
-    return { floor, url: mapUrlFor(floor.name, data?.maps), room: d.room, row, radii, scale: floor.scale || null };
+    return { floor, url: mapUrlFor(floor.name, data?.maps, floor.map_sha), room: d.room, row, radii, scale: floor.scale || null };
   }
 
   _mapBlock(s, v) {

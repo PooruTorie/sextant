@@ -376,3 +376,10 @@ def test_a_proxy_placed_on_two_floors_keeps_its_other_placement(tmp_path, monkey
     assert st.get_layout(hass)["floor"][0]["receivers"] == [stair] and _ground(hass)["receivers"][0]["cords"] == {"x": 200.0, "y": 200.0}
     run(imp(_Call(source="df", floors=[_floor(proxies=[])])))
     assert st.get_layout(hass)["floor"][0]["receivers"] == [stair] and _ground(hass)["receivers"] == []
+
+
+def test_a_room_sent_without_an_area_loses_its_link(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    out = run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "r1", "name": "Kitchen", "area_id": "", "cords": SQUARE}])])))
+    assert out["floors"][0]["rooms"]["updated"] == ["Kitchen"] and "area_id" not in _ground(hass)["zones"][0]

@@ -402,7 +402,7 @@ class SextantEdit extends LitElement {
         r.label = proxyName(this.data, r.address || r.entity_id);   // the map shows the friendly name, not the slug
       }
     }
-    this._map?.setFloor(f, mapUrlFor(this.floor, this.data?.maps));
+    this._map?.setFloor(f, mapUrlFor(this.floor, this.data?.maps, f?.map_sha));
     this._map?.setOffline(this.data?.offline_receivers || []);
     this._map?.setSelection(null);
     this._selection = null;
