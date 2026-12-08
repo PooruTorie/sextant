@@ -402,7 +402,7 @@ def _install_floor_images(maps_path, plans):
     Path(maps_path).mkdir(parents=True, exist_ok=True)
     undo = []
     try:
-        for floor_name, src in plans:
+        for floor_name, src, digest in plans:
             name = f"{floor_name}{src.suffix.lower()}"
             final = _safe_maps_child(maps_path, name, _ALLOWED_MAP_EXTS)
             if final is None or final.name != name:
@@ -410,6 +410,8 @@ def _install_floor_images(maps_path, plans):
             step = {"final": final, "tmp": final.with_name(f".import-{name}.tmp"), "moved": [], "installed": False}
             undo.append(step)
             shutil.copyfile(src, step["tmp"])
+            if hashlib.sha256(step["tmp"].read_bytes()).hexdigest()[:16] != digest:
+                raise HomeAssistantError(f"Not saved: the image for {floor_name!r} changed while it was imported; try again")
             key = _map_key(floor_name)
             for old in list(Path(maps_path).iterdir()):
                 if old.is_file() and old.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(old.name) == key:
@@ -9815,7 +9817,7 @@ def _register_calibration_services(hass) -> None:
                     raise HomeAssistantError(f"Not saved: the pages could not find a plan for a floor named {floor_name!r}; drop the dot from its name")
                 by_name[floor_name]["map_sha"] = digest   # the floor changes with its plan, so the change event names it
                 if not await hass.async_add_executor_job(_map_is, maps_path, floor_name, src.suffix.lower(), digest):
-                    plans.append((floor_name, src))
+                    plans.append((floor_name, src, digest))
             report["confined"] = await hass.async_add_executor_job(
                 lambda: [n for f in data["floor"] if f["name"] in rooms_changed for n in confine_spots(f)])
             # A spot confinement gave a room of its own is not orphaned any more.
@@ -9833,7 +9835,7 @@ def _register_calibration_services(hass) -> None:
                         await hass.async_add_executor_job(_undo_floor_images, await installing)
                     raise
                 saving = asyncio.ensure_future(save_layout(hass, data, source=source,
-                                                            also=[name for name, _src in plans]))
+                                                            also=[name for name, *_ in plans]))
                 try:
                     report["lost"] = await asyncio.shield(saving)
                 except asyncio.CancelledError:
@@ -9852,7 +9854,7 @@ def _register_calibration_services(hass) -> None:
                 refresh_receivers_from_coords(hass, data)
             except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
                 _LOGGER.debug("refresh_receivers_from_coords: %s", e)
-        report["images"] = [name for name, _src in plans]
+        report["images"] = [name for name, *_ in plans]
         report["version"] = get_layout_version(hass)
         report["dry_run"] = dry
         _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])

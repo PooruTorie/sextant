@@ -366,3 +366,13 @@ def test_round_six_edges(tmp_path, monkeypatch):
     (maps / "Ground.jpg").write_bytes(b"rival")
     assert run(imp(_Call(source="df", floors=[_floor(rooms=None, image="/local/g.png")])))["images"] == ["Ground"]
     assert sorted(p.name for p in maps.iterdir()) == ["Ground.png"]
+
+
+def test_a_proxy_placed_on_two_floors_keeps_its_other_placement(tmp_path, monkeypatch):
+    stair = {"entity_id": "kitchen_proxy", "address": MAC.lower(), "cords": {"x": 5, "y": 5}, "floor_vote": False}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [{"name": "Attic", "scale": 100.0, "receivers": [stair]}], "tuning": {}})
+    out = run(imp(_Call(source="df", floors=[_floor()])))
+    assert out["floors"][0]["proxies"]["created"] == [MAC.lower()]
+    assert st.get_layout(hass)["floor"][0]["receivers"] == [stair] and _ground(hass)["receivers"][0]["cords"] == {"x": 200.0, "y": 200.0}
+    run(imp(_Call(source="df", floors=[_floor(proxies=[])])))
+    assert st.get_layout(hass)["floor"][0]["receivers"] == [stair] and _ground(hass)["receivers"] == []
