@@ -301,3 +301,27 @@ def test_a_spot_taken_in_by_a_new_room_is_not_orphaned(tmp_path, monkeypatch):
     run(st.save_layout(hass, layout))
     out = run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "r2", "name": "Galley", "cords": SQUARE}])])))
     assert out["confined"] == ["Stool"] and out["orphaned_spots"] == []
+
+
+def test_pin_names_never_clash_with_sextant_pins(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["pins"].append({"pin_id": "mine", "name": "Stair", "cords": {"x": 9, "y": 9}})
+    run(st.save_layout(hass, layout))
+    out = run(imp(_Call(source="df", floors=[_floor(pins=[{"id": "p1", "name": " Stair ", "x": 0, "y": 0}])])))
+    assert out["floors"][0]["pins"]["skipped"][0]["reason"] == "a Sextant pin has this name"
+    assert sorted(p["name"] for p in _ground(hass)["pins"]) == ["NW corner", "Stair"]
+
+
+def test_an_orphaned_spot_loses_its_dead_parent_and_encoded_image_paths_work(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "Ground Floor.png").write_bytes(b"p")
+    run(imp(_Call(source="df", floors=[_floor(image="/local/Ground%20Floor.png")])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["subzones"] = [{"sub_zone_id": "s1", "entity_id": "Stool", "parent": layout["floor"][0]["zones"][0]["zone_id"],
+                                       "poly": True, "cords": [{"x": 10, "y": 10}, {"x": 50, "y": 10}, {"x": 50, "y": 50}]}]
+    run(st.save_layout(hass, layout))
+    out = run(imp(_Call(source="df", floors=[_floor(rooms=[])])))
+    assert out["orphaned_spots"] == ["Stool"] and _ground(hass)["subzones"][0]["parent"] is None

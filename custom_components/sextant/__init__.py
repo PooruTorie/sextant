@@ -39,6 +39,7 @@ import json
 import re
 import hashlib
 import shutil
+import urllib.parse
 import difflib
 import shapely
 from shapely.geometry import Point, Polygon
@@ -366,7 +367,7 @@ def _import_image_source(hass, image):
     if not isinstance(image, str) or not image.startswith("/local/"):
         return None
     base = Path(hass.config.path("www")).resolve()
-    target = (base / image[len("/local/"):].split("?")[0]).resolve()
+    target = (base / urllib.parse.unquote(image[len("/local/"):].split("?")[0])).resolve()
     if not target.is_relative_to(base) or target.suffix.lower() not in _ALLOWED_MAP_EXTS:
         return None
     try:
@@ -9797,7 +9798,7 @@ def _register_calibration_services(hass) -> None:
             except ValueError as e:
                 raise HomeAssistantError(f"Not imported: {e}") from e
             images, rooms_changed = report.pop("images"), set(report.pop("rooms_changed"))
-            if (problem := layout_check.layout_problem(data)) is not None:
+            if (problem := await hass.async_add_executor_job(layout_check.layout_problem, data)) is not None:
                 raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
             by_name = {f["name"]: f for f in data["floor"]}
             plans = []
@@ -9813,8 +9814,8 @@ def _register_calibration_services(hass) -> None:
                     plans.append((floor_name, src))
             report["confined"] = await hass.async_add_executor_job(
                 lambda: [n for f in data["floor"] if f["name"] in rooms_changed for n in confine_spots(f)])
-            # A spot confinement moved into a room of its own is not orphaned any more.
-            report["orphaned_spots"] = [n for n in report["orphaned_spots"] if n not in report["confined"]]
+            # A spot confinement gave a room of its own is not orphaned any more.
+            report["orphaned_spots"] = [spot.get("entity_id") for spot in report["orphaned_spots"] if not spot.get("parent")]
             report["lost"] = []
             if not dry:
                 # Plans first, kept undoable until the layout is saved, so the
