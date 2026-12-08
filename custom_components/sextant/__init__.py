@@ -9828,9 +9828,17 @@ def _register_calibration_services(hass) -> None:
                     with contextlib.suppress(Exception):
                         await hass.async_add_executor_job(_undo_floor_images, await installing)
                     raise
+                saving = asyncio.ensure_future(save_layout(hass, data, source=source,
+                                                            also=[name for name, _src in plans]))
                 try:
-                    report["lost"] = await save_layout(hass, data, source=source,
-                                                       also=[name for name, _src in plans])
+                    report["lost"] = await asyncio.shield(saving)
+                except asyncio.CancelledError:
+                    # The write may still land: the maps follow whatever it did.
+                    with contextlib.suppress(Exception):
+                        await saving
+                    await hass.async_add_executor_job(
+                        _undo_floor_images if not saving.done() or saving.exception() else _drop_backups, undo)
+                    raise
                 except BaseException:
                     await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise

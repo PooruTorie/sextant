@@ -88,6 +88,8 @@ def check(floors) -> str | None:
         for kind in ("rooms", "pins"):
             if d := dupes(x["id"] for x in f.get(kind) or []):
                 return f"{kind[:-1]} id {sorted(d)[0]!r} is sent twice on floor {f['id']!r}"
+        if d := dupes(r["name"] for r in f.get("rooms") or []):
+            return f"room name {sorted(d)[0]!r} is used twice on floor {f['id']!r}"
         if d := dupes(r["area_id"] for r in f.get("rooms") or [] if r.get("area_id")):
             return f"area {sorted(d)[0]!r} is on two rooms of floor {f['id']!r}"
         if d := dupes(x["name"].strip() for x in f.get("pins") or []):
@@ -117,6 +119,8 @@ def _rooms(floor, rooms, source, adopt, report):
     out = _section(report, "rooms")
     zones = _list(floor, "zones")
     wanted, claimed = {r["id"] for r in rooms}, set()
+    # Occupancy knows a room by floor and name: never two rooms of one name.
+    theirs = {z.get("entity_id") for z in zones if not _mine(z, source) and not z.get("no_go")}
     for room in rooms:
         hit = next((z for z in zones if _marker(z, source) == room["id"]), None)
         if hit is None and room.get("area_id"):
@@ -126,6 +130,9 @@ def _rooms(floor, rooms, source, adopt, report):
                 out["skipped"].append({"id": room["id"], "name": room["name"],
                                        "reason": f"room {hit.get('entity_id')!r} has this area in Sextant"})
                 continue
+        if room["name"] in theirs and (hit is None or hit.get("entity_id") != room["name"]):
+            out["skipped"].append({"id": room["id"], "name": room["name"], "reason": "a Sextant room has this name"})
+            continue
         cords = [{"x": float(p["x"]), "y": float(p["y"])} for p in room["cords"]]
         if hit is not None:
             claimed.add(id(hit))
@@ -160,7 +167,7 @@ def _pins(floor, pins, source, adopt, report):
         name = pin["name"].strip()
         hit = next((p for p in have if _marker(p, source) == pin["id"]), None)
         if name in theirs:
-            if not adopt:
+            if not adopt or hit is not None:   # adopt takes the Sextant pin, never renames another onto it
                 out["skipped"].append({"id": pin["id"], "name": name, "reason": "a Sextant pin has this name"})
                 continue
             if hit is None:

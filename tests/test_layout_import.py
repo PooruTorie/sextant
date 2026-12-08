@@ -325,3 +325,20 @@ def test_an_orphaned_spot_loses_its_dead_parent_and_encoded_image_paths_work(tmp
     run(st.save_layout(hass, layout))
     out = run(imp(_Call(source="df", floors=[_floor(rooms=[])])))
     assert out["orphaned_spots"] == ["Stool"] and _ground(hass)["subzones"][0]["parent"] is None
+
+
+def test_room_and_pin_names_stay_unique(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["zones"].append({"zone_id": "z9", "entity_id": "Pantry", "poly": True, "cords": SQUARE})
+    layout["floor"][0]["pins"].append({"pin_id": "mine", "name": "Stair", "cords": {"x": 9, "y": 9}})
+    run(st.save_layout(hass, layout))
+    rooms = [{"id": "r1", "name": "Pantry", "area_id": "kitchen", "cords": SQUARE}]
+    pins = [{"id": "p1", "name": "Stair", "x": 0, "y": 0}]
+    out = run(imp(_Call(source="df", floors=[_floor(adopt=True, rooms=rooms, pins=pins)])))
+    assert out["floors"][0]["rooms"]["skipped"][0]["reason"] == "a Sextant room has this name"
+    assert out["floors"][0]["pins"]["skipped"][0]["reason"] == "a Sextant pin has this name"
+    assert sorted(z["entity_id"] for z in _ground(hass)["zones"]) == ["Kitchen", "Pantry"]
+    with pytest.raises(Exception, match="room name 'A' is used twice"):
+        run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "a", "name": "A", "cords": SQUARE}, {"id": "b", "name": "A", "cords": SQUARE}])])))
