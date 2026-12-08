@@ -46,6 +46,7 @@ STORAGE_KEY_RUNTIME = "sextant_runtime"              # -> each thing's elections
 # sextant.reload_code imports this module again, while the HTTP save view it
 # cannot replace still holds the first module's lock.
 LAYOUT_LOCK = vars(sys.modules[__name__.partition(".")[0]]).setdefault("_sextant_layout_lock", asyncio.Lock())
+LAYOUT_CHANGED_EVENT = "sextant_layout_changed"
 # Held across each load-edit-save of the truth marks and of the KPI baselines.
 TRUTH_LOCK = asyncio.Lock()
 KPI_LOCK = asyncio.Lock()
@@ -256,7 +257,7 @@ async def _load_layout_locked(hass):
     return _bucket(hass)["layout"]
 
 
-async def save_layout(hass, data) -> list:
+async def save_layout(hass, data, source: str = "sextant") -> list:
     """Persist the layout dict atomically, THEN refresh the cache.
 
     Uses ``async_save`` (immediate atomic write), never ``async_delay_save`` —
@@ -270,6 +271,10 @@ async def save_layout(hass, data) -> list:
     save destroys (see ``snapshots.degraded``), empty in the normal case; the
     save still goes through, because refusing it would be guessing at what the
     person meant, and the snapshot means nothing is lost either way.
+
+    A save that changes a floor's drawing fires ``sextant_layout_changed``
+    with the floors, the new version and `source` (who saved: "sextant", or
+    the integration an import came from, so it can skip its own echo).
     """
     from .snapshots import degraded, take  # noqa: PLC0415 - keeps storage importable on its own
 
@@ -281,6 +286,11 @@ async def save_layout(hass, data) -> list:
     await _layout_store(hass).async_save(data)
     _bucket(hass)["layout"] = data
     _bump_layout_version(hass)
+    from .layout_import import changed_floors  # noqa: PLC0415
+
+    if floors := changed_floors(before, data):
+        hass.bus.async_fire(LAYOUT_CHANGED_EVENT, {
+            "floors": floors, "version": get_layout_version(hass), "source": source})
     return losses
 
 

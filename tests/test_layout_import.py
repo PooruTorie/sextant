@@ -1,0 +1,147 @@
+"""sextant.import_layout: floors, rooms, pins and proxies from another integration."""
+import asyncio
+import copy
+import types
+from pathlib import Path
+
+import pytest
+
+import sextant
+from sextant import layout_import
+from sextant import storage as st
+
+from conftest import make_hass
+
+SQUARE = [{"x": 0, "y": 0}, {"x": 400, "y": 0}, {"x": 400, "y": 400}, {"x": 0, "y": 400}]
+MAC = "AA:BB:CC:DD:EE:01"
+
+
+def run(coro):
+    return asyncio.new_event_loop().run_until_complete(coro)
+
+
+class _Call:
+    def __init__(self, **data):
+        self.data = {"dry_run": False, **data}
+
+
+def _hass(tmp_path, monkeypatch, layout=None):
+    hass = make_hass(tmp_path)
+    hass.data["sextant"] = {}
+    hass.states = types.SimpleNamespace(async_all=lambda domain=None: [], get=lambda e: None)
+    run(st.save_layout(hass, layout or {"floor": [], "tuning": {}}))
+    hass.events.clear()
+    monkeypatch.setattr(sextant.bermuda_source, "async_get_scanner_directory",
+                        lambda _h: {MAC.lower(): {"slug": "kitchen_proxy"}})
+    handlers = {}
+    hass.services = types.SimpleNamespace(async_register=lambda domain, name, handler, schema=None, **_kw: handlers.__setitem__(name, handler))
+    sextant._register_calibration_services(hass)
+    return hass, handlers["import_layout"]
+
+
+def _floor(**kw):
+    return {"id": "df1", "name": "Ground", "floor_id": "ground_floor", "scale": 100.0,
+            "rooms": [{"id": "r1", "name": "Kitchen", "area_id": "kitchen", "cords": SQUARE}],
+            "pins": [{"id": "p1", "name": "NW corner", "x": 0, "y": 0}],
+            "proxies": [{"address": MAC, "x": 200, "y": 200, "height": 1.5}], **kw}
+
+
+def _ground(hass):
+    return next(f for f in st.get_layout(hass)["floor"] if f["name"] == "Ground")
+
+
+def test_creates_a_floor_marks_everything_and_fires_the_event(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    out = run(imp(_Call(source="df", floors=[_floor()])))
+    f = _ground(hass)
+    assert out["floors"][0]["created"] and f["floor_id"] == "ground_floor" and f["source"] == {"integration": "df", "id": "df1"}
+    room, pin, rx = f["zones"][0], f["pins"][0], f["receivers"][0]
+    assert room["entity_id"] == "Kitchen" and room["area_id"] == "kitchen" and room["zone_id"].startswith("zone_")
+    assert room["source"]["id"] == "r1" and pin["source"]["id"] == "p1" and pin["pin_id"].startswith("pin_")
+    assert rx == {"entity_id": "kitchen_proxy", "cords": {"x": 200.0, "y": 200.0}, "type": "receiver",
+                  "address": MAC.lower(), "height": 1.5, "source": {"integration": "df", "id": MAC.lower()}}
+    assert hass.events == [("sextant_layout_changed", {"floors": ["Ground"], "version": out["version"], "source": "df"})]
+
+
+def test_reimport_updates_removes_its_own_and_reports_orphans(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    zone_id = _ground(hass)["zones"][0]["zone_id"]
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["subzones"] = [{"sub_zone_id": "s1", "entity_id": "Stool", "parent": zone_id, "poly": True,
+                                       "cords": [{"x": 10, "y": 10}, {"x": 50, "y": 10}, {"x": 50, "y": 50}]}]
+    run(st.save_layout(hass, layout))
+    # Proxy nudged 1 cm: kept where it was. Room gone: removed, its spot reported.
+    out = run(imp(_Call(source="df", floors=[_floor(rooms=[], proxies=[{"address": MAC, "x": 201, "y": 200}])])))
+    entry = out["floors"][0]
+    assert entry["rooms"]["removed"] == ["Kitchen"] and out["orphaned_spots"] == ["Stool"]
+    assert entry["proxies"]["updated"] == [] and _ground(hass)["receivers"][0]["cords"] == {"x": 200.0, "y": 200.0}
+    out = run(imp(_Call(source="df", floors=[_floor(proxies=[{"address": MAC, "x": 260, "y": 200}])])))
+    assert out["floors"][0]["proxies"]["updated"] == [MAC.lower()]
+    assert _ground(hass)["receivers"][0]["cords"] == {"x": 260.0, "y": 200.0}
+    out = run(imp(_Call(source="df", floors=[_floor(proxies=[])])))
+    assert out["floors"][0]["proxies"]["removed"] == [MAC.lower()] and _ground(hass)["receivers"] == []
+    # A list left out is not touched.
+    run(imp(_Call(source="df", floors=[{"id": "df1", "level": 2}])))
+    assert _ground(hass)["level"] == 2 and len(_ground(hass)["zones"]) == 1
+
+
+def test_sextant_items_need_adopt(tmp_path, monkeypatch):
+    mine = {"name": "Ground Floor", "floor_id": "ground_floor", "scale": 50.0, "subzones": [], "pins": [],
+            "zones": [{"zone_id": "z0", "entity_id": "Kitchen", "area_id": "kitchen", "poly": True, "cords": SQUARE}],
+            "receivers": [{"entity_id": "kitchen_proxy", "address": MAC.lower(), "cords": {"x": 5, "y": 5}, "correction": 1.2}]}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    before = copy.deepcopy(st.get_layout(hass))
+    out = run(imp(_Call(source="df", floors=[_floor()])))
+    assert "adopt" in out["floors"][0]["skipped"] and st.get_layout(hass) == before and hass.events == []
+    out = run(imp(_Call(source="df", floors=[_floor(adopt=True)])))
+    f = st.get_layout(hass)["floor"][0]
+    assert out["floors"][0]["name_kept"] == "Ground Floor" and f["scale"] == 100.0
+    assert f["zones"][0]["zone_id"] == "z0" and f["zones"][0]["source"]["id"] == "r1"
+    assert f["receivers"][0]["cords"] == {"x": 200.0, "y": 200.0} and f["receivers"][0]["source"]["integration"] == "df"
+
+
+def test_a_sextant_room_on_an_imported_floor_is_left_alone(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor(rooms=[])])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["zones"] = [{"zone_id": "z9", "entity_id": "Pantry", "area_id": "kitchen", "poly": True, "cords": SQUARE}]
+    run(st.save_layout(hass, layout))
+    out = run(imp(_Call(source="df", floors=[_floor()])))
+    assert out["floors"][0]["rooms"]["skipped"][0]["id"] == "r1"
+    assert [z["entity_id"] for z in _ground(hass)["zones"]] == ["Pantry"]
+
+
+def test_dry_run_saves_nothing(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    out = run(imp(_Call(source="df", floors=[_floor()], dry_run=True)))
+    assert out["dry_run"] and out["floors"][0]["created"] and st.get_layout(hass)["floor"] == [] and hass.events == []
+
+
+def test_image_is_copied_from_local_and_replaces_the_old_map(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    www = tmp_path / "www" / "df"
+    www.mkdir(parents=True)
+    (www / "ground.png").write_bytes(b"png")
+    maps = Path(st.maps_dir(hass))
+    maps.mkdir(parents=True, exist_ok=True)
+    (maps / "Ground.jpg").write_bytes(b"old")
+    (maps / "Basement.png").write_bytes(b"keep")
+    out = run(imp(_Call(source="df", floors=[_floor(image="/local/df/ground.png")])))
+    assert out["images"] == ["Ground"]
+    assert sorted(p.name for p in maps.iterdir()) == ["Basement.png", "Ground.png"] and (maps / "Ground.png").read_bytes() == b"png"
+    (tmp_path / "secret.png").write_bytes(b"x")
+    for bad in ("/local/../secret.png", "/config/secret.png", "/local/df/missing.png"):
+        with pytest.raises(Exception, match="must be an image file under /local/"):
+            run(imp(_Call(source="df", floors=[_floor(image=bad)])))
+
+
+def test_changed_floors_ignores_calibration():
+    a = {"floor": [{"name": "F", "receivers": [{"entity_id": "r", "correction": 1.0}], "calibration": {"x": 1}}]}
+    b = copy.deepcopy(a)
+    b["floor"][0]["receivers"][0]["correction"] = 1.3
+    b["floor"][0]["calibration"] = {"x": 2}
+    assert layout_import.changed_floors(a, b) == []
+    b["floor"][0]["receivers"][0]["cords"] = {"x": 1, "y": 1}
+    b["floor"].append({"name": "G"})
+    assert layout_import.changed_floors(a, b) == ["F", "G"]

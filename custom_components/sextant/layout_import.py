@@ -1,0 +1,242 @@
+"""Floors, rooms, anchors and proxies from another integration (sextant.import_layout).
+
+Another integration that already has the house drawn (Device Floorplan was the
+first) sends it here instead of the user drawing it twice. Everything the
+import creates carries a marker, ``"source": {"integration": ..., "id": ...}``,
+so the next import updates or removes its own items and never anything drawn
+in Sextant.
+
+What is matched to what:
+
+- a floor by its marker, else by HA ``floor_id``, else by name;
+- a room by its marker, else by HA ``area_id``;
+- a proxy by its MAC (unique in the whole layout), on whichever floor it is;
+- a pin (an anchor shared between floors) by its marker, else by name.
+
+An item that matches but is not the importer's own is left alone and reported
+as skipped, unless the floor is sent with ``adopt: true``: then it is updated
+and becomes the importer's. A floor that exists in Sextant and is not the
+importer's is only touched with ``adopt``, since its plan image and every
+coordinate on it are in Sextant's frame, not the importer's.
+
+A list that is sent is the importer's whole list for that floor: its own items
+missing from it are removed. A list that is not sent is not touched. Floors are
+never removed here.
+
+Coordinates are plan pixels at the floor's ``scale`` (pixels per metre), as
+everywhere else in the layout. Pure: no Home Assistant imports.
+"""
+from __future__ import annotations
+
+import math
+import random
+import time
+
+# A proxy moved less than this keeps its stored position: rounding on the
+# importer's side would otherwise mark its calibration stale on every import.
+PROXY_MOVE_M = 0.02
+FLOOR_KEYS = ("floor_id", "level", "elevation", "scale")
+
+
+def _uid(prefix: str) -> str:
+    """The editor's id shape (sextant-edit.js uid)."""
+    return f"{prefix}_{int(time.time() * 1000)}_{''.join(random.choices('abcdefghijklmnopqrstuvwxyz0123456789', k=6))}"
+
+
+def _mine(item, source) -> bool:
+    marker = item.get("source") if isinstance(item, dict) else None
+    return isinstance(marker, dict) and marker.get("integration") == source
+
+
+def _marker(item, source):
+    return item.get("source", {}).get("id") if _mine(item, source) else None
+
+
+def _mac(value) -> str:
+    return str(value or "").strip().lower()
+
+
+def _section(report, kind):
+    return report.setdefault(kind, {"created": [], "updated": [], "removed": [], "skipped": []})
+
+
+def _find_floor(floors, source, incoming):
+    by_marker = [f for f in floors if _marker(f, source) == incoming["id"]]
+    if by_marker:
+        return by_marker[0]
+    if incoming.get("floor_id"):
+        hit = next((f for f in floors if f.get("floor_id") == incoming["floor_id"]), None)
+        if hit is not None:
+            return hit
+    name = str(incoming.get("name") or "").strip().lower()
+    return next((f for f in floors if name and str(f.get("name", "")).strip().lower() == name), None)
+
+
+def _rooms(floor, rooms, source, adopt, report):
+    out = _section(report, "rooms")
+    zones = floor.setdefault("zones", [])
+    wanted = set()
+    for room in rooms:
+        wanted.add(room["id"])
+        hit = next((z for z in zones if _marker(z, source) == room["id"]), None)
+        if hit is None and room.get("area_id"):
+            hit = next((z for z in zones if not z.get("no_go") and z.get("area_id") == room["area_id"]), None)
+            if hit is not None and not _mine(hit, source) and not adopt:
+                out["skipped"].append({"id": room["id"], "name": room["name"],
+                                       "reason": f"room {hit.get('entity_id')!r} has this area in Sextant"})
+                continue
+        cords = [{"x": float(p["x"]), "y": float(p["y"])} for p in room["cords"]]
+        if hit is None:
+            zones.append({"zone_id": _uid("zone"), "entity_id": room["name"], "poly": True, "cords": cords,
+                          "type": "zone", **({"area_id": room["area_id"]} if room.get("area_id") else {}),
+                          "source": {"integration": source, "id": room["id"]}})
+            out["created"].append(room["name"])
+            continue
+        new = {"entity_id": room["name"], "cords": cords, "poly": True,
+               "source": {"integration": source, "id": room["id"]}}
+        if room.get("area_id"):
+            new["area_id"] = room["area_id"]
+        if any(hit.get(k) != v for k, v in new.items()):
+            hit.update(new)
+            out["updated"].append(room["name"])
+    gone = [z for z in zones if _mine(z, source) and _marker(z, source) not in wanted]
+    for z in gone:
+        zones.remove(z)
+        out["removed"].append(z.get("entity_id"))
+    return {z.get("zone_id") for z in gone}
+
+
+def _pins(floor, pins, source, adopt, report):
+    out = _section(report, "pins")
+    have = floor.setdefault("pins", [])
+    wanted = set()
+    for pin in pins:
+        wanted.add(pin["id"])
+        hit = next((p for p in have if _marker(p, source) == pin["id"]), None)
+        if hit is None:
+            hit = next((p for p in have if p.get("name") == pin["name"]), None)
+            if hit is not None and not _mine(hit, source) and not adopt:
+                out["skipped"].append({"id": pin["id"], "name": pin["name"], "reason": "a Sextant pin has this name"})
+                continue
+        new = {"name": pin["name"], "cords": {"x": float(pin["x"]), "y": float(pin["y"])},
+               "source": {"integration": source, "id": pin["id"]}}
+        if hit is None:
+            have.append({"pin_id": _uid("pin"), **new})
+            out["created"].append(pin["name"])
+        elif any(hit.get(k) != v for k, v in new.items()):
+            hit.update(new)
+            out["updated"].append(pin["name"])
+    for p in [p for p in have if _mine(p, source) and _marker(p, source) not in wanted]:
+        have.remove(p)
+        out["removed"].append(p.get("name"))
+
+
+def _proxies(floor, proxies, all_floors, source, adopt, scanners, incoming_macs, report):
+    out = _section(report, "proxies")
+    receivers = floor.setdefault("receivers", [])
+    scale = float(floor.get("scale") or 0) or None
+    for proxy in proxies:
+        mac = _mac(proxy["address"])
+        home, hit = next(((f, r) for f in all_floors for r in f.get("receivers") or []
+                          if _mac(r.get("address")) == mac), (None, None))
+        if hit is not None and not _mine(hit, source) and not adopt:
+            out["skipped"].append({"address": mac, "reason": f"placed in Sextant on {home.get('name')}"})
+            continue
+        cords = {"x": float(proxy["x"]), "y": float(proxy["y"])}
+        if hit is None:
+            slug = (scanners or {}).get(mac, {}).get("slug") or mac.replace(":", "_")
+            hit = {"entity_id": slug, "cords": cords, "type": "receiver", "address": mac}
+            receivers.append(hit)
+            out["created"].append(mac)
+        else:
+            changed = False
+            if home is not floor:
+                home["receivers"].remove(hit)
+                receivers.append(hit)
+                hit.pop("correction", None)   # a correction belongs to where it was fitted
+                changed = True
+            old = hit.get("cords") or {}
+            moved = not isinstance(old.get("x"), (int, float)) or not isinstance(old.get("y"), (int, float)) \
+                or scale is None or math.hypot(old["x"] - cords["x"], old["y"] - cords["y"]) / scale >= PROXY_MOVE_M
+            if moved:
+                hit["cords"] = cords
+                changed = True
+            if changed:
+                out["updated"].append(mac)
+        if proxy.get("height") is not None and hit.get("height") != proxy["height"]:
+            hit["height"] = float(proxy["height"])
+            if mac not in out["updated"] and mac not in out["created"]:
+                out["updated"].append(mac)
+        hit["source"] = {"integration": source, "id": mac}
+    for r in [r for r in receivers if _mine(r, source) and _mac(r.get("address")) not in incoming_macs]:
+        receivers.remove(r)
+        out["removed"].append(_mac(r.get("address")))
+
+
+def apply(layout: dict, source: str, floors: list, scanners: dict | None = None) -> dict:
+    """Apply an import to `layout` in place. Returns the report.
+
+    ``report["floors"]`` has, per floor sent, what was created, updated,
+    removed and skipped (with why); ``report["orphaned_spots"]`` names the
+    spots whose room the import removed; ``report["images"]`` lists
+    ``(floor name, image path)`` for the caller to copy, which is file work
+    this module does not do.
+    """
+    have = layout.setdefault("floor", [])
+    report = {"floors": [], "orphaned_spots": [], "images": []}
+    incoming_macs = {_mac(p["address"]) for f in floors for p in f.get("proxies") or []}
+    for incoming in floors:
+        adopt = bool(incoming.get("adopt"))
+        entry = {"id": incoming["id"]}
+        report["floors"].append(entry)
+        floor = _find_floor(have, source, incoming)
+        if floor is None:
+            if not incoming.get("name") or not incoming.get("scale"):
+                entry["skipped"] = "a new floor needs a name and a scale"
+                continue
+            floor = {"name": incoming["name"], "receivers": [], "zones": [], "subzones": [], "pins": []}
+            have.append(floor)
+            entry["created"] = True
+        elif not _mine(floor, source) and not adopt:
+            entry["floor"] = floor["name"]
+            entry["skipped"] = "this floor was drawn in Sextant; send adopt: true to take it over"
+            continue
+        floor["source"] = {"integration": source, "id": incoming["id"]}
+        entry["floor"] = floor["name"]
+        if incoming.get("name") and incoming["name"] != floor["name"]:
+            entry["name_kept"] = floor["name"]   # renaming would orphan its map and every place named by it
+        for key in FLOOR_KEYS:
+            if incoming.get(key) is not None:
+                floor[key] = incoming[key]
+        if incoming.get("image"):
+            report["images"].append((floor["name"], incoming["image"]))
+        if incoming.get("rooms") is not None:
+            removed = _rooms(floor, incoming["rooms"], source, adopt, entry)
+            report["orphaned_spots"] += [s.get("entity_id") for s in floor.get("subzones") or []
+                                         if s.get("parent") in removed]
+        if incoming.get("pins") is not None:
+            _pins(floor, incoming["pins"], source, adopt, entry)
+        if incoming.get("proxies") is not None:
+            _proxies(floor, incoming["proxies"], have, source, adopt, scanners, incoming_macs, entry)
+    return report
+
+
+def changed_floors(before, after) -> list:
+    """Names of the floors that differ, ignoring what calibration writes.
+
+    What ``sextant_layout_changed`` reports: a floor added, removed or edited.
+    Corrections and calibration state change on their own every few minutes
+    and say nothing about the drawing, so they do not count.
+    """
+    def drawn(layout):
+        out = {}
+        for f in (layout.get("floor") or []) if isinstance(layout, dict) else []:
+            if not isinstance(f, dict):
+                continue
+            g = {k: v for k, v in f.items() if k != "calibration"}
+            g["receivers"] = [{k: v for k, v in r.items() if k not in ("correction", "calibration")}
+                              if isinstance(r, dict) else r for r in f.get("receivers") or []]
+            out[str(f.get("name"))] = g
+        return out
+    a, b = drawn(before), drawn(after)
+    return sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))

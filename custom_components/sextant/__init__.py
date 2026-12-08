@@ -37,6 +37,7 @@ import math
 import os
 import json
 import re
+import shutil
 import difflib
 import shapely
 from shapely.geometry import Point, Polygon
@@ -353,6 +354,43 @@ def _map_taken(maps_path, filename):
     """A map is already there for this name, under any extension."""
     key = _map_key(filename)
     return any(p.is_file() and _map_key(p.name) == key for p in Path(maps_path).iterdir())
+
+
+def _import_image_source(hass, image):
+    """The file behind an import's ``/local/...`` image, or None.
+
+    Only a plain image under www/ (what /local/ serves), resolved so a
+    ``..`` or a symlink cannot reach out of it, and no bigger than an upload.
+    """
+    if not isinstance(image, str) or not image.startswith("/local/"):
+        return None
+    base = Path(hass.config.path("www")).resolve()
+    target = (base / image[len("/local/"):].split("?")[0]).resolve()
+    if not target.is_relative_to(base) or target.suffix.lower() not in _ALLOWED_MAP_EXTS:
+        return None
+    try:
+        if not target.is_file() or target.stat().st_size > MAX_MAP_UPLOAD_BYTES:
+            return None
+    except OSError:
+        return None
+    return target
+
+
+def _install_floor_image(maps_path, floor_name, src):
+    """Copy an imported plan in as ``<floor name><ext>``, replacing the floor's old one.
+
+    The pages find a floor's plan by its name (mapUrlFor), so any other
+    file that would match this floor goes, or it could be picked instead.
+    """
+    target = _safe_maps_child(maps_path, f"{floor_name}{src.suffix.lower()}", _ALLOWED_MAP_EXTS)
+    if target is None:
+        raise HomeAssistantError(f"Not saved: {floor_name!r} cannot be a map file name")
+    Path(maps_path).mkdir(parents=True, exist_ok=True)
+    key = _map_key(floor_name)
+    for old in Path(maps_path).iterdir():
+        if old.is_file() and old.name != target.name and old.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(old.name) == key:
+            old.unlink()
+    shutil.copyfile(src, target)
 
 
 def _safe_maps_child(maps_path, raw_name, allowed_exts=None):
@@ -9686,6 +9724,85 @@ def _register_calibration_services(hass) -> None:
                      call.data.get("item"), changed)
         return {"changed": changed, "version": get_layout_version(hass), "confined": confined, "lost": lost}
 
+    async def _import_layout(call: ServiceCall) -> dict:
+        """Create or update floors from another integration (layout_import.py).
+
+        Same checks, room clipping and snapshot as an editor save, under the
+        same lock. A dry run reports what would happen and changes nothing.
+        """
+        from . import layout_import  # noqa: PLC0415
+        from . import ws as ws_module  # noqa: PLC0415
+
+        source, dry = call.data["source"], call.data["dry_run"]
+        scanners = bermuda_source.async_get_scanner_directory(hass) or {}
+        async with LAYOUT_LOCK:
+            data = get_layout_for_edit(hass)
+            if not isinstance(data, dict):
+                data = {"floor": []}
+            report = layout_import.apply(data, source, call.data["floors"], scanners)
+            images = report.pop("images")
+            if (problem := layout_check.layout_problem(data)) is not None:
+                raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
+            sources = []
+            for floor_name, image in images:
+                src = await hass.async_add_executor_job(_import_image_source, hass, image)
+                if src is None:
+                    raise HomeAssistantError(f"Not saved: image {image!r} must be an image file under /local/ of at most {MAX_MAP_UPLOAD_BYTES // 2**20} MB")
+                sources.append((floor_name, src))
+            report["confined"] = await hass.async_add_executor_job(ws_module._confine_spots, data)
+            report["lost"] = []
+            if not dry:
+                for floor_name, src in sources:
+                    await hass.async_add_executor_job(_install_floor_image, maps_dir(hass), floor_name, src)
+                report["lost"] = await save_layout(hass, data, source=source)
+        if not dry:
+            try:
+                refresh_receivers_from_coords(hass, data)
+            except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
+                _LOGGER.debug("refresh_receivers_from_coords: %s", e)
+        report["images"] = [name for name, _src in sources]
+        report["version"] = get_layout_version(hass)
+        report["dry_run"] = dry
+        _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])
+        return report
+
+    _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
+           vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}
+    _id = vol.All(cv.string, vol.Length(min=1, max=128))
+    async_register_admin_service(hass,
+        DOMAIN, "import_layout", _import_layout,
+        schema=vol.Schema({
+            vol.Required("source"): vol.All(cv.string, vol.Match(r"^[a-z0-9_]{1,64}$")),
+            vol.Optional("dry_run", default=False): cv.boolean,
+            vol.Required("floors"): vol.All([vol.Schema({
+                vol.Required("id"): _id,
+                vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
+                vol.Optional("floor_id"): cv.string,
+                vol.Optional("level"): vol.Coerce(int),
+                vol.Optional("elevation"): vol.All(vol.Coerce(float), vol.Range(min=-50, max=200)),
+                vol.Optional("scale"): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=10000)),
+                vol.Optional("image"): cv.string,
+                vol.Optional("adopt", default=False): cv.boolean,
+                vol.Optional("rooms"): vol.All([vol.Schema({
+                    vol.Required("id"): _id,
+                    vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
+                    vol.Optional("area_id"): cv.string,
+                    vol.Required("cords"): vol.All([vol.Schema(_xy)], vol.Length(min=3, max=layout_check.MAX_VERTICES)),
+                })], vol.Length(max=layout_check.MAX_ITEMS_PER_LIST)),
+                vol.Optional("pins"): vol.All([vol.Schema({
+                    vol.Required("id"): _id,
+                    vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
+                    **_xy,
+                })], vol.Length(max=layout_check.MAX_ITEMS_PER_LIST)),
+                vol.Optional("proxies"): vol.All([vol.Schema({
+                    vol.Required("address"): vol.All(cv.string, vol.Match(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")),
+                    vol.Optional("height"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+                    **_xy,
+                })], vol.Length(max=layout_check.MAX_ITEMS_PER_LIST)),
+            })], vol.Length(min=1, max=layout_check.MAX_FLOORS)),
+        }),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     async_register_admin_service(hass,
         DOMAIN, "update_layout", _update_layout,
         schema=vol.Schema({
