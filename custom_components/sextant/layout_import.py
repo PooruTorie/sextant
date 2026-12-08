@@ -130,6 +130,7 @@ def _rooms(floor, rooms, source, adopt, report):
     wanted, claimed = {r["id"] for r in rooms}, set()
     # Occupancy knows a room by floor and name: never two rooms of one name.
     theirs = {z.get("entity_id") for z in zones if not _mine(z, source) and not z.get("no_go")}
+    their_areas = {z.get("area_id"): z for z in zones if not _mine(z, source) and not z.get("no_go") and z.get("area_id")}
     for room in rooms:
         hit = next((z for z in zones if _marker(z, source) == room["id"]), None)
         if hit is None and room.get("area_id"):
@@ -139,6 +140,9 @@ def _rooms(floor, rooms, source, adopt, report):
                 out["skipped"].append({"id": room["id"], "name": room["name"],
                                        "reason": f"room {hit.get('entity_id')!r} has this area in Sextant"})
                 continue
+        if room.get("area_id") and their_areas.get(room["area_id"], hit) is not hit:
+            out["skipped"].append({"id": room["id"], "name": room["name"], "reason": "a Sextant room has this area"})
+            continue
         if room["name"] in theirs and (hit is None or hit.get("entity_id") != room["name"]):
             out["skipped"].append({"id": room["id"], "name": room["name"], "reason": "a Sextant room has this name"})
             continue

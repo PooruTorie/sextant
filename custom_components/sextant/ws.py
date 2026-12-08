@@ -292,6 +292,10 @@ def merge_editor_layout(current, incoming):
                 floor.pop(owned, None)
                 if isinstance(old.get(owned), dict):
                     floor[owned] = old[owned]
+            # The plan revision an import stamps (layout_import): not the editor's either.
+            floor.pop("map_sha", None)
+            if isinstance(old.get("map_sha"), str):
+                floor["map_sha"] = old["map_sha"]
             corrections = {str(r.get("entity_id")): r.get("correction") for r in old.get("receivers", []) if isinstance(r, dict)}
             receivers = []
             for r in floor.get("receivers", []):

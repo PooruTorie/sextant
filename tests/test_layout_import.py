@@ -383,3 +383,18 @@ def test_a_room_sent_without_an_area_loses_its_link(tmp_path, monkeypatch):
     run(imp(_Call(source="df", floors=[_floor()])))
     out = run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "r1", "name": "Kitchen", "area_id": "", "cords": SQUARE}])])))
     assert out["floors"][0]["rooms"]["updated"] == ["Kitchen"] and "area_id" not in _ground(hass)["zones"][0]
+
+
+def test_an_own_room_cannot_take_a_sextant_rooms_area_and_editor_saves_keep_map_sha(tmp_path, monkeypatch):
+    from sextant.ws import merge_editor_layout
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["zones"].append({"zone_id": "z9", "entity_id": "Pantry", "area_id": "pantry", "poly": True, "cords": SQUARE})
+    layout["floor"][0]["map_sha"] = "new"
+    run(st.save_layout(hass, layout))
+    out = run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "r1", "name": "Kitchen", "area_id": "pantry", "cords": SQUARE}])])))
+    assert out["floors"][0]["rooms"]["skipped"][0]["reason"] == "a Sextant room has this area"
+    stale = copy.deepcopy(layout)
+    stale["floor"][0]["map_sha"] = "old"
+    assert merge_editor_layout(st.get_layout(hass), stale)["floor"][0]["map_sha"] == "new"
