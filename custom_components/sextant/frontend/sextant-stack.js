@@ -166,7 +166,7 @@ class SextantStack extends LitElement {
 
   /** The floor's plan image, fetched with the user's session once and kept. */
   _image(floorName) {
-    const url = mapUrlFor(floorName, this.data?.maps);
+    const url = mapUrlFor(floorName, this.data?.maps, (this.data?.layout?.floor || []).find((f) => f.name === floorName)?.map_sha);
     if (!url) { this._images.delete(floorName); this._planCache?.delete(floorName); return null; }
     let img = this._images.get(floorName);
     // A fetch that failed is tried again, but not on every frame.

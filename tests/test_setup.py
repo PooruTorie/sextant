@@ -51,7 +51,8 @@ def _full_hass(tmp_path, entry):
     hass.http = types.SimpleNamespace(views=[], register_view=lambda v: hass.http.views.append(v))
     hass.services = types.SimpleNamespace(registered=[], async_register=lambda domain, name, *a, **k: hass.services.registered.append((domain, name)))
     hass.bus = types.SimpleNamespace(listeners=[], async_listen_once=lambda event, cb: hass.bus.listeners.append(event),
-                                     async_listen=lambda event, cb: (hass.bus.listeners.append(event) or (lambda: None)))
+                                     async_listen=lambda event, cb: (hass.bus.listeners.append(event) or (lambda: None)),
+                                     async_fire=lambda event, data=None: None)
     hass.tasks = []
     hass.async_create_task = lambda coro: (hass.tasks.append(_Task(coro)) or hass.tasks[-1])
 

@@ -111,6 +111,24 @@
         }
       }
     },
+    "import_layout": {
+      "name": "Import a layout",
+      "description": "Create or update floors, rooms, anchor pins and proxies from another integration that already has the house drawn. Everything it creates is marked with source, so the next import updates or removes only its own items and never what was drawn in Sextant. Floors are matched by HA floor_id or name, rooms by area_id, proxies by MAC, pins by name. A floor drawn in Sextant is only changed when sent with adopt: true. A list that is sent replaces the source's own items in it; a list left out is not touched. Coordinates are plan pixels at the floor's scale (pixels per metre). Returns what was created, updated, removed and skipped per floor, the spots that were clipped or lost their room, and the new layout version. Fires sextant_layout_changed.",
+      "fields": {
+        "source": {
+          "name": "Source",
+          "description": "Who is importing, as a lower-case slug (for example device_floorplan). Stored on every item the import creates."
+        },
+        "floors": {
+          "name": "Floors",
+          "description": "One entry per floor - id (the source's own), name, floor_id, level, elevation (m), scale (px per m), image (a /local/ path, copied in as the floor's plan), adopt, and the lists rooms (id, name, area_id, cords), pins (id, name, x, y) and proxies (address, x, y, height)."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Report what the import would do without saving anything."
+        }
+      }
+    },
     "set_receiver_heights": {
       "name": "Set proxy mount heights",
       "description": "Record how high each proxy is mounted, in metres above the floor. Calibration uses these to make the probe-to-probe truth distances 3D; with them unset, a real height difference between two proxies is charged to their radios as bias, which can make a solve worse rather than better. Applied only to pairs where BOTH proxies have a height.",

@@ -132,6 +132,36 @@ update_layout:
       selector:
         object:
 
+import_layout:
+  name: Import a layout
+  description: >-
+    Create or update floors, rooms, anchor pins and proxies from another integration that already has the house drawn. Everything it creates is marked with source, so the next import updates or removes only its own items and never what was drawn in Sextant. Floors are matched by HA floor_id or name, rooms by area_id, proxies by MAC, pins by name. A floor drawn in Sextant is only changed when sent with adopt: true. A list that is sent replaces the source's own items in it; a list left out is not touched. Coordinates are plan pixels at the floor's scale (pixels per metre). Returns what was created, updated, removed and skipped per floor, the spots that were clipped or lost their room, and the new layout version. Fires sextant_layout_changed.
+  fields:
+    source:
+      name: Source
+      description: Who is importing, as a lower-case slug (for example device_floorplan). Stored on every item the import creates.
+      required: true
+      example: device_floorplan
+      selector:
+        text:
+    floors:
+      name: Floors
+      description: >-
+        One entry per floor - id (the source's own), name, floor_id, level,
+        elevation (m), scale (px per m), image (a /local/ path, copied in as
+        the floor's plan), adopt, and the lists rooms (id, name, area_id,
+        cords), pins (id, name, x, y) and proxies (address, x, y, height).
+      required: true
+      selector:
+        object:
+    dry_run:
+      name: Dry run
+      description: Report what the import would do without saving anything.
+      required: false
+      default: false
+      selector:
+        boolean:
+
 set_receiver_heights:
   name: Set proxy mount heights
   description: >-
