@@ -99,6 +99,15 @@ def check(floors) -> str | None:
     return None
 
 
+def _unique(names, kind, floor):
+    """Refuse a result with two items of one name (occupancy and pin pairing go by name)."""
+    seen = set()
+    for n in names:
+        if n in seen:
+            raise ValueError(f"{kind} on {floor.get('name')!r} would have two named {n!r}; rename one first")
+        seen.add(n)
+
+
 def _section(report, kind):
     return report.setdefault(kind, {"created": [], "updated": [], "removed": [], "skipped": []})
 
@@ -153,6 +162,7 @@ def _rooms(floor, rooms, source, adopt, report):
     for z in gone:
         zones.remove(z)
         out["removed"].append(z.get("entity_id"))
+    _unique([z.get("entity_id") for z in zones if not z.get("no_go")], "rooms", floor)
     return {z.get("zone_id") for z in gone}
 
 
@@ -185,6 +195,7 @@ def _pins(floor, pins, source, adopt, report):
     for p in [p for p in have if _mine(p, source) and _marker(p, source) not in wanted]:
         have.remove(p)
         out["removed"].append(p.get("name"))
+    _unique([str(p.get("name") or "").strip() for p in have], "pins", floor)
 
 
 def _proxies(floor, proxies, placed, source, adopt, scanners, incoming_macs, report):
@@ -225,7 +236,10 @@ def _proxies(floor, proxies, placed, source, adopt, scanners, incoming_macs, rep
             hit["height"] = float(proxy["height"])
             if mac not in out["updated"] and mac not in out["created"]:
                 out["updated"].append(mac)
-        hit["source"] = {"integration": source, "id": mac}
+        if hit.get("source") != {"integration": source, "id": mac}:
+            hit["source"] = {"integration": source, "id": mac}
+            if mac not in out["updated"] and mac not in out["created"]:
+                out["updated"].append(mac)
     for r in [r for r in receivers if _mine(r, source) and _mac(r.get("address")) not in incoming_macs]:
         receivers.remove(r)
         placed.pop(_mac(r.get("address")), None)
@@ -258,12 +272,12 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
                      **({"floor_id": incoming["floor_id"]} if incoming.get("floor_id") else {})}
             have.append(floor)
             entry["created"] = True
+        elif id(floor) in claimed:
+            raise ValueError(f"two floors sent match {floor['name']!r}")
         elif not _mine(floor, source) and not adopt:
             entry["floor"] = floor["name"]
             entry["skipped"] = "this floor was drawn in Sextant; send adopt: true to take it over"
             continue
-        if id(floor) in claimed:
-            raise ValueError(f"two floors sent match {floor['name']!r}")
         if incoming.get("floor_id") and any(f is not floor and f.get("floor_id") == incoming["floor_id"] for f in have):
             raise ValueError(f"HA floor {incoming['floor_id']!r} is already linked to another Sextant floor")
         claimed.add(id(floor))

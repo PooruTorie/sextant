@@ -40,6 +40,9 @@ def _hass(tmp_path, monkeypatch, layout=None):
 
 
 def _floor(**kw):
+    if kw.get("rooms", 0) is None:
+        kw.pop("rooms")
+        return {k: v for k, v in _floor(**kw).items() if k != "rooms"}
     return {"id": "df1", "name": "Ground", "floor_id": "ground_floor", "scale": 100.0,
             "rooms": [{"id": "r1", "name": "Kitchen", "area_id": "kitchen", "cords": SQUARE}],
             "pins": [{"id": "p1", "name": "NW corner", "x": 0, "y": 0}],
@@ -342,3 +345,24 @@ def test_room_and_pin_names_stay_unique(tmp_path, monkeypatch):
     assert sorted(z["entity_id"] for z in _ground(hass)["zones"]) == ["Kitchen", "Pantry"]
     with pytest.raises(Exception, match="room name 'A' is used twice"):
         run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "a", "name": "A", "cords": SQUARE}, {"id": "b", "name": "A", "cords": SQUARE}])])))
+
+
+def test_round_six_edges(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    with pytest.raises(Exception, match="two floors sent match 'New'"):
+        run(imp(_Call(source="df", floors=[_floor(id="a", name="New", floor_id=None, proxies=[]),
+                                           _floor(id="b", name="New", floor_id=None, proxies=[])])))
+    run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "a", "name": "A", "cords": SQUARE}, {"id": "b", "name": "B", "cords": SQUARE}])])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["zones"].append({"zone_id": "z9", "entity_id": "C", "poly": True, "cords": SQUARE})
+    run(st.save_layout(hass, layout))
+    # a renamed onto b's name while b's rename to the Sextant room "C" is skipped: refused, not doubled
+    with pytest.raises(Exception, match="would have two named 'B'"):
+        run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "a", "name": "B", "cords": SQUARE}, {"id": "b", "name": "C", "cords": SQUARE}])])))
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "g.png").write_bytes(b"p")
+    run(imp(_Call(source="df", floors=[_floor(rooms=None, image="/local/g.png")])))
+    maps = Path(st.maps_dir(hass))
+    (maps / "Ground.jpg").write_bytes(b"rival")
+    assert run(imp(_Call(source="df", floors=[_floor(rooms=None, image="/local/g.png")])))["images"] == ["Ground"]
+    assert sorted(p.name for p in maps.iterdir()) == ["Ground.png"]

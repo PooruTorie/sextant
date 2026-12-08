@@ -379,10 +379,14 @@ def _import_image_source(hass, image):
 
 
 def _map_is(maps_path, floor_name, suffix, digest):
-    """The floor's plan on disk is already this image (same name, same bytes)."""
+    """The floor's plan on disk is already this image (same name, same bytes) and no
+    other file could be shown for the floor instead."""
     target = Path(maps_path) / f"{floor_name}{suffix}"
+    key = _map_key(floor_name)
     try:
-        return target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest()[:16] == digest
+        rivals = [p for p in Path(maps_path).iterdir() if p.is_file() and p.name != target.name
+                  and p.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(p.name) == key]
+        return not rivals and target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest()[:16] == digest
     except OSError:
         return False
 
