@@ -377,45 +377,68 @@ def _import_image_source(hass, image):
         return None
 
 
-def _stage_floor_images(maps_path, plans):
-    """Copy each imported plan next to its destination under a temporary name.
+def _map_is(maps_path, floor_name, suffix, digest):
+    """The floor's plan on disk is already this image (same name, same bytes)."""
+    target = Path(maps_path) / f"{floor_name}{suffix}"
+    try:
+        return target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest()[:16] == digest
+    except OSError:
+        return False
 
-    Returns ``[(floor name, staged path, final path)]``. Nothing a page reads
-    is touched yet; on any failure the files staged so far are removed.
+
+def _install_floor_images(maps_path, plans):
+    """Put each imported plan in as ``<floor name><ext>``, undoably.
+
+    Any file the pages would match to the floor (mapUrlFor goes by name, under
+    any extension) is moved aside first. Returns the undo steps for
+    _undo_floor_images / _drop_backups; on a failure part way, what was done
+    is undone before raising.
     """
     Path(maps_path).mkdir(parents=True, exist_ok=True)
-    staged = []
+    undo = []
     try:
         for floor_name, src in plans:
-            final = _safe_maps_child(maps_path, f"{floor_name}{src.suffix.lower()}", _ALLOWED_MAP_EXTS)
-            if final is None or final.name != f"{floor_name}{src.suffix.lower()}":
+            name = f"{floor_name}{src.suffix.lower()}"
+            final = _safe_maps_child(maps_path, name, _ALLOWED_MAP_EXTS)
+            if final is None or final.name != name:
                 raise HomeAssistantError(f"Not saved: {floor_name!r} cannot be a map file name")
-            tmp = final.with_name(f".import-{final.name}.tmp")
-            shutil.copyfile(src, tmp)
-            staged.append((floor_name, tmp, final))
+            step = {"final": final, "tmp": final.with_name(f".import-{name}.tmp"), "moved": [], "installed": False}
+            undo.append(step)
+            shutil.copyfile(src, step["tmp"])
+            key = _map_key(floor_name)
+            for old in list(Path(maps_path).iterdir()):
+                if old.is_file() and old.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(old.name) == key:
+                    backup = old.with_name(f".import-backup-{old.name}.bak")
+                    os.replace(old, backup)
+                    step["moved"].append((backup, old))
+            os.replace(step["tmp"], final)
+            step["installed"] = True
     except BaseException:
-        _drop_staged(staged)
+        _undo_floor_images(undo)
         raise
-    return staged
+    return undo
 
 
-def _drop_staged(staged):
-    for _name, tmp, _final in staged:
-        tmp.unlink(missing_ok=True)
+def _undo_floor_images(undo):
+    """Remove the plans an import put in and bring back the ones it moved aside."""
+    for step in reversed(undo):
+        try:
+            step["tmp"].unlink(missing_ok=True)
+            if step["installed"]:
+                step["final"].unlink(missing_ok=True)
+        except OSError as e:
+            _LOGGER.warning("import_layout: could not remove %s: %s", step["final"].name, e)
+        for backup, original in step["moved"]:
+            try:
+                os.replace(backup, original)
+            except OSError as e:   # the old plan stays under its backup name, not lost
+                _LOGGER.error("import_layout: could not restore %s from %s: %s", original.name, backup.name, e)
 
 
-def _commit_floor_images(maps_path, staged):
-    """Put staged plans in place, after the layout that uses them is saved.
-
-    The pages find a floor's plan by its name (mapUrlFor), so any other file
-    that would match the floor under another extension goes.
-    """
-    for floor_name, tmp, final in staged:
-        key = _map_key(floor_name)
-        os.replace(tmp, final)
-        for old in Path(maps_path).iterdir():
-            if old.is_file() and old.name != final.name and old.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(old.name) == key:
-                old.unlink()
+def _drop_backups(undo):
+    for step in undo:
+        for backup, _original in step["moved"]:
+            backup.unlink(missing_ok=True)
 
 
 def _safe_maps_child(maps_path, raw_name, allowed_exts=None):
@@ -9769,7 +9792,10 @@ def _register_calibration_services(hass) -> None:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
                 data = {"floor": []}
-            report = layout_import.apply(data, source, call.data["floors"], scanners)
+            try:
+                report = layout_import.apply(data, source, call.data["floors"], scanners)
+            except ValueError as e:
+                raise HomeAssistantError(f"Not imported: {e}") from e
             images, rooms_changed = report.pop("images"), set(report.pop("rooms_changed"))
             if (problem := layout_check.layout_problem(data)) is not None:
                 raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
@@ -9780,22 +9806,22 @@ def _register_calibration_services(hass) -> None:
                 if found is None:
                     raise HomeAssistantError(f"Not saved: image {image!r} must be an image file under /local/ of at most {MAX_MAP_UPLOAD_BYTES // 2**20} MB")
                 src, digest = found
-                floor = by_name[floor_name]
-                if floor.get("map_sha") != digest or not await hass.async_add_executor_job(
-                        lambda name=floor_name: Path(maps_path).is_dir() and _map_taken(maps_path, name)):
-                    floor["map_sha"] = digest   # the floor changes with its plan, so the change event names it
+                by_name[floor_name]["map_sha"] = digest   # the floor changes with its plan, so the change event names it
+                if not await hass.async_add_executor_job(_map_is, maps_path, floor_name, src.suffix.lower(), digest):
                     plans.append((floor_name, src))
             report["confined"] = await hass.async_add_executor_job(
                 lambda: [n for f in data["floor"] if f["name"] in rooms_changed for n in confine_spots(f)])
             report["lost"] = []
             if not dry:
-                staged = await hass.async_add_executor_job(_stage_floor_images, maps_path, plans)
+                # Plans first, kept undoable until the layout is saved, so the
+                # change event never names a floor whose plan is not there yet.
+                undo = await hass.async_add_executor_job(_install_floor_images, maps_path, plans)
                 try:
                     report["lost"] = await save_layout(hass, data, source=source)
                 except BaseException:
-                    await hass.async_add_executor_job(_drop_staged, staged)
+                    await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise
-                await hass.async_add_executor_job(_commit_floor_images, maps_path, staged)
+                await hass.async_add_executor_job(_drop_backups, undo)
         if not dry:
             try:
                 refresh_receivers_from_coords(hass, data)

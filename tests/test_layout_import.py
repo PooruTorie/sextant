@@ -209,3 +209,60 @@ def test_a_failed_save_leaves_the_maps_alone(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
     assert sorted(p.name for p in maps.iterdir()) == ["Ground.jpg"]
+
+
+def test_two_entries_for_one_floor_are_refused(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    with pytest.raises(Exception, match="two floors sent match 'Ground'"):
+        run(imp(_Call(source="df", floors=[_floor(), _floor(id="df9", rooms=[], proxies=[])])))
+    assert len(_ground(hass)["zones"]) == 1
+
+
+def test_a_proxy_changing_floors_takes_the_new_floors_position(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    up = {"id": "df2", "name": "Up", "scale": 100.0, "proxies": [{"address": MAC, "x": 200.5, "y": 200}]}
+    run(imp(_Call(source="df", floors=[_floor(proxies=[]), up])))
+    rx = next(f for f in st.get_layout(hass)["floor"] if f["name"] == "Up")["receivers"]
+    assert rx[0]["cords"] == {"x": 200.5, "y": 200.0} and _ground(hass)["receivers"] == []
+
+
+def test_maps_are_in_place_when_the_event_fires_and_a_replaced_map_is_put_back(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "g.png").write_bytes(b"plan")
+    maps = Path(st.maps_dir(hass))
+    seen = []
+    hass.bus.async_fire = lambda name, data=None: seen.append((maps / "Ground.png").exists())
+    run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
+    assert seen == [True]
+    (maps / "Ground.png").write_bytes(b"drawn over in the editor")
+    assert run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))["images"] == ["Ground"]
+    assert (maps / "Ground.png").read_bytes() == b"plan" and not [p for p in maps.iterdir() if p.name.startswith(".")]
+
+
+def test_a_failed_install_puts_every_map_back(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "g.png").write_bytes(b"new")
+    maps = Path(st.maps_dir(hass))
+    maps.mkdir(parents=True, exist_ok=True)
+    (maps / "Ground.jpg").write_bytes(b"old ground")
+    (maps / "Up.png").write_bytes(b"old up")
+    real = sextant.os.replace
+
+    failed = []
+
+    def flaky(a, b):
+        if Path(b).name == "Up.png" and not failed:
+            failed.append(b)
+            raise OSError("disk full")
+        real(a, b)
+    monkeypatch.setattr(sextant.os, "replace", flaky)
+    up = {"id": "df2", "name": "Up", "scale": 100.0, "image": "/local/g.png"}
+    with pytest.raises(OSError):
+        run(imp(_Call(source="df", floors=[_floor(image="/local/g.png"), up])))
+    monkeypatch.setattr(sextant.os, "replace", real)
+    assert {p.name: p.read_bytes() for p in maps.iterdir()} == {"Ground.jpg": b"old ground", "Up.png": b"old up"}
+    assert st.get_layout(hass)["floor"] == []

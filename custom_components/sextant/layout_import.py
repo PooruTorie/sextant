@@ -198,7 +198,7 @@ def _proxies(floor, proxies, all_floors, source, adopt, scanners, incoming_macs,
                 hit.pop("correction", None)   # a correction belongs to where it was fitted
                 changed = True
             old = hit.get("cords") or {}
-            moved = not isinstance(old.get("x"), (int, float)) or not isinstance(old.get("y"), (int, float)) \
+            moved = changed or not isinstance(old.get("x"), (int, float)) or not isinstance(old.get("y"), (int, float)) \
                 or scale is None or math.hypot(old["x"] - cords["x"], old["y"] - cords["y"]) / scale >= PROXY_MOVE_M
             if moved:
                 hit["cords"] = cords
@@ -227,7 +227,7 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
     """
     have = layout.setdefault("floor", [])
     report = {"floors": [], "orphaned_spots": [], "images": [], "rooms_changed": []}
-    accepted = []
+    accepted, claimed = [], set()
     for incoming in floors:
         adopt = bool(incoming.get("adopt"))
         entry = {"id": incoming["id"]}
@@ -244,6 +244,9 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
             entry["floor"] = floor["name"]
             entry["skipped"] = "this floor was drawn in Sextant; send adopt: true to take it over"
             continue
+        if id(floor) in claimed:
+            raise ValueError(f"two floors sent match {floor['name']!r}")
+        claimed.add(id(floor))
         accepted.append((incoming, floor, entry, adopt))
     # Only proxies sent to a floor that is being imported are kept from removal elsewhere.
     incoming_macs = {_mac(p["address"]) for incoming, *_ in accepted for p in incoming.get("proxies") or []}
