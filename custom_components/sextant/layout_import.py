@@ -56,6 +56,45 @@ def _mac(value) -> str:
     return str(value or "").strip().lower()
 
 
+def _list(floor, key) -> list:
+    """A floor's list, made one if the stored floor has it null or missing."""
+    if not isinstance(floor.get(key), list):
+        floor[key] = []
+    return floor[key]
+
+
+def _fallback(items, ok, source, wanted, claimed):
+    """The first item `ok` accepts that no other incoming item has: not
+    claimed this call, and not one of the source's own with an id being sent."""
+    return next((x for x in items if ok(x) and id(x) not in claimed
+                 and not (_mine(x, source) and _marker(x, source) in wanted)), None)
+
+
+def check(floors) -> str | None:
+    """Why an import cannot be applied as sent, or None. Ids must be unique
+    so each incoming item claims at most one stored one."""
+    def dupes(values):
+        seen, out = set(), set()
+        for v in values:
+            (out if v in seen else seen).add(v)
+        return out
+    if d := dupes(f["id"] for f in floors):
+        return f"floor id {sorted(d)[0]!r} is sent twice"
+    if d := dupes(_mac(p["address"]) for f in floors for p in f.get("proxies") or []):
+        return f"proxy {sorted(d)[0]} is sent twice"
+    for f in floors:
+        for kind in ("rooms", "pins"):
+            if d := dupes(x["id"] for x in f.get(kind) or []):
+                return f"{kind[:-1]} id {sorted(d)[0]!r} is sent twice on floor {f['id']!r}"
+        if d := dupes(r["area_id"] for r in f.get("rooms") or [] if r.get("area_id")):
+            return f"area {sorted(d)[0]!r} is on two rooms of floor {f['id']!r}"
+        if d := dupes(x["name"] for x in f.get("pins") or []):
+            return f"pin name {sorted(d)[0]!r} is used twice on floor {f['id']!r}"
+        if any(c in str(f.get("name") or "") for c in "/\\"):
+            return f"floor name {f['name']!r} cannot contain a slash (it names the plan's file)"
+    return None
+
+
 def _section(report, kind):
     return report.setdefault(kind, {"created": [], "updated": [], "removed": [], "skipped": []})
 
@@ -74,18 +113,20 @@ def _find_floor(floors, source, incoming):
 
 def _rooms(floor, rooms, source, adopt, report):
     out = _section(report, "rooms")
-    zones = floor.setdefault("zones", [])
-    wanted = set()
+    zones = _list(floor, "zones")
+    wanted, claimed = {r["id"] for r in rooms}, set()
     for room in rooms:
-        wanted.add(room["id"])
         hit = next((z for z in zones if _marker(z, source) == room["id"]), None)
         if hit is None and room.get("area_id"):
-            hit = next((z for z in zones if not z.get("no_go") and z.get("area_id") == room["area_id"]), None)
+            hit = _fallback(zones, lambda z: not z.get("no_go") and z.get("area_id") == room["area_id"],
+                            source, wanted, claimed)
             if hit is not None and not _mine(hit, source) and not adopt:
                 out["skipped"].append({"id": room["id"], "name": room["name"],
                                        "reason": f"room {hit.get('entity_id')!r} has this area in Sextant"})
                 continue
         cords = [{"x": float(p["x"]), "y": float(p["y"])} for p in room["cords"]]
+        if hit is not None:
+            claimed.add(id(hit))
         if hit is None:
             zones.append({"zone_id": _uid("zone"), "entity_id": room["name"], "poly": True, "cords": cords,
                           "type": "zone", **({"area_id": room["area_id"]} if room.get("area_id") else {}),
@@ -108,18 +149,19 @@ def _rooms(floor, rooms, source, adopt, report):
 
 def _pins(floor, pins, source, adopt, report):
     out = _section(report, "pins")
-    have = floor.setdefault("pins", [])
-    wanted = set()
+    have = _list(floor, "pins")
+    wanted, claimed = {p["id"] for p in pins}, set()
     for pin in pins:
-        wanted.add(pin["id"])
         hit = next((p for p in have if _marker(p, source) == pin["id"]), None)
         if hit is None:
-            hit = next((p for p in have if p.get("name") == pin["name"]), None)
+            hit = _fallback(have, lambda p: p.get("name") == pin["name"], source, wanted, claimed)
             if hit is not None and not _mine(hit, source) and not adopt:
                 out["skipped"].append({"id": pin["id"], "name": pin["name"], "reason": "a Sextant pin has this name"})
                 continue
         new = {"name": pin["name"], "cords": {"x": float(pin["x"]), "y": float(pin["y"])},
                "source": {"integration": source, "id": pin["id"]}}
+        if hit is not None:
+            claimed.add(id(hit))
         if hit is None:
             have.append({"pin_id": _uid("pin"), **new})
             out["created"].append(pin["name"])
@@ -133,11 +175,11 @@ def _pins(floor, pins, source, adopt, report):
 
 def _proxies(floor, proxies, all_floors, source, adopt, scanners, incoming_macs, report):
     out = _section(report, "proxies")
-    receivers = floor.setdefault("receivers", [])
+    receivers = _list(floor, "receivers")
     scale = float(floor.get("scale") or 0) or None
     for proxy in proxies:
         mac = _mac(proxy["address"])
-        home, hit = next(((f, r) for f in all_floors for r in f.get("receivers") or []
+        home, hit = next(((f, r) for f in all_floors for r in (f.get("receivers") if isinstance(f.get("receivers"), list) else [])
                           if _mac(r.get("address")) == mac), (None, None))
         if hit is not None and not _mine(hit, source) and not adopt:
             out["skipped"].append({"address": mac, "reason": f"placed in Sextant on {home.get('name')}"})
@@ -180,11 +222,12 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
     removed and skipped (with why); ``report["orphaned_spots"]`` names the
     spots whose room the import removed; ``report["images"]`` lists
     ``(floor name, image path)`` for the caller to copy, which is file work
-    this module does not do.
+    this module does not do; ``report["rooms_changed"]`` names the floors
+    whose rooms were sent, the only ones whose spots need clipping.
     """
     have = layout.setdefault("floor", [])
-    report = {"floors": [], "orphaned_spots": [], "images": []}
-    incoming_macs = {_mac(p["address"]) for f in floors for p in f.get("proxies") or []}
+    report = {"floors": [], "orphaned_spots": [], "images": [], "rooms_changed": []}
+    accepted = []
     for incoming in floors:
         adopt = bool(incoming.get("adopt"))
         entry = {"id": incoming["id"]}
@@ -201,6 +244,10 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
             entry["floor"] = floor["name"]
             entry["skipped"] = "this floor was drawn in Sextant; send adopt: true to take it over"
             continue
+        accepted.append((incoming, floor, entry, adopt))
+    # Only proxies sent to a floor that is being imported are kept from removal elsewhere.
+    incoming_macs = {_mac(p["address"]) for incoming, *_ in accepted for p in incoming.get("proxies") or []}
+    for incoming, floor, entry, adopt in accepted:
         floor["source"] = {"integration": source, "id": incoming["id"]}
         entry["floor"] = floor["name"]
         if incoming.get("name") and incoming["name"] != floor["name"]:
@@ -212,8 +259,9 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
             report["images"].append((floor["name"], incoming["image"]))
         if incoming.get("rooms") is not None:
             removed = _rooms(floor, incoming["rooms"], source, adopt, entry)
+            report["rooms_changed"].append(floor["name"])
             report["orphaned_spots"] += [s.get("entity_id") for s in floor.get("subzones") or []
-                                         if s.get("parent") in removed]
+                                         if isinstance(s, dict) and s.get("parent") in removed]
         if incoming.get("pins") is not None:
             _pins(floor, incoming["pins"], source, adopt, entry)
         if incoming.get("proxies") is not None:

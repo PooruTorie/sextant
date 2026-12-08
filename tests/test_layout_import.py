@@ -145,3 +145,67 @@ def test_changed_floors_ignores_calibration():
     b["floor"][0]["receivers"][0]["cords"] = {"x": 1, "y": 1}
     b["floor"].append({"name": "G"})
     assert layout_import.changed_floors(a, b) == ["F", "G"]
+
+
+def test_bad_imports_are_refused_before_anything_changes(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    twin = {"id": "r2", "name": "Scullery", "area_id": "kitchen", "cords": SQUARE}
+    for floors, msg in [
+        ([_floor(name="Annex/Ground")], "cannot contain a slash"),
+        ([_floor(rooms=[_floor()["rooms"][0], twin])], "area 'kitchen' is on two rooms"),
+        ([_floor(), _floor()], "floor id 'df1' is sent twice"),
+        ([_floor(pins=[{"id": "a", "name": "N", "x": 0, "y": 0}, {"id": "b", "name": "N", "x": 1, "y": 1}])], "pin name 'N'"),
+    ]:
+        with pytest.raises(Exception, match=msg):
+            run(imp(_Call(source="df", floors=floors)))
+    assert st.get_layout(hass)["floor"] == []
+
+
+def test_null_lists_and_untouched_floors(tmp_path, monkeypatch):
+    stray = [{"sub_zone_id": "s", "entity_id": "Stray", "parent": "z", "poly": True,
+              "cords": [{"x": 300, "y": 300}, {"x": 600, "y": 300}, {"x": 600, "y": 600}]}]
+    other = {"name": "Attic", "scale": 100.0, "subzones": stray,
+             "zones": [{"zone_id": "z", "entity_id": "Loft", "poly": True, "cords": SQUARE}]}
+    mine = {"name": "Ground", "floor_id": "ground_floor", "scale": 100.0, "zones": None, "pins": None, "receivers": None}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine, other], "tuning": {}})
+    out = run(imp(_Call(source="df", floors=[_floor(adopt=True)])))
+    assert out["confined"] == [] and st.get_layout(hass)["floor"][1]["subzones"] == stray
+    assert [z["entity_id"] for z in _ground(hass)["zones"]] == ["Kitchen"]
+
+
+def test_a_proxy_sent_only_to_a_skipped_floor_is_removed(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [{"name": "Attic", "scale": 100.0}], "tuning": {}})
+    run(imp(_Call(source="df", floors=[_floor()])))
+    attic = {"id": "df2", "name": "Attic", "proxies": [{"address": MAC, "x": 1, "y": 1}]}
+    out = run(imp(_Call(source="df", floors=[_floor(proxies=[]), attic])))
+    assert "adopt" in out["floors"][1]["skipped"] and _ground(hass)["receivers"] == []
+
+
+def test_a_new_image_alone_fires_the_event_and_the_same_one_does_not(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    www = tmp_path / "www"
+    www.mkdir()
+    (www / "g.png").write_bytes(b"one")
+    run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
+    hass.events.clear()
+    assert run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))["images"] == [] and hass.events == []
+    (www / "g.png").write_bytes(b"two")
+    out = run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
+    assert out["images"] == ["Ground"] and [e[1]["floors"] for e in hass.events] == [["Ground"]]
+    assert (Path(st.maps_dir(hass)) / "Ground.png").read_bytes() == b"two"
+
+
+def test_a_failed_save_leaves_the_maps_alone(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "g.png").write_bytes(b"new")
+    maps = Path(st.maps_dir(hass))
+    maps.mkdir(parents=True, exist_ok=True)
+    (maps / "Ground.jpg").write_bytes(b"old")
+
+    async def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(sextant, "save_layout", boom)
+    with pytest.raises(OSError):
+        run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
+    assert sorted(p.name for p in maps.iterdir()) == ["Ground.jpg"]
