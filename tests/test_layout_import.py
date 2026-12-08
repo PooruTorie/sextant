@@ -215,7 +215,7 @@ def test_two_entries_for_one_floor_are_refused(tmp_path, monkeypatch):
     hass, imp = _hass(tmp_path, monkeypatch)
     run(imp(_Call(source="df", floors=[_floor()])))
     with pytest.raises(Exception, match="two floors sent match 'Ground'"):
-        run(imp(_Call(source="df", floors=[_floor(), _floor(id="df9", rooms=[], proxies=[])])))
+        run(imp(_Call(source="df", floors=[_floor(), _floor(id="df9", floor_id=None, rooms=[], proxies=[])])))
     assert len(_ground(hass)["zones"]) == 1
 
 
@@ -266,3 +266,38 @@ def test_a_failed_install_puts_every_map_back(tmp_path, monkeypatch):
     monkeypatch.setattr(sextant.os, "replace", real)
     assert {p.name: p.read_bytes() for p in maps.iterdir()} == {"Ground.jpg": b"old ground", "Up.png": b"old up"}
     assert st.get_layout(hass)["floor"] == []
+
+
+def test_ha_floor_links_and_dotted_names(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [{"name": "Main", "floor_id": "ground_floor", "scale": 100.0}], "tuning": {}})
+    with pytest.raises(Exception, match="HA floor 'x' is on two floors"):
+        run(imp(_Call(source="df", floors=[_floor(id="a", name="A", floor_id="x", proxies=[]), _floor(id="b", name="B", floor_id="x", proxies=[])])))
+    run(imp(_Call(source="df", floors=[_floor(id="c", name="C", floor_id="c_floor")])))
+    with pytest.raises(Exception, match="already linked to another Sextant floor"):
+        run(imp(_Call(source="df", floors=[_floor(id="c", name="C", floor_id="ground_floor")])))
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "w.png").write_bytes(b"w")
+    with pytest.raises(Exception, match="drop the dot"):
+        run(imp(_Call(source="df", floors=[_floor(id="w", name="Wing.2", floor_id=None, image="/local/w.png", proxies=[])])))
+
+
+def test_restoring_an_overwritten_plan_fires_the_event(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    (tmp_path / "www").mkdir()
+    (tmp_path / "www" / "g.png").write_bytes(b"plan")
+    run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
+    (Path(st.maps_dir(hass)) / "Ground.png").write_bytes(b"other")
+    hass.events.clear()
+    run(imp(_Call(source="df", floors=[_floor(image="/local/g.png")])))
+    assert [e[1]["floors"] for e in hass.events] == [["Ground"]]
+
+
+def test_a_spot_taken_in_by_a_new_room_is_not_orphaned(tmp_path, monkeypatch):
+    hass, imp = _hass(tmp_path, monkeypatch)
+    run(imp(_Call(source="df", floors=[_floor()])))
+    layout = st.get_layout_for_edit(hass)
+    layout["floor"][0]["subzones"] = [{"sub_zone_id": "s1", "entity_id": "Stool", "parent": layout["floor"][0]["zones"][0]["zone_id"],
+                                       "poly": True, "cords": [{"x": 10, "y": 10}, {"x": 50, "y": 10}, {"x": 50, "y": 50}]}]
+    run(st.save_layout(hass, layout))
+    out = run(imp(_Call(source="df", floors=[_floor(rooms=[{"id": "r2", "name": "Galley", "cords": SQUARE}])])))
+    assert out["confined"] == ["Stool"] and out["orphaned_spots"] == []

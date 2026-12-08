@@ -80,6 +80,8 @@ def check(floors) -> str | None:
         return out
     if d := dupes(f["id"] for f in floors):
         return f"floor id {sorted(d)[0]!r} is sent twice"
+    if d := dupes(f["floor_id"] for f in floors if f.get("floor_id")):
+        return f"HA floor {sorted(d)[0]!r} is on two floors"
     if d := dupes(_mac(p["address"]) for f in floors for p in f.get("proxies") or []):
         return f"proxy {sorted(d)[0]} is sent twice"
     for f in floors:
@@ -173,14 +175,14 @@ def _pins(floor, pins, source, adopt, report):
         out["removed"].append(p.get("name"))
 
 
-def _proxies(floor, proxies, all_floors, source, adopt, scanners, incoming_macs, report):
+def _proxies(floor, proxies, placed, source, adopt, scanners, incoming_macs, report):
+    """`placed` is ``{mac: (floor, receiver)}`` over the whole layout, kept current here."""
     out = _section(report, "proxies")
     receivers = _list(floor, "receivers")
     scale = float(floor.get("scale") or 0) or None
     for proxy in proxies:
         mac = _mac(proxy["address"])
-        home, hit = next(((f, r) for f in all_floors for r in (f.get("receivers") if isinstance(f.get("receivers"), list) else [])
-                          if _mac(r.get("address")) == mac), (None, None))
+        home, hit = placed.get(mac, (None, None))
         if hit is not None and not _mine(hit, source) and not adopt:
             out["skipped"].append({"address": mac, "reason": f"placed in Sextant on {home.get('name')}"})
             continue
@@ -189,12 +191,14 @@ def _proxies(floor, proxies, all_floors, source, adopt, scanners, incoming_macs,
             slug = (scanners or {}).get(mac, {}).get("slug") or mac.replace(":", "_")
             hit = {"entity_id": slug, "cords": cords, "type": "receiver", "address": mac}
             receivers.append(hit)
+            placed[mac] = (floor, hit)
             out["created"].append(mac)
         else:
             changed = False
             if home is not floor:
                 home["receivers"].remove(hit)
                 receivers.append(hit)
+                placed[mac] = (floor, hit)
                 hit.pop("correction", None)   # a correction belongs to where it was fitted
                 changed = True
             old = hit.get("cords") or {}
@@ -212,6 +216,7 @@ def _proxies(floor, proxies, all_floors, source, adopt, scanners, incoming_macs,
         hit["source"] = {"integration": source, "id": mac}
     for r in [r for r in receivers if _mine(r, source) and _mac(r.get("address")) not in incoming_macs]:
         receivers.remove(r)
+        placed.pop(_mac(r.get("address")), None)
         out["removed"].append(_mac(r.get("address")))
 
 
@@ -237,7 +242,8 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
             if not incoming.get("name") or not incoming.get("scale"):
                 entry["skipped"] = "a new floor needs a name and a scale"
                 continue
-            floor = {"name": incoming["name"], "receivers": [], "zones": [], "subzones": [], "pins": []}
+            floor = {"name": incoming["name"], "receivers": [], "zones": [], "subzones": [], "pins": [],
+                     **({"floor_id": incoming["floor_id"]} if incoming.get("floor_id") else {})}
             have.append(floor)
             entry["created"] = True
         elif not _mine(floor, source) and not adopt:
@@ -246,10 +252,15 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
             continue
         if id(floor) in claimed:
             raise ValueError(f"two floors sent match {floor['name']!r}")
+        if incoming.get("floor_id") and any(f is not floor and f.get("floor_id") == incoming["floor_id"] for f in have):
+            raise ValueError(f"HA floor {incoming['floor_id']!r} is already linked to another Sextant floor")
         claimed.add(id(floor))
         accepted.append((incoming, floor, entry, adopt))
     # Only proxies sent to a floor that is being imported are kept from removal elsewhere.
     incoming_macs = {_mac(p["address"]) for incoming, *_ in accepted for p in incoming.get("proxies") or []}
+    placed = {_mac(r.get("address")): (f, r) for f in have
+              for r in (f.get("receivers") if isinstance(f.get("receivers"), list) else [])
+              if isinstance(r, dict) and r.get("address")}
     for incoming, floor, entry, adopt in accepted:
         floor["source"] = {"integration": source, "id": incoming["id"]}
         entry["floor"] = floor["name"]
@@ -268,7 +279,7 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
         if incoming.get("pins") is not None:
             _pins(floor, incoming["pins"], source, adopt, entry)
         if incoming.get("proxies") is not None:
-            _proxies(floor, incoming["proxies"], have, source, adopt, scanners, incoming_macs, entry)
+            _proxies(floor, incoming["proxies"], placed, source, adopt, scanners, incoming_macs, entry)
     return report
 
 

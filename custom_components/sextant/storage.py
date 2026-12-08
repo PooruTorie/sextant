@@ -257,7 +257,7 @@ async def _load_layout_locked(hass):
     return _bucket(hass)["layout"]
 
 
-async def save_layout(hass, data, source: str = "sextant") -> list:
+async def save_layout(hass, data, source: str = "sextant", also=()) -> list:
     """Persist the layout dict atomically, THEN refresh the cache.
 
     Uses ``async_save`` (immediate atomic write), never ``async_delay_save`` —
@@ -275,6 +275,7 @@ async def save_layout(hass, data, source: str = "sextant") -> list:
     A save that changes a floor's drawing fires ``sextant_layout_changed``
     with the floors, the new version and `source` (who saved: "sextant", or
     the integration an import came from, so it can skip its own echo).
+    `also` names floors changed outside the layout (an import's new plan).
     """
     from .snapshots import degraded, take  # noqa: PLC0415 - keeps storage importable on its own
 
@@ -288,7 +289,7 @@ async def save_layout(hass, data, source: str = "sextant") -> list:
     _bump_layout_version(hass)
     from .layout_import import changed_floors  # noqa: PLC0415
 
-    if floors := changed_floors(before, data):
+    if floors := sorted(set(changed_floors(before, data)) | set(also)):
         hass.bus.async_fire(LAYOUT_CHANGED_EVENT, {
             "floors": floors, "version": get_layout_version(hass), "source": source})
     return losses

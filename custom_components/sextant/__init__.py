@@ -9792,8 +9792,8 @@ def _register_calibration_services(hass) -> None:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
                 data = {"floor": []}
-            try:
-                report = layout_import.apply(data, source, call.data["floors"], scanners)
+            try:   # off the loop: a big import walks thousands of items
+                report = await hass.async_add_executor_job(layout_import.apply, data, source, call.data["floors"], scanners)
             except ValueError as e:
                 raise HomeAssistantError(f"Not imported: {e}") from e
             images, rooms_changed = report.pop("images"), set(report.pop("rooms_changed"))
@@ -9806,18 +9806,30 @@ def _register_calibration_services(hass) -> None:
                 if found is None:
                     raise HomeAssistantError(f"Not saved: image {image!r} must be an image file under /local/ of at most {MAX_MAP_UPLOAD_BYTES // 2**20} MB")
                 src, digest = found
+                if _map_key(f"{floor_name}{src.suffix.lower()}") != _map_key(floor_name):
+                    raise HomeAssistantError(f"Not saved: the pages could not find a plan for a floor named {floor_name!r}; drop the dot from its name")
                 by_name[floor_name]["map_sha"] = digest   # the floor changes with its plan, so the change event names it
                 if not await hass.async_add_executor_job(_map_is, maps_path, floor_name, src.suffix.lower(), digest):
                     plans.append((floor_name, src))
             report["confined"] = await hass.async_add_executor_job(
                 lambda: [n for f in data["floor"] if f["name"] in rooms_changed for n in confine_spots(f)])
+            # A spot confinement moved into a room of its own is not orphaned any more.
+            report["orphaned_spots"] = [n for n in report["orphaned_spots"] if n not in report["confined"]]
             report["lost"] = []
             if not dry:
                 # Plans first, kept undoable until the layout is saved, so the
                 # change event never names a floor whose plan is not there yet.
-                undo = await hass.async_add_executor_job(_install_floor_images, maps_path, plans)
+                installing = hass.async_add_executor_job(_install_floor_images, maps_path, plans)
                 try:
-                    report["lost"] = await save_layout(hass, data, source=source)
+                    undo = await asyncio.shield(installing)
+                except asyncio.CancelledError:
+                    # The thread carries on regardless: wait for it, then take it back.
+                    with contextlib.suppress(Exception):
+                        await hass.async_add_executor_job(_undo_floor_images, await installing)
+                    raise
+                try:
+                    report["lost"] = await save_layout(hass, data, source=source,
+                                                       also=[name for name, _src in plans])
                 except BaseException:
                     await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise
