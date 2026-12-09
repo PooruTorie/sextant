@@ -475,3 +475,38 @@ def test_adopting_with_a_transform_moves_sextants_items_marks_and_wifi_map(tmp_p
     assert by == {"kitchen_proxy": {"x": 200.0, "y": 200.0}, "hall_proxy": {"x": 207.0, "y": 0.0}}
     marks = {m["id"]: (m["x"], m["y"]) for m in run(st.load_truth(hass))["marks"]}
     assert marks == {1: (207.0, 0.0), 2: (1.0, 1.0)} and list(heat["cells"]) == ["Upstairs|0|0"]
+
+
+def test_transform_review_edges():
+    from sextant import truth
+    # Points take the matrix as sent; a rounded fit is not squared off.
+    assert layout_import.move_point({"a": 1, "b": 0, "c": 0, "d": 1.009, "tx": 0, "ty": 0}, 0, 4000) == (0, 4036.0)
+    # A marked dock moves too, with or without a fit.
+    layout = {"floor": [{"name": "G"}], "robots": {"vacuum.e": {"floor": "G", "dock_plan": [10.0, 0.0]}}}
+    layout_import.move_floor(layout, layout["floor"][0], TURN)
+    assert layout["robots"]["vacuum.e"]["dock_plan"] == [1000.0, 30.0]
+    # A resized floor sent without a scale gets one to match; a sent scale wins.
+    for sent, want in ((None, 100.0), (80.0, 80.0)):
+        lay = {"floor": [{"name": "G", "scale": 50.0, "source": {"integration": "df", "id": "f"}}]}
+        layout_import.apply(lay, "df", [{"id": "f", "adopt": True, "transform": TURN, **({"scale": sent} if sent else {})}])
+        assert lay["floor"][0]["scale"] == want
+    # A truth sample's solver geometry follows its mark.
+    sample = {"floors": {"G": {"weighted": [(10.0, 0.0, 5.0, 1.0, 2.0)], "bounds": (0.0, 0.0, 10.0, 10.0), "scale": 50.0},
+                         "Up": {"weighted": [(1.0, 1.0, 1.0, 1.0, 1.0)], "bounds": None, "scale": 50.0}}}
+    move = lambda x, y: layout_import.move_point(TURN, x, y)
+    assert truth.reframe(sample, "G", move, 2.0) and not truth.reframe(sample, "Gone", move, 2.0)
+    assert sample["floors"]["G"] == {"weighted": ((1000.0, 30.0, 10.0, 1.0, 4.0),), "bounds": (980.0, 10.0, 1000.0, 30.0), "scale": 100.0}
+    assert sample["floors"]["Up"]["weighted"] == [(1.0, 1.0, 1.0, 1.0, 1.0)]
+
+
+def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    sample = {"floors": {"Ground": {"weighted": [[10.0, 0.0, 5.0, 1.0, 2.0]], "bounds": [0, 0, 10, 10], "scale": 50.0}}}
+    run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground", "x": 10.0, "y": 0.0, "samples": [sample]}], "next_id": 2}))
+    heat = {"cells": {"Ground|0|0": {}, "Ground|Annex|0|0": {}}, "bias": {}, "last": {}}
+    monkeypatch.setattr(sextant, "_wifi_heat", heat)
+    run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
+    mark = run(st.load_truth(hass))["marks"][0]
+    assert (mark["x"], mark["y"]) == (1000.0, 30.0) and mark["samples"][0]["floors"]["Ground"]["weighted"][0][:3] == [1000.0, 30.0, 10.0]
+    assert list(heat["cells"]) == ["Ground|Annex|0|0"] and _ground(hass)["scale"] == 100.0

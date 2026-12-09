@@ -133,9 +133,9 @@ def _num(v) -> bool:
 def move_floor(layout: dict, floor: dict, t: dict) -> dict:
     """Move everything on ``floor`` (and the robots lined up with it) by ``t``,
     in place. Returns how many of each moved, and whether the bias field was
-    dropped. The turn and scale are taken from ``a`` and ``c``; check() has
-    made sure ``b`` and ``d`` agree."""
-    s, turn = math.hypot(t["a"], t["c"]), math.atan2(t["c"], t["a"])
+    dropped. Points take the matrix as sent; lengths and headings take its
+    turn and scale (turn_and_scale)."""
+    s, turn = turn_and_scale(t)
 
     def move(p) -> bool:
         if not isinstance(p, dict) or not _num(p.get("x")) or not _num(p.get("y")):
@@ -166,9 +166,12 @@ def move_floor(layout: dict, floor: dict, t: dict) -> dict:
             moved["bias_field_dropped"] = True
     robots = layout.get("robots")
     for robot in robots.values() if isinstance(robots, dict) else ():
-        if not isinstance(robot, dict) or robot.get("floor") != floor.get("name") or not isinstance(robot.get("fit"), dict):
+        if not isinstance(robot, dict) or robot.get("floor") != floor.get("name"):
             continue
-        fit = robot["fit"].get("transform")   # robots.apply: plan = turn(scale * map) + (tx, ty)
+        dock = robot.get("dock_plan")   # the dock the user marked, refitted from on the next map change
+        if isinstance(dock, list) and len(dock) == 2 and all(_num(v) for v in dock):
+            robot["dock_plan"] = list(move_point(t, *dock))
+        fit = (robot.get("fit") or {}).get("transform") if isinstance(robot.get("fit"), dict) else None
         if isinstance(fit, dict) and all(_num(fit.get(k)) for k in ("scale", "theta", "tx", "ty")):
             origin = {"x": fit["tx"], "y": fit["ty"]}
             move(origin)
@@ -178,10 +181,14 @@ def move_floor(layout: dict, floor: dict, t: dict) -> dict:
 
 
 def move_point(t: dict, x: float, y: float) -> tuple:
-    """One plan point moved by ``t``, as move_floor moves them."""
-    s, turn = math.hypot(t["a"], t["c"]), math.atan2(t["c"], t["a"])
-    co, si = s * math.cos(turn), s * math.sin(turn)
-    return round(co * x - si * y + float(t["tx"]), 3), round(si * x + co * y + float(t["ty"]), 3)
+    """One plan point moved by ``t``, the matrix as sent."""
+    return (round(t["a"] * x + t["b"] * y + t["tx"], 3), round(t["c"] * x + t["d"] * y + t["ty"], 3))
+
+
+def turn_and_scale(t: dict) -> tuple:
+    """(scale, turn in radians) of ``t``: what lengths and headings follow.
+    shortcut: read off a and c alone; check() keeps b and d within SIMILAR_TOL of them."""
+    return math.hypot(t["a"], t["c"]), math.atan2(t["c"], t["a"])
 
 
 def _unique(names, kind, floor):
@@ -381,6 +388,9 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
             # First, so the sent lists then land on a floor already in the new frame.
             entry["moved"] = move_floor(layout, floor, incoming["transform"])
             report["transforms"].append((floor["name"], incoming["transform"]))
+            if incoming.get("scale") is None and _num(floor.get("scale")):
+                # Resized, the plan has that many more pixels to the metre (a sent scale wins below).
+                floor["scale"] = round(floor["scale"] * turn_and_scale(incoming["transform"])[0], 6)
         if incoming.get("name") and incoming["name"] != floor["name"]:
             entry["name_kept"] = floor["name"]   # renaming would orphan its map and every place named by it
         for key in FLOOR_KEYS:

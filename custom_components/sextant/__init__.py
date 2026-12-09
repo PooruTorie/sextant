@@ -9794,6 +9794,7 @@ def _register_calibration_services(hass) -> None:
         from .zone_adjust import confine_spots  # noqa: PLC0415
 
         source, dry = call.data["source"], call.data["dry_run"]
+        kept = {}
         if (problem := layout_import.check(call.data["floors"])) is not None:
             raise HomeAssistantError(f"Not imported: {problem}")
         scanners = bermuda_source.async_get_scanner_directory(hass) or {}
@@ -9838,10 +9839,15 @@ def _register_calibration_services(hass) -> None:
                     with contextlib.suppress(Exception):
                         await hass.async_add_executor_job(_undo_floor_images, await installing)
                     raise
-                saving = asyncio.ensure_future(save_layout(hass, data, source=source,
-                                                            also=[name for name, *_ in plans]))
+                async def _commit():
+                    lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                    # In the same shielded step, so a cancelled call that saved the floor still moves
+                    # its marks. The truth lock under the layout lock: nothing takes them the other way round.
+                    return lost, await _move_kept_points(hass, layout_import, transforms, False)
+
+                saving = asyncio.ensure_future(_commit())
                 try:
-                    report["lost"] = await asyncio.shield(saving)
+                    report["lost"], kept = await asyncio.shield(saving)
                 except asyncio.CancelledError:
                     # The write may still land: the maps follow whatever it did.
                     with contextlib.suppress(Exception):
@@ -9853,12 +9859,11 @@ def _register_calibration_services(hass) -> None:
                     await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise
                 await hass.async_add_executor_job(_drop_backups, undo)
-        if transforms:
-            # Outside the layout lock: the truth lock is taken on its own elsewhere.
-            kept = await _move_kept_points(hass, layout_import, transforms, dry)
-            for entry in report["floors"]:
-                if entry.get("floor") in kept:
-                    entry.setdefault("moved", {}).update(kept[entry["floor"]])
+        if dry:
+            kept = await _move_kept_points(hass, layout_import, transforms, True)
+        for entry in report["floors"]:
+            if entry.get("floor") in kept:
+                entry.setdefault("moved", {}).update(kept[entry["floor"]])
         if not dry:
             try:
                 refresh_receivers_from_coords(hass, data)
@@ -9872,19 +9877,29 @@ def _register_calibration_services(hass) -> None:
 
     async def _move_kept_points(hass, layout_import, transforms, dry):
         """What an adopted floor's transform moves outside the layout: its truth
-        marks (plan pixels) move with it, and its Wi-Fi map cells (metre cells
-        along the old plan's axes) are dropped to be measured again. A dry run
-        only counts them. Returns {floor name: counts}."""
+        marks (plan pixels, with their samples' solver geometry) and the recent
+        samples new marks are taken from move with it; its Wi-Fi map cells
+        (metre cells along the old plan's axes) are dropped to be measured
+        again. A dry run only counts. Never raises: the layout is saved by
+        then. Returns {floor name: counts}."""
         out = {name: {"truth_marks": 0, "wifi_map_cells_dropped": 0} for name, _t in transforms}
+        if not transforms:
+            return {}
         try:
             async with TRUTH_LOCK:
                 store = await load_truth(hass)
                 for name, t in transforms:
+                    move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
                     for mark in store["marks"]:
-                        if mark.get("floor") == name and layout_import._num(mark.get("x")) and layout_import._num(mark.get("y")):
-                            out[name]["truth_marks"] += 1
-                            if not dry:
-                                mark["x"], mark["y"] = layout_import.move_point(t, mark["x"], mark["y"])
+                        if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
+                            continue
+                        out[name]["truth_marks"] += 1
+                        if not dry:
+                            mark["x"], mark["y"] = move(mark["x"], mark["y"])
+                            for sample in mark.get("samples") or []:
+                                truth_mod.reframe(sample, name, move, scale)
+                    if not dry:
+                        _truth_buffer.reframe(name, move, scale)
                 if not dry and any(v["truth_marks"] for v in out.values()):
                     await save_truth(hass, store)
                     _set_truth_marks(store["marks"])
@@ -9894,7 +9909,7 @@ def _register_calibration_services(hass) -> None:
                 v["truth_marks_error"] = str(e)
         cells = _wifi_heat.get("cells") or {}
         for name, _t in transforms:
-            gone = [k for k in cells if k.startswith(f"{name}|")]
+            gone = [k for k in cells if k.rsplit("|", 2)[0] == name]   # "floor|ix|iy"; a floor name may hold a "|"
             out[name]["wifi_map_cells_dropped"] = len(gone)
             if not dry:
                 for k in gone:
