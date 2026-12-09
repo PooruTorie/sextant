@@ -9835,7 +9835,6 @@ def _register_calibration_services(hass) -> None:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
                 data = {"floor": []}
-            before = copy.deepcopy(data) if reframing else None   # put back if the marks cannot follow
             try:   # off the loop: a big import walks thousands of items
                 report = await hass.async_add_executor_job(layout_import.apply, data, source, call.data["floors"], scanners)
             except ValueError as e:
@@ -9875,15 +9874,19 @@ def _register_calibration_services(hass) -> None:
                     raise
                 async def _commit():
                     # One shielded step: a cancelled call that saved the floor still moves its marks.
-                    lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                    # The marks are written first: until the layout is, nothing reads them from disk
+                    # (the truth lock is held) and the ones in memory are still the old frame's.
                     if marks is not None:
-                        try:
-                            await save_truth(hass, marks)
-                        except Exception:
-                            await save_layout(hass, before, source=source)   # nothing moved, so a retry is safe
-                            raise
+                        await save_truth(hass, marks[0])
+                    try:
+                        lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                    except Exception:
+                        if marks is not None:
+                            await save_truth(hass, marks[1])   # back as they were: a retry moves them once
+                        raise
                     if transforms:
-                        _switch_frames(layout_import, transforms, marks)
+                        # No await since the layout was published: no loop (radar, robots) sees half a switch.
+                        _switch_frames(layout_import, transforms, marks and marks[0])
                     return lost
 
                 saving = asyncio.ensure_future(_commit())
@@ -9920,8 +9923,8 @@ def _register_calibration_services(hass) -> None:
         return report
 
     async def _stage_marks(hass, layout_import, transforms, dry):
-        """The truth store with an adopted floor's marks moved (plan pixels, and
-        their samples' solver geometry), or None when none move; and per floor
+        """(the truth store with an adopted floor's marks moved (plan pixels, and
+        their samples' solver geometry), the store as it was), or None when none move; and per floor
         the counts the report gives, the Wi-Fi map cells to drop included. A
         store that cannot be read refuses the import before anything changes."""
         if not transforms:
@@ -9949,7 +9952,7 @@ def _register_calibration_services(hass) -> None:
         cells = _wifi_heat.get("cells") or {}
         for name, _t in transforms:
             counts[name]["wifi_map_cells_dropped"] = sum(k.rsplit("|", 2)[0] == name for k in cells)   # "floor|ix|iy"
-        return (None if dry or not any(v["truth_marks"] for v in counts.values()) else staged), counts
+        return (None if dry or not any(v["truth_marks"] for v in counts.values()) else (staged, store)), counts
 
     def _switch_frames(layout_import, transforms, marks):
         """What the positioning cycles keep, onto the new frame, as the layout
@@ -9979,6 +9982,7 @@ def _register_calibration_services(hass) -> None:
                         p = row.get(key)
                         if isinstance(p, list) and len(p) == 2 and all(layout_import._num(v) for v in p):
                             row[key] = list(layout_import.move_point(t, *p))
+                    row["radii"], row["fp"] = [], None   # the Live page's circles and matches, until the next solve
             for k in [k for k in cells if k.rsplit("|", 2)[0] == name]:
                 del cells[k]
 

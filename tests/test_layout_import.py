@@ -551,5 +551,13 @@ def test_an_unreadable_truth_store_refuses_and_a_failed_mark_write_puts_the_layo
     monkeypatch.setattr(sextant, "save_truth", no_write)
     with pytest.raises(OSError):
         run(imp(_Call(source="df", floors=sent)))
-    assert st.get_layout(hass)["floor"][0]["pins"] == before["floor"][0]["pins"]   # put back: a retry moves it once
+    assert st.get_layout(hass)["floor"][0]["pins"] == before["floor"][0]["pins"]   # nothing moved: a retry moves it once
     assert run(st.load_truth(hass))["marks"][0]["x"] == 10.0
+    monkeypatch.setattr(sextant, "save_truth", st.save_truth)
+
+    async def no_layout(*_a, **_k):
+        raise OSError("full")
+    monkeypatch.setattr(sextant, "save_layout", no_layout)
+    with pytest.raises(OSError):
+        run(imp(_Call(source="df", floors=sent)))
+    assert run(st.load_truth(hass))["marks"][0]["x"] == 10.0   # the marks written first are put back
