@@ -2,6 +2,7 @@ import aiofiles
 import aiofiles.os
 import collections
 import contextlib
+import copy
 import itertools
 import importlib
 import importlib.util
@@ -9823,10 +9824,18 @@ def _register_calibration_services(hass) -> None:
         scanners = bermuda_source.async_get_scanner_directory(hass) or {}
         maps_path = maps_dir(hass)
         reframing = not dry and any(f.get("transform") is not None for f in call.data["floors"])
-        async with FRAME_LOCK if reframing else contextlib.nullcontext(), LAYOUT_LOCK:
+        async with contextlib.AsyncExitStack() as locks:
+            # A floor changing frames: the positioning cycles wait, and its truth marks move in the
+            # same step as the layout. Frame, layout, truth: the order every holder takes them in.
+            if reframing:
+                await locks.enter_async_context(FRAME_LOCK)
+            await locks.enter_async_context(LAYOUT_LOCK)
+            if reframing:
+                await locks.enter_async_context(TRUTH_LOCK)
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
                 data = {"floor": []}
+            before = copy.deepcopy(data) if reframing else None   # put back if the marks cannot follow
             try:   # off the loop: a big import walks thousands of items
                 report = await hass.async_add_executor_job(layout_import.apply, data, source, call.data["floors"], scanners)
             except ValueError as e:
@@ -9852,6 +9861,7 @@ def _register_calibration_services(hass) -> None:
             # A spot confinement gave a room of its own is not orphaned any more.
             report["orphaned_spots"] = [spot.get("entity_id") for spot in report["orphaned_spots"] if not spot.get("parent")]
             report["lost"] = []
+            marks, kept = await _stage_marks(hass, layout_import, transforms, dry)
             if not dry:
                 # Plans first, kept undoable until the layout is saved, so the
                 # change event never names a floor whose plan is not there yet.
@@ -9864,31 +9874,21 @@ def _register_calibration_services(hass) -> None:
                         await hass.async_add_executor_job(_undo_floor_images, await installing)
                     raise
                 async def _commit():
-                    if not transforms:
-                        return await save_layout(hass, data, source=source, also=[name for name, *_ in plans]), {}
-                    # Save and move the marks in one shielded step under the truth lock, so a cancelled call
-                    # that saved the floor still moves its marks and no mark lands in between. The truth
-                    # lock under the layout lock: nothing takes them the other way round.
-                    async with TRUTH_LOCK:
-                        lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
-                        moved_at = time.time()
-                        for name, _t in transforms:
-                            # As the new layout becomes visible: a solve or a mark begun on the old one is
-                            # refused, the position filter starts again, and nothing held from the old
-                            # frame (an anchor, a radar track or claim, a fix for the Wi-Fi map) is used.
-                            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
-                            _frame_moved_at[name] = moved_at
-                            for entity in [e for e, a in _anchor_state.items() if isinstance(a, dict) and a.get("floor") == name]:
-                                _anchor_state.pop(entity, None)
-                            on = lambda t, name=name: (t.get("floor") if isinstance(t, dict) else getattr(t, "floor", None)) == name  # noqa: E731
-                            _radar_frame["claims"] = {e: t for e, t in (_radar_frame.get("claims") or {}).items() if not on(t)}
-                            _radar_frame["targets"] = [t for t in _radar_frame.get("targets") or [] if not on(t)]
-                            _radar_tracker.tracks = [t for t in _radar_tracker.tracks if not on(t)]
-                        return lost, await _move_kept_points(hass, layout_import, transforms, False, locked=True)
+                    # One shielded step: a cancelled call that saved the floor still moves its marks.
+                    lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                    if marks is not None:
+                        try:
+                            await save_truth(hass, marks)
+                        except Exception:
+                            await save_layout(hass, before, source=source)   # nothing moved, so a retry is safe
+                            raise
+                    if transforms:
+                        _switch_frames(layout_import, transforms, marks)
+                    return lost
 
                 saving = asyncio.ensure_future(_commit())
                 try:
-                    report["lost"], kept = await asyncio.shield(saving)
+                    report["lost"] = await asyncio.shield(saving)
                 except asyncio.CancelledError:
                     # The write may still land: the maps follow whatever it did.
                     with contextlib.suppress(Exception):
@@ -9900,8 +9900,11 @@ def _register_calibration_services(hass) -> None:
                     await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise
                 await hass.async_add_executor_job(_drop_backups, undo)
-        if dry:
-            kept = await _move_kept_points(hass, layout_import, transforms, True)
+        if transforms and not dry and any(v["wifi_map_cells_dropped"] for v in kept.values()):
+            try:
+                await save_wifi_heat(hass, _wifi_heat)
+            except Exception as e:  # noqa: BLE001 - kept in memory; the next periodic save writes it
+                _LOGGER.warning("sextant.import_layout: Wi-Fi map not saved: %s", e)
         for entry in report["floors"]:
             if entry.get("floor") in kept:
                 entry.setdefault("moved", {}).update(kept[entry["floor"]])
@@ -9916,56 +9919,68 @@ def _register_calibration_services(hass) -> None:
         _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])
         return report
 
-    async def _move_kept_points(hass, layout_import, transforms, dry, locked=False):
-        """What an adopted floor's transform moves outside the layout: its truth
-        marks (plan pixels, with their samples' solver geometry) move with it,
-        the last minutes of cycles new marks are taken from are dropped, and its Wi-Fi map cells
-        (metre cells along the old plan's axes) are dropped to be measured
-        again. A dry run only counts. Never raises: the layout is saved by
-        then. Returns {floor name: counts}."""
-        out = {name: {"truth_marks": 0, "wifi_map_cells_dropped": 0} for name, _t in transforms}
+    async def _stage_marks(hass, layout_import, transforms, dry):
+        """The truth store with an adopted floor's marks moved (plan pixels, and
+        their samples' solver geometry), or None when none move; and per floor
+        the counts the report gives, the Wi-Fi map cells to drop included. A
+        store that cannot be read refuses the import before anything changes."""
         if not transforms:
-            return {}
+            return None, {}
         try:
-            async with contextlib.nullcontext() if locked else TRUTH_LOCK:
-                store = await load_truth(hass, strict=True)   # an unreadable store is not an empty one
+            store = await load_truth(hass, strict=True)   # an unreadable store is not an empty one
+        except Exception as e:
+            raise HomeAssistantError(f"Not imported: the truth marks could not be read to move them: {e}") from e
+        counts = {name: {"truth_marks": 0, "wifi_map_cells_dropped": 0} for name, _t in transforms}
 
-                def reframe_marks():   # in the executor: thousands of stored solver points
-                    for name, t in transforms:
-                        move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
-                        for mark in store["marks"]:
-                            if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
-                                continue
-                            out[name]["truth_marks"] += 1
-                            if not dry:
-                                mark["x"], mark["y"] = move(mark["x"], mark["y"])
-                                for sample in mark.get("samples") or []:
-                                    truth_mod.reframe(sample, name, move, scale)
+        def reframe():   # in the executor: thousands of stored solver points, on a copy
+            staged = copy.deepcopy(store)
+            for name, t in transforms:
+                move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
+                for mark in staged["marks"]:
+                    if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
+                        continue
+                    counts[name]["truth_marks"] += 1
+                    mark["x"], mark["y"] = move(mark["x"], mark["y"])
+                    for sample in mark.get("samples") or []:
+                        truth_mod.reframe(sample, name, move, scale)
+            return staged
 
-                await hass.async_add_executor_job(reframe_marks)   # the store is ours while the truth lock is held
-                if not dry:
-                    for name, _t in transforms:
-                        _truth_buffer.forget_floor(name)
-                if not dry and any(v["truth_marks"] for v in out.values()):
-                    await save_truth(hass, store)
-                    _set_truth_marks(store["marks"])
-        except Exception as e:  # noqa: BLE001 - the layout is saved; say what was not moved
-            _LOGGER.error("sextant.import_layout: truth marks not moved with their floor: %s", e)
-            for v in out.values():
-                v["truth_marks_error"] = str(e)
+        staged = await hass.async_add_executor_job(reframe)
         cells = _wifi_heat.get("cells") or {}
         for name, _t in transforms:
-            gone = [k for k in cells if k.rsplit("|", 2)[0] == name]   # "floor|ix|iy"; a floor name may hold a "|"
-            out[name]["wifi_map_cells_dropped"] = len(gone)
-            if not dry:
-                for k in gone:
-                    del cells[k]
-        if not dry and any(v["wifi_map_cells_dropped"] for v in out.values()):
-            try:
-                await save_wifi_heat(hass, _wifi_heat)
-            except Exception as e:  # noqa: BLE001 - kept in memory; the next periodic save writes it
-                _LOGGER.warning("sextant.import_layout: Wi-Fi map not saved: %s", e)
-        return out
+            counts[name]["wifi_map_cells_dropped"] = sum(k.rsplit("|", 2)[0] == name for k in cells)   # "floor|ix|iy"
+        return (None if dry or not any(v["truth_marks"] for v in counts.values()) else staged), counts
+
+    def _switch_frames(layout_import, transforms, marks):
+        """What the positioning cycles keep, onto the new frame, as the layout
+        and marks are saved (under the frame lock: no cycle is running). A solve
+        or a mark begun on the old frame is refused, the position filter starts
+        again, the live fixes move, and nothing else held in the old frame (an
+        anchor, a radar track or claim, the minutes of cycles kept for new
+        marks, the floor's Wi-Fi map cells) is used again."""
+        if marks is not None:
+            _set_truth_marks(marks["marks"])
+        moved_at = time.time()
+        cells = _wifi_heat.get("cells") or {}
+        for name, t in transforms:
+            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
+            _frame_moved_at[name] = moved_at
+            _truth_buffer.forget_floor(name)
+            for store in (_anchor_state, _kf_position_state):
+                for entity in [e for e, v in store.items() if isinstance(v, dict) and v.get("floor") == name]:
+                    store.pop(entity, None)
+            on = lambda v, name=name: (v.get("floor") if isinstance(v, dict) else getattr(v, "floor", None)) == name  # noqa: E731
+            _radar_frame["claims"] = {e: v for e, v in (_radar_frame.get("claims") or {}).items() if not on(v)}
+            _radar_frame["targets"] = [v for v in _radar_frame.get("targets") or [] if not on(v)]
+            _radar_tracker.tracks = [v for v in _radar_tracker.tracks if not on(v)]
+            for row in apitricords:
+                if isinstance(row, dict) and row.get("floor") == name:
+                    for key in ("cords", "raw"):
+                        p = row.get(key)
+                        if isinstance(p, list) and len(p) == 2 and all(layout_import._num(v) for v in p):
+                            row[key] = list(layout_import.move_point(t, *p))
+            for k in [k for k in cells if k.rsplit("|", 2)[0] == name]:
+                del cells[k]
 
     _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
            vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}

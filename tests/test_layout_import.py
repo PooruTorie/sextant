@@ -529,3 +529,27 @@ def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
     mark = run(st.load_truth(hass))["marks"][0]
     assert (mark["x"], mark["y"]) == (1000.0, 30.0) and mark["samples"][0]["floors"]["Ground"]["weighted"][0][:3] == [1000.0, 30.0, 10.0]
     assert list(heat["cells"]) == ["Ground|Annex|0|0"] and _ground(hass)["scale"] == 100.0
+
+
+def test_an_unreadable_truth_store_refuses_and_a_failed_mark_write_puts_the_layout_back(tmp_path, monkeypatch):
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [{"pin_id": "p", "name": "A", "cords": {"x": 1, "y": 1}}], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground", "x": 10.0, "y": 0.0}], "next_id": 2}))
+    before = copy.deepcopy(st.get_layout(hass))
+    sent = [{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}]
+
+    async def unreadable(_h, strict=False):
+        raise OSError("disk")
+    monkeypatch.setattr(sextant, "load_truth", unreadable)
+    with pytest.raises(sextant.HomeAssistantError, match="truth marks could not be read"):
+        run(imp(_Call(source="df", floors=sent)))
+    assert st.get_layout(hass)["floor"][0]["pins"] == before["floor"][0]["pins"]
+    monkeypatch.setattr(sextant, "load_truth", st.load_truth)
+
+    async def no_write(_h, _d):
+        raise OSError("full")
+    monkeypatch.setattr(sextant, "save_truth", no_write)
+    with pytest.raises(OSError):
+        run(imp(_Call(source="df", floors=sent)))
+    assert st.get_layout(hass)["floor"][0]["pins"] == before["floor"][0]["pins"]   # put back: a retry moves it once
+    assert run(st.load_truth(hass))["marks"][0]["x"] == 10.0
