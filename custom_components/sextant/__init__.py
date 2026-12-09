@@ -3434,6 +3434,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     incumbent = update_trilateration_and_zone.last_floor.get(entity)
 
     layout = _layout_for(new_global_data, entity)
+    epochs = dict(_frame_epoch)   # an import that moves a floor while this solves makes its fix stale
     estimator = _thing_estimator(layout, entity)
     refs_by_floor = {}
     thing_vec = {}
@@ -3809,6 +3810,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         tricords = tuple(radar_claim["cords"])
         elected["conf"] = max(elected["conf"], ANCHOR_CONF)
 
+    if tricords is not None and _frame_epoch.get(lowest_floor_name, 0) != epochs.get(lowest_floor_name, 0):
+        tricords = None   # solved in the plan's old frame: the next cycle solves in the new one
     if tricords is not None:
         # Constant-velocity Kalman smoothing of the published position. The RAW
         # trilaterated fix feeds the filter (so the estimate is never biased by
@@ -5087,6 +5090,7 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
                 seen_by[r] = seen_by.get(r, 0) + 1
     still_speed = _tuning(layout, "stationary_speed")
     row_of = {r["ent"]: r for r in rows}
+    frames = dict(_frame_epoch)   # the targets' frame: a floor moved meanwhile pins nothing
     seen = set()
     for t in targets:
         members = t.get("radars") or [t["radar"]]
@@ -5107,13 +5111,13 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
             continue
         if now - prev["since"] < AUTO_PIN_STILL_S or now - _radar_last_pin.get(ent, 0.0) < AUTO_PIN_EVERY_S:
             continue
-        if await _add_auto_pin(hass, ent, t, scale, now):
+        if await _add_auto_pin(hass, ent, t, scale, now, frames.get(t["floor"], 0)):
             _radar_last_pin[ent] = now
     for ent in [e for e in _radar_still if e not in seen]:
         _radar_still.pop(ent, None)
 
 
-async def _add_auto_pin(hass, ent, target, scale, now):
+async def _add_auto_pin(hass, ent, target, scale, now, frame=None):
     """Record an automatic location pin at a radar target. False when there
     are too few recent cycles to pin, or a recent pin is already that close."""
     # Nothing from before the radar saw them settle here, nor from before they moved.
@@ -5123,6 +5127,8 @@ async def _add_auto_pin(hass, ent, target, scale, now):
         return False
     x, y = target["cords"]
     async with TRUTH_LOCK:  # the Tune page edits the same file
+        if frame is not None and _frame_epoch.get(target["floor"], 0) != frame:
+            return False   # an import moved the floor since the target was seen
         store = await load_truth(hass)
         marks = store.setdefault("marks", [])
         mine = [m for m in marks if m.get("entity") == ent and str(m.get("source") or "").startswith(AUTO_PIN_SOURCE)]
@@ -9853,14 +9859,15 @@ def _register_calibration_services(hass) -> None:
                     # lock under the layout lock: nothing takes them the other way round.
                     async with TRUTH_LOCK:
                         lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                        kept = await _move_kept_points(hass, layout_import, transforms, False, locked=True)
                         for name, _t in transforms:
-                            # A mark begun before this is refused, the position filter starts again, and an
-                            # anchored thing is not put back at its old pixels.
-                            # shortcut: a solve already in the executor may publish one cycle in the old frame.
+                            # Last, once the marks have moved: a mark or a solve begun before this is
+                            # refused, the position filter starts again, and an anchored thing is not put
+                            # back at its old pixels.
                             _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
                             for entity in [e for e, a in _anchor_state.items() if isinstance(a, dict) and a.get("floor") == name]:
                                 _anchor_state.pop(entity, None)
-                        return lost, await _move_kept_points(hass, layout_import, transforms, False, locked=True)
+                        return lost, kept
 
                 saving = asyncio.ensure_future(_commit())
                 try:
