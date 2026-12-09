@@ -1375,6 +1375,7 @@ _truth_marks = []
 # Floor name -> how many times an import moved it into a new plan frame: a
 # truth mark whose samples were taken before a move is refused (ws_truth_mark).
 _frame_epoch = {}
+_frame_moved_at = {}   # floor name -> when; a fix from before is not a Wi-Fi map sample
 _mark_ref_cache = {"key": None, "refs": []}
 
 
@@ -2442,8 +2443,9 @@ async def update_tracked_entities(hass):
             ensure_sensors_for_things(hass, unique_values)
             # Use a separate copy per entity to avoid cross-entity mutation side effects.
             layout, version = get_layout(hass), get_layout_version(hass)
+            epochs = dict(_frame_epoch)   # the frames this layout copy is in (sextant.import_layout's transform)
             _refresh_fingerprint_references(hass, layout, now_ts)
-            new_global_data = [{"entity": ent, "data": _thing_layout(layout)} for ent in unique_values]
+            new_global_data = [{"entity": ent, "data": _thing_layout(layout), "epochs": epochs} for ent in unique_values]
 
             started = time.perf_counter()
             await process_entities(hass, new_global_data, cycle=(layout, version))
@@ -3434,7 +3436,9 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     incumbent = update_trilateration_and_zone.last_floor.get(entity)
 
     layout = _layout_for(new_global_data, entity)
-    epochs = dict(_frame_epoch)   # an import that moves a floor while this solves makes its fix stale
+    # The frames the cycle's layout copy is in: an import that moves a floor meanwhile makes this fix stale.
+    epochs = next((e.get("epochs") for e in new_global_data if e.get("entity") == entity and e.get("epochs") is not None), None)
+    epochs = dict(_frame_epoch) if epochs is None else epochs
     estimator = _thing_estimator(layout, entity)
     refs_by_floor = {}
     thing_vec = {}
@@ -6300,7 +6304,8 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
             # belong to either spot.
             kind = "watch" if "watch" in f"{c.get('name')} {a.get('entity')}".lower() else "phone"
             mine = [e for e in things if classes.get(e) == kind and isinstance((rows.get(e) or {}).get("updated"), (int, float))
-                    and 0 <= now - rows[e]["updated"] <= WIFI_HEAT_FIX_S]
+                    and 0 <= now - rows[e]["updated"] <= WIFI_HEAT_FIX_S
+                    and rows[e]["updated"] > _frame_moved_at.get(rows[e].get("floor"), 0.0)]
             if len(mine) != 1:
                 continue
             row = rows[mine[0]]
@@ -9859,15 +9864,20 @@ def _register_calibration_services(hass) -> None:
                     # lock under the layout lock: nothing takes them the other way round.
                     async with TRUTH_LOCK:
                         lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
-                        kept = await _move_kept_points(hass, layout_import, transforms, False, locked=True)
+                        moved_at = time.time()
                         for name, _t in transforms:
-                            # Last, once the marks have moved: a mark or a solve begun before this is
-                            # refused, the position filter starts again, and an anchored thing is not put
-                            # back at its old pixels.
+                            # As the new layout becomes visible: a solve or a mark begun on the old one is
+                            # refused, the position filter starts again, and nothing held from the old
+                            # frame (an anchor, a radar track or claim, a fix for the Wi-Fi map) is used.
                             _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
+                            _frame_moved_at[name] = moved_at
                             for entity in [e for e, a in _anchor_state.items() if isinstance(a, dict) and a.get("floor") == name]:
                                 _anchor_state.pop(entity, None)
-                        return lost, kept
+                            on = lambda t, name=name: (t.get("floor") if isinstance(t, dict) else getattr(t, "floor", None)) == name  # noqa: E731
+                            _radar_frame["claims"] = {e: t for e, t in (_radar_frame.get("claims") or {}).items() if not on(t)}
+                            _radar_frame["targets"] = [t for t in _radar_frame.get("targets") or [] if not on(t)]
+                            _radar_tracker.tracks = [t for t in _radar_tracker.tracks if not on(t)]
+                        return lost, await _move_kept_points(hass, layout_import, transforms, False, locked=True)
 
                 saving = asyncio.ensure_future(_commit())
                 try:
