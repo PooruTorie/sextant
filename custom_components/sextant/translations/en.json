@@ -121,7 +121,7 @@
         },
         "floors": {
           "name": "Floors",
-          "description": "One entry per floor - id (the source's own), name, floor_id, level, elevation (m), scale (px per m), image (a /local/ path, copied in as the floor's plan), adopt, transform ({a, b, c, d, tx, ty}: old plan pixels to new, x' = a x + b y + tx, y' = c x + d y + ty; a turn, a scale and a shift only, with adopt), and the lists rooms (id, name, area_id, cords), pins (id, name, x, y) and proxies (address, x, y, height)."
+          "description": "One entry per floor - id (the source's own), name, floor_id, level, elevation (m), scale (px per m), image (a /local/ path, copied in as the floor's plan), adopt, transform (a, b, c, d, tx, ty: old plan pixels to new, x' = a x + b y + tx, y' = c x + d y + ty; a turn, a scale and a shift only, with adopt), and the lists rooms (id, name, area_id, cords), pins (id, name, x, y) and proxies (address, x, y, height)."
         },
         "dry_run": {
           "name": "Dry run",
