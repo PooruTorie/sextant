@@ -344,12 +344,15 @@ def _truth_store(hass) -> Store:
     return store
 
 
-async def load_truth(hass) -> dict:
+async def load_truth(hass, strict=False) -> dict:
     """``{"marks": [...], "next_id": int}``; empty when none. Marks carry their samples,
-    so they stay re-evaluable after a restart (see truth.py)."""
+    so they stay re-evaluable after a restart (see truth.py). ``strict`` raises
+    when the file cannot be read instead of answering empty."""
     try:
         data = await _truth_store(hass).async_load()
     except Exception as e:
+        if strict:
+            raise
         _LOGGER.warning("Could not load truth marks: %s", e)
         return {"marks": [], "next_id": 1}
     if not isinstance(data, dict):

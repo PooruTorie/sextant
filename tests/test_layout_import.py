@@ -407,3 +407,157 @@ def test_an_addressless_proxy_is_matched_by_slug(tmp_path, monkeypatch):
     out = run(imp(_Call(source="df", floors=[_floor(adopt=True)])))
     rx = _ground(hass)["receivers"]
     assert len(rx) == 1 and rx[0]["address"] == MAC.lower() and out["floors"][0]["proxies"]["updated"] == [MAC.lower()]
+
+
+TURN = {"a": 0.0, "b": -2.0, "c": 2.0, "d": 0.0, "tx": 1000.0, "ty": 10.0}   # a quarter turn clockwise, twice the size
+
+
+def test_move_floor_turns_scales_and_shifts_everything_on_it():
+    from sextant import robots
+    floor = {"name": "Ground", "zones": [{"zone_id": "z", "cords": [{"x": 10, "y": 0, "r": 5}, {"x": 0, "y": 0}]}],
+             "subzones": [{"sub_zone_id": "s", "cords": [{"x": 1, "y": 2}]}], "pins": [{"pin_id": "p", "cords": {"x": 3, "y": 4}}],
+             "receivers": [{"entity_id": "r", "cords": {"x": 5, "y": 6}}, {"entity_id": "unplaced", "cords": None}],
+             "remarks": [{"remark_id": "m", "cords": {"x": 7, "y": 8}}], "access_points": [{"ap_id": "a", "cords": {"x": 9, "y": 9}}],
+             "radars": [{"radar_id": "d", "cords": {"x": 0, "y": 10}, "heading": 300}],
+             "bias_field": {"cell_m": 1.0, "cell_px": 100.0, "x0": 0, "y0": 0, "values": [[1.0]]}}
+    fit = {"scale": 0.1, "theta": 0.3, "reflect": True, "tx": 50.0, "ty": -20.0}
+    layout = {"floor": [floor], "robots": {"vacuum.r": {"floor": "Ground", "fit": {"transform": dict(fit)}},
+                                           "vacuum.up": {"floor": "Upstairs", "fit": {"transform": dict(fit)}}}}
+    moved = layout_import.move_floor(layout, floor, TURN)
+    assert floor["zones"][0]["cords"][0] == {"x": 1000.0, "y": 30.0, "r": 10.0}   # (10, 0) -> (0, 20) + shift
+    assert floor["pins"][0]["cords"] == {"x": 992.0, "y": 16.0} and floor["receivers"][1]["cords"] is None
+    assert floor["radars"][0]["heading"] == 30.0 and floor["radars"][0]["cords"] == {"x": 980.0, "y": 10.0}
+    assert "bias_field" not in floor and moved["bias_field_dropped"]
+    assert moved == {"zones": 1, "subzones": 1, "pins": 1, "receivers": 1, "remarks": 1, "access_points": 1,
+                     "radars": 1, "bias_field_dropped": True, "robots": 1}
+    new = layout["robots"]["vacuum.r"]["fit"]["transform"]
+    for p in ((0, 0), (1234, -567)):
+        want = layout_import.move_point(TURN, *robots.apply(fit, p))
+        assert robots.apply(new, p) == pytest.approx(want, abs=1e-3)
+    assert layout["robots"]["vacuum.up"]["fit"]["transform"] == fit
+    # Without a turn the bias field moves with the floor.
+    floor = {"name": "G", "bias_field": {"cell_m": 1.0, "cell_px": 100.0, "x0": 10, "y0": 20, "values": [[1.0]]}}
+    layout_import.move_floor({"floor": [floor]}, floor, {"a": 1.5, "b": 0, "c": 0, "d": 1.5, "tx": 5, "ty": 0})
+    assert floor["bias_field"]["x0"] == 20.0 and floor["bias_field"]["y0"] == 30.0 and floor["bias_field"]["cell_px"] == 150.0
+
+
+def test_a_transform_must_be_a_turn_scale_and_shift_on_an_adopted_floor():
+    ok = {"a": 0.98, "b": -0.17, "c": 0.17, "d": 0.98, "tx": 3, "ty": 4}
+    assert layout_import.check([{"id": "f", "adopt": True, "transform": ok}]) is None
+    assert "adopt" in layout_import.check([{"id": "f", "transform": ok}])
+    for bad in ({**ok, "d": -0.98}, {**ok, "b": 0.5}, {**ok, "d": 0.5}, {"a": 20, "b": 0, "c": 0, "d": 20, "tx": 0, "ty": 0},
+                {"a": 0, "b": 0, "c": 0, "d": 0, "tx": 0, "ty": 0}):
+        assert layout_import.check([{"id": "f", "adopt": True, "transform": bad}]) is not None
+
+
+def test_adopting_with_a_transform_moves_sextants_items_marks_and_wifi_map(tmp_path, monkeypatch):
+    mine = {"name": "Ground Floor", "floor_id": "ground_floor", "scale": 50.0, "pins": [],
+            "zones": [{"zone_id": "z0", "entity_id": "Kitchen", "area_id": "kitchen", "poly": True, "cords": SQUARE}],
+            "subzones": [{"sub_zone_id": "s0", "entity_id": "Stool", "parent": "z0", "poly": True,
+                          "cords": [{"x": 10, "y": 10}, {"x": 20, "y": 10}, {"x": 20, "y": 20}]}],
+            "receivers": [{"entity_id": "kitchen_proxy", "address": MAC.lower(), "cords": {"x": 5, "y": 5}},
+                          {"entity_id": "hall_proxy", "address": "aa:bb:cc:dd:ee:02", "cords": {"x": 100, "y": 0}}]}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground Floor", "x": 100.0, "y": 0.0},
+                                       {"id": 2, "floor": "Upstairs", "x": 1.0, "y": 1.0}], "next_id": 3}))
+    heat = {"cells": {"Ground Floor|0|0": {"t": 1}, "Upstairs|0|0": {"t": 1}}, "bias": {}, "last": {}}
+    monkeypatch.setattr(sextant, "_wifi_heat", heat)
+    shift = {"a": 2.0, "b": 0.0, "c": 0.0, "d": 2.0, "tx": 7.0, "ty": 0.0}
+    sent = _floor(adopt=True, transform=shift, rooms=None, pins=None)   # only the kitchen proxy is DF's
+    before = copy.deepcopy(st.get_layout(hass))
+    out = run(imp(_Call(source="df", floors=[sent], dry_run=True)))
+    assert out["floors"][0]["moved"] == {"zones": 1, "subzones": 1, "receivers": 2, "truth_marks": 1, "wifi_map_cells_dropped": 1}
+    assert st.get_layout(hass) == before and len(heat["cells"]) == 2
+    out = run(imp(_Call(source="df", floors=[sent])))
+    f = st.get_layout(hass)["floor"][0]
+    assert f["subzones"][0]["cords"][0] == {"x": 27.0, "y": 20.0} and f["zones"][0]["cords"][1] == {"x": 807.0, "y": 0.0}
+    by = {r["entity_id"]: r["cords"] for r in f["receivers"]}
+    assert by == {"kitchen_proxy": {"x": 200.0, "y": 200.0}, "hall_proxy": {"x": 207.0, "y": 0.0}}
+    marks = {m["id"]: (m["x"], m["y"]) for m in run(st.load_truth(hass))["marks"]}
+    assert marks == {1: (207.0, 0.0), 2: (1.0, 1.0)} and list(heat["cells"]) == ["Upstairs|0|0"]
+
+
+def test_transform_review_edges():
+    from sextant import truth
+    # Points take the matrix as sent; a rounded fit is not squared off.
+    assert layout_import.move_point({"a": 1, "b": 0, "c": 0, "d": 1.009, "tx": 0, "ty": 0}, 0, 4000) == (0, 4036.0)
+    # A marked dock moves too, with or without a fit.
+    layout = {"floor": [{"name": "G"}], "robots": {"vacuum.e": {"floor": "G", "dock_plan": [10.0, 0.0]}}}
+    layout_import.move_floor(layout, layout["floor"][0], TURN)
+    assert layout["robots"]["vacuum.e"]["dock_plan"] == [1000.0, 30.0]
+    # A resized floor sent without a scale gets one to match; a sent scale wins.
+    for sent, want in ((None, 100.0), (80.0, 80.0)):
+        lay = {"floor": [{"name": "G", "scale": 50.0, "source": {"integration": "df", "id": "f"}}]}
+        layout_import.apply(lay, "df", [{"id": "f", "adopt": True, "transform": TURN, **({"scale": sent} if sent else {})}])
+        assert lay["floor"][0]["scale"] == want
+    # A truth sample's solver geometry follows its mark.
+    sample = {"floors": {"G": {"weighted": [(10.0, 0.0, 5.0, 1.0, 2.0)], "bounds": (0.0, 0.0, 10.0, 10.0), "scale": 50.0, "min_wr": 1.5},
+                         "Up": {"weighted": [(1.0, 1.0, 1.0, 1.0, 1.0)], "bounds": None, "scale": 50.0}}}
+    move = lambda x, y: layout_import.move_point(TURN, x, y)
+    assert truth.reframe(sample, "G", move, 2.0) and not truth.reframe(sample, "Gone", move, 2.0)
+    assert sample["floors"]["G"] == {"weighted": ((1000.0, 30.0, 10.0, 1.0, 4.0),), "bounds": (980.0, 10.0, 1000.0, 30.0), "scale": 100.0, "min_wr": 3.0}
+    # A legacy bias grid (no cell_px) is kept on a straight move, sized from the old scale.
+    floor = {"name": "G", "scale": 50.0, "bias_field": {"cell_m": 1.0, "x0": 0, "y0": 0, "values": [[1.0]]}}
+    layout_import.move_floor({"floor": [floor]}, floor, {"a": 2, "b": 0, "c": 0, "d": 2, "tx": 0, "ty": 0})
+    assert floor["bias_field"]["cell_px"] == 100.0
+    # A radar left at the default heading turns too; a non-finite coefficient is refused.
+    floor = {"name": "G", "radars": [{"radar_id": "d", "cords": {"x": 0, "y": 0}}]}
+    layout_import.move_floor({"floor": [floor]}, floor, TURN)
+    assert floor["radars"][0]["heading"] == 90.0
+    assert "finite" in layout_import.check([{"id": "f", "adopt": True, "transform": {**TURN, "ty": float("nan")}}])
+    assert sample["floors"]["Up"]["weighted"] == [(1.0, 1.0, 1.0, 1.0, 1.0)]
+
+
+def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    sample = {"floors": {"Ground": {"weighted": [[10.0, 0.0, 5.0, 1.0, 2.0]], "bounds": [0, 0, 10, 10], "scale": 50.0}}}
+    run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground", "x": 10.0, "y": 0.0, "samples": [sample]}], "next_id": 2}))
+    heat = {"cells": {"Ground|0|0": {}, "Ground|Annex|0|0": {}}, "bias": {}, "last": {}}
+    monkeypatch.setattr(sextant, "_wifi_heat", heat)
+    from sextant import truth
+    buf = truth.Buffer()
+    buf._by_entity["cat"] = [{"floors": {"Ground": {}, "Up": {}}}]
+    monkeypatch.setattr(sextant, "_truth_buffer", buf)
+    run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
+    assert list(buf._by_entity["cat"][0]["floors"]) == ["Up"]
+    assert sextant._frame_epoch["Ground"] >= 1
+    # The position filter on that floor starts again from the next fix.
+    sextant._kf_position_state["cat"] = {"x": None, "P": None, "ts": __import__("time").time(), "floor": "Ground", "scale": 100.0, "frame": 0}
+    assert sextant._kalman_position_update("cat", "Ground", (5.0, 6.0), 100.0, None) == (5.0, 6.0)
+    sextant._kf_position_state.pop("cat", None)
+    mark = run(st.load_truth(hass))["marks"][0]
+    assert (mark["x"], mark["y"]) == (1000.0, 30.0) and mark["samples"][0]["floors"]["Ground"]["weighted"][0][:3] == [1000.0, 30.0, 10.0]
+    assert list(heat["cells"]) == ["Ground|Annex|0|0"] and _ground(hass)["scale"] == 100.0
+
+
+def test_an_unreadable_truth_store_refuses_and_a_failed_mark_write_puts_the_layout_back(tmp_path, monkeypatch):
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [{"pin_id": "p", "name": "A", "cords": {"x": 1, "y": 1}}], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground", "x": 10.0, "y": 0.0}], "next_id": 2}))
+    before = copy.deepcopy(st.get_layout(hass))
+    sent = [{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}]
+
+    async def unreadable(_h, strict=False):
+        raise OSError("disk")
+    monkeypatch.setattr(sextant, "load_truth", unreadable)
+    with pytest.raises(sextant.HomeAssistantError, match="truth marks could not be read"):
+        run(imp(_Call(source="df", floors=sent)))
+    assert st.get_layout(hass)["floor"][0]["pins"] == before["floor"][0]["pins"]
+    monkeypatch.setattr(sextant, "load_truth", st.load_truth)
+
+    async def no_write(_h, _d):
+        raise OSError("full")
+    monkeypatch.setattr(sextant, "save_truth", no_write)
+    with pytest.raises(OSError):
+        run(imp(_Call(source="df", floors=sent)))
+    assert st.get_layout(hass)["floor"][0]["pins"] == before["floor"][0]["pins"]   # nothing moved: a retry moves it once
+    assert run(st.load_truth(hass))["marks"][0]["x"] == 10.0
+    monkeypatch.setattr(sextant, "save_truth", st.save_truth)
+
+    async def no_layout(*_a, **_k):
+        raise OSError("full")
+    monkeypatch.setattr(sextant, "save_layout", no_layout)
+    with pytest.raises(OSError):
+        run(imp(_Call(source="df", floors=sent)))
+    assert run(st.load_truth(hass))["marks"][0]["x"] == 10.0   # the marks written first are put back

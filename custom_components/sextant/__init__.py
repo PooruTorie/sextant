@@ -2,6 +2,7 @@ import aiofiles
 import aiofiles.os
 import collections
 import contextlib
+import copy
 import itertools
 import importlib
 import importlib.util
@@ -1372,6 +1373,14 @@ def _fingerprint_wanted(layout):
 # Truth marks as stored (with their samples), and the references built from
 # them under the corrections in force when they were last built.
 _truth_marks = []
+# Floor name -> how many times an import moved it into a new plan frame: a
+# truth mark whose samples were taken before a move is refused (ws_truth_mark).
+_frame_epoch = {}
+# Held by each positioning cycle, and by an import that moves a floor while it
+# switches the layout, the marks and what the cycles keep: no cycle sees half.
+# Taken before the layout lock, never after it.
+FRAME_LOCK = asyncio.Lock()
+_frame_moved_at = {}   # floor name -> when; a fix from before is not a Wi-Fi map sample
 _mark_ref_cache = {"key": None, "refs": []}
 
 
@@ -2225,7 +2234,9 @@ def _kalman_position_update(entity, floor_name, meas, scale, bounds):
     # while, so the filter starts again. A state from before this was kept
     # has no scale and is taken as matching.
     rescaled = st is not None and st.get("scale") not in (None, s)
-    if st is None or st["floor"] != floor_name or now - st["ts"] > KF_MAX_GAP_S or rescaled:
+    # So is a floor an import moved since (sextant.import_layout's transform).
+    reframed = st is not None and st.get("frame", 0) != _frame_epoch.get(floor_name, 0)
+    if st is None or st["floor"] != floor_name or now - st["ts"] > KF_MAX_GAP_S or rescaled or reframed:
         v_var = (KF_INIT_VEL_UNC_MS * s) ** 2
         _kf_position_state[entity] = {
             "x": np.array([zx, zy, 0.0, 0.0], dtype=float),
@@ -2233,6 +2244,7 @@ def _kalman_position_update(entity, floor_name, meas, scale, bounds):
             "ts": now,
             "floor": floor_name,
             "scale": s,
+            "frame": _frame_epoch.get(floor_name, 0),
         }
         return _clip(zx, zy)
 
@@ -2434,14 +2446,16 @@ async def update_tracked_entities(hass):
             # A thing added to Bermuda since setup has no sensors yet.
             from .sensor import ensure_sensors_for_things  # sensor.py imports this package
             ensure_sensors_for_things(hass, unique_values)
-            # Use a separate copy per entity to avoid cross-entity mutation side effects.
-            layout, version = get_layout(hass), get_layout_version(hass)
-            _refresh_fingerprint_references(hass, layout, now_ts)
-            new_global_data = [{"entity": ent, "data": _thing_layout(layout)} for ent in unique_values]
+            async with FRAME_LOCK:
+                # Use a separate copy per entity to avoid cross-entity mutation side effects.
+                layout, version = get_layout(hass), get_layout_version(hass)
+                epochs = dict(_frame_epoch)   # the frames this layout copy is in (sextant.import_layout's transform)
+                _refresh_fingerprint_references(hass, layout, now_ts)
+                new_global_data = [{"entity": ent, "data": _thing_layout(layout), "epochs": epochs} for ent in unique_values]
 
-            started = time.perf_counter()
-            await process_entities(hass, new_global_data, cycle=(layout, version))
-            _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
+                started = time.perf_counter()
+                await process_entities(hass, new_global_data, cycle=(layout, version))
+                _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
             async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
 
         except Exception as e:  # noqa: BLE001 - one bad cycle must not end the loop
@@ -3428,6 +3442,9 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     incumbent = update_trilateration_and_zone.last_floor.get(entity)
 
     layout = _layout_for(new_global_data, entity)
+    # The frames the cycle's layout copy is in: an import that moves a floor meanwhile makes this fix stale.
+    epochs = next((e.get("epochs") for e in new_global_data if e.get("entity") == entity and e.get("epochs") is not None), None)
+    epochs = dict(_frame_epoch) if epochs is None else epochs
     estimator = _thing_estimator(layout, entity)
     refs_by_floor = {}
     thing_vec = {}
@@ -3803,6 +3820,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         tricords = tuple(radar_claim["cords"])
         elected["conf"] = max(elected["conf"], ANCHOR_CONF)
 
+    if tricords is not None and _frame_epoch.get(lowest_floor_name, 0) != epochs.get(lowest_floor_name, 0):
+        tricords = None   # solved in the plan's old frame: the next cycle solves in the new one
     if tricords is not None:
         # Constant-velocity Kalman smoothing of the published position. The RAW
         # trilaterated fix feeds the filter (so the estimate is never biased by
@@ -5018,7 +5037,8 @@ async def _radar_cycle(hass, layout, now=None):
              if isinstance(z, dict) and not z.get("no_go") and isinstance(z.get("hold_s"), (int, float)) and z["hold_s"] >= 0}
     tracks = _radar_tracker.update(targets, now, scales, holds)
     # Pair per floor, against each thing's Bluetooth fix from the last cycle.
-    rows = [r for r in apitricords if isinstance(r, dict) and now - (r.get("updated") or 0) <= RADAR_FRESH_S]
+    rows = [r for r in apitricords if isinstance(r, dict) and now - (r.get("updated") or 0) <= RADAR_FRESH_S
+            and (r.get("updated") or 0) > _frame_moved_at.get(r.get("floor"), 0.0)]   # not a fix from before its floor moved
     radius_m = _tuning(layout, "mmwave_pair_m")
     for floor in {t["floor"] for t in tracks}:
         scale = scales.get(floor) or 1.0
@@ -5081,6 +5101,7 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
                 seen_by[r] = seen_by.get(r, 0) + 1
     still_speed = _tuning(layout, "stationary_speed")
     row_of = {r["ent"]: r for r in rows}
+    frames = dict(_frame_epoch)   # the targets' frame: a floor moved meanwhile pins nothing
     seen = set()
     for t in targets:
         members = t.get("radars") or [t["radar"]]
@@ -5101,13 +5122,13 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
             continue
         if now - prev["since"] < AUTO_PIN_STILL_S or now - _radar_last_pin.get(ent, 0.0) < AUTO_PIN_EVERY_S:
             continue
-        if await _add_auto_pin(hass, ent, t, scale, now):
+        if await _add_auto_pin(hass, ent, t, scale, now, frames.get(t["floor"], 0)):
             _radar_last_pin[ent] = now
     for ent in [e for e in _radar_still if e not in seen]:
         _radar_still.pop(ent, None)
 
 
-async def _add_auto_pin(hass, ent, target, scale, now):
+async def _add_auto_pin(hass, ent, target, scale, now, frame=None):
     """Record an automatic location pin at a radar target. False when there
     are too few recent cycles to pin, or a recent pin is already that close."""
     # Nothing from before the radar saw them settle here, nor from before they moved.
@@ -5117,6 +5138,8 @@ async def _add_auto_pin(hass, ent, target, scale, now):
         return False
     x, y = target["cords"]
     async with TRUTH_LOCK:  # the Tune page edits the same file
+        if frame is not None and _frame_epoch.get(target["floor"], 0) != frame:
+            return False   # an import moved the floor since the target was seen
         store = await load_truth(hass)
         marks = store.setdefault("marks", [])
         mine = [m for m in marks if m.get("entity") == ent and str(m.get("source") or "").startswith(AUTO_PIN_SOURCE)]
@@ -6288,7 +6311,8 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
             # belong to either spot.
             kind = "watch" if "watch" in f"{c.get('name')} {a.get('entity')}".lower() else "phone"
             mine = [e for e in things if classes.get(e) == kind and isinstance((rows.get(e) or {}).get("updated"), (int, float))
-                    and 0 <= now - rows[e]["updated"] <= WIFI_HEAT_FIX_S]
+                    and 0 <= now - rows[e]["updated"] <= WIFI_HEAT_FIX_S
+                    and rows[e]["updated"] > _frame_moved_at.get(rows[e].get("floor"), 0.0)]
             if len(mine) != 1:
                 continue
             row = rows[mine[0]]
@@ -9794,11 +9818,20 @@ def _register_calibration_services(hass) -> None:
         from .zone_adjust import confine_spots  # noqa: PLC0415
 
         source, dry = call.data["source"], call.data["dry_run"]
+        kept = {}
         if (problem := layout_import.check(call.data["floors"])) is not None:
             raise HomeAssistantError(f"Not imported: {problem}")
         scanners = bermuda_source.async_get_scanner_directory(hass) or {}
         maps_path = maps_dir(hass)
-        async with LAYOUT_LOCK:
+        reframing = not dry and any(f.get("transform") is not None for f in call.data["floors"])
+        async with contextlib.AsyncExitStack() as locks:
+            # A floor changing frames: the positioning cycles wait, and its truth marks move in the
+            # same step as the layout. Frame, layout, truth: the order every holder takes them in.
+            if reframing:
+                await locks.enter_async_context(FRAME_LOCK)
+            await locks.enter_async_context(LAYOUT_LOCK)
+            if reframing:
+                await locks.enter_async_context(TRUTH_LOCK)
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
                 data = {"floor": []}
@@ -9807,6 +9840,7 @@ def _register_calibration_services(hass) -> None:
             except ValueError as e:
                 raise HomeAssistantError(f"Not imported: {e}") from e
             images, rooms_changed = report.pop("images"), set(report.pop("rooms_changed"))
+            transforms = report.pop("transforms")
             if (problem := await hass.async_add_executor_job(layout_check.layout_problem, data)) is not None:
                 raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
             by_name = {f["name"]: f for f in data["floor"]}
@@ -9826,6 +9860,7 @@ def _register_calibration_services(hass) -> None:
             # A spot confinement gave a room of its own is not orphaned any more.
             report["orphaned_spots"] = [spot.get("entity_id") for spot in report["orphaned_spots"] if not spot.get("parent")]
             report["lost"] = []
+            marks, kept = await _stage_marks(hass, layout_import, transforms, dry)
             if not dry:
                 # Plans first, kept undoable until the layout is saved, so the
                 # change event never names a floor whose plan is not there yet.
@@ -9837,8 +9872,24 @@ def _register_calibration_services(hass) -> None:
                     with contextlib.suppress(Exception):
                         await hass.async_add_executor_job(_undo_floor_images, await installing)
                     raise
-                saving = asyncio.ensure_future(save_layout(hass, data, source=source,
-                                                            also=[name for name, *_ in plans]))
+                async def _commit():
+                    # One shielded step: a cancelled call that saved the floor still moves its marks.
+                    # The marks are written first: until the layout is, nothing reads them from disk
+                    # (the truth lock is held) and the ones in memory are still the old frame's.
+                    if marks is not None:
+                        await save_truth(hass, marks[0])
+                    try:
+                        lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                    except Exception:
+                        if marks is not None:
+                            await save_truth(hass, marks[1])   # back as they were: a retry moves them once
+                        raise
+                    if transforms:
+                        # No await since the layout was published: no loop (radar, robots) sees half a switch.
+                        _switch_frames(layout_import, transforms, marks and marks[0])
+                    return lost
+
+                saving = asyncio.ensure_future(_commit())
                 try:
                     report["lost"] = await asyncio.shield(saving)
                 except asyncio.CancelledError:
@@ -9852,6 +9903,14 @@ def _register_calibration_services(hass) -> None:
                     await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise
                 await hass.async_add_executor_job(_drop_backups, undo)
+        if transforms and not dry and any(v["wifi_map_cells_dropped"] for v in kept.values()):
+            try:
+                await save_wifi_heat(hass, _wifi_heat)
+            except Exception as e:  # noqa: BLE001 - kept in memory; the next periodic save writes it
+                _LOGGER.warning("sextant.import_layout: Wi-Fi map not saved: %s", e)
+        for entry in report["floors"]:
+            if entry.get("floor") in kept:
+                entry.setdefault("moved", {}).update(kept[entry["floor"]])
         if not dry:
             try:
                 refresh_receivers_from_coords(hass, data)
@@ -9862,6 +9921,70 @@ def _register_calibration_services(hass) -> None:
         report["dry_run"] = dry
         _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])
         return report
+
+    async def _stage_marks(hass, layout_import, transforms, dry):
+        """(the truth store with an adopted floor's marks moved (plan pixels, and
+        their samples' solver geometry), the store as it was), or None when none move; and per floor
+        the counts the report gives, the Wi-Fi map cells to drop included. A
+        store that cannot be read refuses the import before anything changes."""
+        if not transforms:
+            return None, {}
+        try:
+            store = await load_truth(hass, strict=True)   # an unreadable store is not an empty one
+        except Exception as e:
+            raise HomeAssistantError(f"Not imported: the truth marks could not be read to move them: {e}") from e
+        counts = {name: {"truth_marks": 0, "wifi_map_cells_dropped": 0} for name, _t in transforms}
+
+        def reframe():   # in the executor: thousands of stored solver points, on a copy
+            staged = copy.deepcopy(store)
+            for name, t in transforms:
+                move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
+                for mark in staged["marks"]:
+                    if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
+                        continue
+                    counts[name]["truth_marks"] += 1
+                    mark["x"], mark["y"] = move(mark["x"], mark["y"])
+                    for sample in mark.get("samples") or []:
+                        truth_mod.reframe(sample, name, move, scale)
+            return staged
+
+        staged = await hass.async_add_executor_job(reframe)
+        cells = _wifi_heat.get("cells") or {}
+        for name, _t in transforms:
+            counts[name]["wifi_map_cells_dropped"] = sum(k.rsplit("|", 2)[0] == name for k in cells)   # "floor|ix|iy"
+        return (None if dry or not any(v["truth_marks"] for v in counts.values()) else (staged, store)), counts
+
+    def _switch_frames(layout_import, transforms, marks):
+        """What the positioning cycles keep, onto the new frame, as the layout
+        and marks are saved (under the frame lock: no cycle is running). A solve
+        or a mark begun on the old frame is refused, the position filter starts
+        again, the live fixes move, and nothing else held in the old frame (an
+        anchor, a radar track or claim, the minutes of cycles kept for new
+        marks, the floor's Wi-Fi map cells) is used again."""
+        if marks is not None:
+            _set_truth_marks(marks["marks"])
+        moved_at = time.time()
+        cells = _wifi_heat.get("cells") or {}
+        for name, t in transforms:
+            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
+            _frame_moved_at[name] = moved_at
+            _truth_buffer.forget_floor(name)
+            for store in (_anchor_state, _kf_position_state):
+                for entity in [e for e, v in store.items() if isinstance(v, dict) and v.get("floor") == name]:
+                    store.pop(entity, None)
+            on = lambda v, name=name: (v.get("floor") if isinstance(v, dict) else getattr(v, "floor", None)) == name  # noqa: E731
+            _radar_frame["claims"] = {e: v for e, v in (_radar_frame.get("claims") or {}).items() if not on(v)}
+            _radar_frame["targets"] = [v for v in _radar_frame.get("targets") or [] if not on(v)]
+            _radar_tracker.tracks = [v for v in _radar_tracker.tracks if not on(v)]
+            for row in apitricords:
+                if isinstance(row, dict) and row.get("floor") == name:
+                    for key in ("cords", "raw"):
+                        p = row.get(key)
+                        if isinstance(p, list) and len(p) == 2 and all(layout_import._num(v) for v in p):
+                            row[key] = list(layout_import.move_point(t, *p))
+                    row["radii"], row["fp"] = [], None   # the Live page's circles and matches, until the next solve
+            for k in [k for k in cells if k.rsplit("|", 2)[0] == name]:
+                del cells[k]
 
     _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
            vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}
@@ -9880,6 +10003,9 @@ def _register_calibration_services(hass) -> None:
                 vol.Optional("scale"): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=10000)),
                 vol.Optional("image"): cv.string,
                 vol.Optional("adopt", default=False): cv.boolean,
+                vol.Optional("transform"): vol.Schema({
+                    vol.Required(k): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))
+                    for k in ("a", "b", "c", "d", "tx", "ty")}),
                 vol.Optional("rooms"): vol.All([vol.Schema({
                     vol.Required("id"): _id,
                     vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=100)),

@@ -97,6 +97,13 @@ class Buffer:
             sample["raw_vec"] = {str(k): float(v) for k, v in raw_vec.items()}
         self._by_entity.setdefault(entity, deque(maxlen=self._maxlen)).append(sample)
 
+    def forget_floor(self, floor) -> None:
+        """Drop every buffered cycle's ``floor`` (its plan changed frame): the
+        buffer is minutes deep, so new marks there wait for fresh cycles."""
+        for buf in self._by_entity.values():
+            for sample in buf:
+                sample.get("floors", {}).pop(floor, None)
+
     def samples(self, entity, since=None, floor=None):
         return [
             s for s in self._by_entity.get(entity, ())
@@ -112,6 +119,43 @@ class Buffer:
             self._by_entity.clear()
         else:
             self._by_entity.pop(entity, None)
+
+
+def reframe(sample, floor, move, scale) -> bool:
+    """Move a sample's geometry on ``floor`` into a new plan frame, in place:
+    ``move(x, y)`` is the new point and ``scale`` the plan's change of size.
+    Its solver points (x, y, radius, weight, slant), its bounds and the floor's
+    scale all follow, so rebase finds the receivers where they now are and
+    evaluate scores the fixes in the frame of the moved mark."""
+    row = (sample.get("floors") or {}).get(floor) if isinstance(sample, dict) else None
+    if not isinstance(row, dict):
+        return False
+
+    def points(seq):
+        out = []
+        for pt in seq or ():
+            pt = list(pt)
+            if len(pt) >= 2:
+                pt[0], pt[1] = move(pt[0], pt[1])
+            for i in (2, 4):   # the radius and the slant are lengths on the plan
+                if len(pt) > i and isinstance(pt[i], (int, float)):
+                    pt[i] *= scale
+            out.append(tuple(pt))
+        return tuple(out)
+
+    for key in ("weighted", "cross"):
+        if row.get(key):
+            row[key] = points(row[key])
+    bounds = row.get("bounds")
+    if bounds is not None and len(bounds) == 4:
+        x0, y0, x1, y1 = bounds
+        corners = [move(x, y) for x in (x0, x1) for y in (y0, y1)]
+        row["bounds"] = (min(c[0] for c in corners), min(c[1] for c in corners),
+                         max(c[0] for c in corners), max(c[1] for c in corners))
+    for key in ("scale", "min_wr"):   # pixels per metre, and the solver's smallest radius in pixels
+        if isinstance(row.get(key), (int, float)):
+            row[key] = row[key] * scale
+    return True
 
 
 def rebase(samples, mult, rx_at, min_radius_m):
