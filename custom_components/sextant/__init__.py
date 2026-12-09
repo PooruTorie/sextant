@@ -2228,7 +2228,9 @@ def _kalman_position_update(entity, floor_name, meas, scale, bounds):
     # while, so the filter starts again. A state from before this was kept
     # has no scale and is taken as matching.
     rescaled = st is not None and st.get("scale") not in (None, s)
-    if st is None or st["floor"] != floor_name or now - st["ts"] > KF_MAX_GAP_S or rescaled:
+    # So is a floor an import moved since (sextant.import_layout's transform).
+    reframed = st is not None and st.get("frame", 0) != _frame_epoch.get(floor_name, 0)
+    if st is None or st["floor"] != floor_name or now - st["ts"] > KF_MAX_GAP_S or rescaled or reframed:
         v_var = (KF_INIT_VEL_UNC_MS * s) ** 2
         _kf_position_state[entity] = {
             "x": np.array([zx, zy, 0.0, 0.0], dtype=float),
@@ -2236,6 +2238,7 @@ def _kalman_position_update(entity, floor_name, meas, scale, bounds):
             "ts": now,
             "floor": floor_name,
             "scale": s,
+            "frame": _frame_epoch.get(floor_name, 0),
         }
         return _clip(zx, zy)
 
@@ -9849,11 +9852,14 @@ def _register_calibration_services(hass) -> None:
                     # that saved the floor still moves its marks and no mark lands in between. The truth
                     # lock under the layout lock: nothing takes them the other way round.
                     async with TRUTH_LOCK:
-                        for name, _t in transforms:
-                            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1   # a mark begun before this is refused
-                            for entity in [e for e, kf in _kf_position_state.items() if kf.get("floor") == name]:
-                                _kf_position_state.pop(entity, None)   # its smoothing is in the old frame
                         lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                        for name, _t in transforms:
+                            # A mark begun before this is refused, the position filter starts again, and an
+                            # anchored thing is not put back at its old pixels.
+                            # shortcut: a solve already in the executor may publish one cycle in the old frame.
+                            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
+                            for entity in [e for e, a in _anchor_state.items() if isinstance(a, dict) and a.get("floor") == name]:
+                                _anchor_state.pop(entity, None)
                         return lost, await _move_kept_points(hass, layout_import, transforms, False, locked=True)
 
                 saving = asyncio.ensure_future(_commit())
