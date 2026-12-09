@@ -1372,6 +1372,9 @@ def _fingerprint_wanted(layout):
 # Truth marks as stored (with their samples), and the references built from
 # them under the corrections in force when they were last built.
 _truth_marks = []
+# Floor name -> how many times an import moved it into a new plan frame: a
+# truth mark whose samples were taken before a move is refused (ws_truth_mark).
+_frame_epoch = {}
 _mark_ref_cache = {"key": None, "refs": []}
 
 
@@ -9840,10 +9843,18 @@ def _register_calibration_services(hass) -> None:
                         await hass.async_add_executor_job(_undo_floor_images, await installing)
                     raise
                 async def _commit():
-                    lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
-                    # In the same shielded step, so a cancelled call that saved the floor still moves
-                    # its marks. The truth lock under the layout lock: nothing takes them the other way round.
-                    return lost, await _move_kept_points(hass, layout_import, transforms, False)
+                    if not transforms:
+                        return await save_layout(hass, data, source=source, also=[name for name, *_ in plans]), {}
+                    # Save and move the marks in one shielded step under the truth lock, so a cancelled call
+                    # that saved the floor still moves its marks and no mark lands in between. The truth
+                    # lock under the layout lock: nothing takes them the other way round.
+                    async with TRUTH_LOCK:
+                        for name, _t in transforms:
+                            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1   # a mark begun before this is refused
+                            for entity in [e for e, kf in _kf_position_state.items() if kf.get("floor") == name]:
+                                _kf_position_state.pop(entity, None)   # its smoothing is in the old frame
+                        lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                        return lost, await _move_kept_points(hass, layout_import, transforms, False, locked=True)
 
                 saving = asyncio.ensure_future(_commit())
                 try:
@@ -9875,7 +9886,7 @@ def _register_calibration_services(hass) -> None:
         _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])
         return report
 
-    async def _move_kept_points(hass, layout_import, transforms, dry):
+    async def _move_kept_points(hass, layout_import, transforms, dry, locked=False):
         """What an adopted floor's transform moves outside the layout: its truth
         marks (plan pixels, with their samples' solver geometry) move with it,
         the last minutes of cycles new marks are taken from are dropped, and its Wi-Fi map cells
@@ -9886,7 +9897,7 @@ def _register_calibration_services(hass) -> None:
         if not transforms:
             return {}
         try:
-            async with TRUTH_LOCK:
+            async with contextlib.nullcontext() if locked else TRUTH_LOCK:
                 store = await load_truth(hass)
                 def reframe_marks():   # in the executor: thousands of stored solver points
                     for name, t in transforms:

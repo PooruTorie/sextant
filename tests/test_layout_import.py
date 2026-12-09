@@ -496,6 +496,10 @@ def test_transform_review_edges():
     move = lambda x, y: layout_import.move_point(TURN, x, y)
     assert truth.reframe(sample, "G", move, 2.0) and not truth.reframe(sample, "Gone", move, 2.0)
     assert sample["floors"]["G"] == {"weighted": ((1000.0, 30.0, 10.0, 1.0, 4.0),), "bounds": (980.0, 10.0, 1000.0, 30.0), "scale": 100.0, "min_wr": 3.0}
+    # A legacy bias grid (no cell_px) is kept on a straight move, sized from the old scale.
+    floor = {"name": "G", "scale": 50.0, "bias_field": {"cell_m": 1.0, "x0": 0, "y0": 0, "values": [[1.0]]}}
+    layout_import.move_floor({"floor": [floor]}, floor, {"a": 2, "b": 0, "c": 0, "d": 2, "tx": 0, "ty": 0})
+    assert floor["bias_field"]["cell_px"] == 100.0
     # A radar left at the default heading turns too; a non-finite coefficient is refused.
     floor = {"name": "G", "radars": [{"radar_id": "d", "cords": {"x": 0, "y": 0}}]}
     layout_import.move_floor({"floor": [floor]}, floor, TURN)
@@ -517,6 +521,7 @@ def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
     monkeypatch.setattr(sextant, "_truth_buffer", buf)
     run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
     assert list(buf._by_entity["cat"][0]["floors"]) == ["Up"]
+    assert sextant._frame_epoch["Ground"] >= 1
     mark = run(st.load_truth(hass))["marks"][0]
     assert (mark["x"], mark["y"]) == (1000.0, 30.0) and mark["samples"][0]["floors"]["Ground"]["weighted"][0][:3] == [1000.0, 30.0, 10.0]
     assert list(heat["cells"]) == ["Ground|Annex|0|0"] and _ground(hass)["scale"] == 100.0

@@ -683,11 +683,14 @@ async def ws_truth_mark(hass, connection, msg):
     core = _core()
     since = time.time() - max(30.0, float(msg["window_secs"]))
     # Only the readings since it last moved: earlier ones describe another spot.
+    epoch = core._frame_epoch.get(msg["floor"])
     samples, moved_t = truth_mod.pin_samples(core._truth_buffer, msg["entity"], msg["floor"], since)
     if len(samples) < truth_mod.MIN_SAMPLES:
         why = f"You moved {round(time.time() - moved_t)}s ago - hold still a bit longer" if moved_t else "Wait a minute with it in place"
         return _error(connection, msg, f"{why} ({len(samples)} cycle(s) placed this thing on {msg['floor']} since, need {truth_mod.MIN_SAMPLES})")
     async with TRUTH_LOCK:
+        if core._frame_epoch.get(msg["floor"]) != epoch:
+            return _error(connection, msg, f"{msg['floor']} was just moved onto a new plan; reload the page and pin it again")
         store = await load_truth(hass)
         x, y = round(float(msg["x"]), 2), round(float(msg["y"]), 2)
         # The same thing pinned at the same point from the very same cycles (a

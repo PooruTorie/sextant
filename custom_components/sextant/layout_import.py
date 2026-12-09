@@ -162,6 +162,8 @@ def move_floor(layout: dict, floor: dict, t: dict) -> dict:
     field = floor.get("bias_field")
     if isinstance(field, dict):
         corner = {"x": field.get("x0"), "y": field.get("y0")}
+        if not (_num(field.get("cell_px")) and field["cell_px"] > 0) and _num(field.get("cell_m")) and _num(floor.get("scale")):
+            field["cell_px"] = field["cell_m"] * floor["scale"]   # laid before cell_px was kept (floor_field); the old scale
         if abs(math.degrees(turn)) <= GRID_TURN_DEG and _num(field.get("cell_px")) and move(corner):
             field["x0"], field["y0"], field["cell_px"] = corner["x"], corner["y"], round(field["cell_px"] * s, 4)
         else:
