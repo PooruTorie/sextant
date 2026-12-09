@@ -7938,9 +7938,12 @@ def _arrived_through(entity, floor, doors_shut, layout, now):
     """The rooms in ``doors_shut`` on ``floor`` whose shutting this thing may have gone through on
     its way onto that floor (see door_arrival_secs): seen shutting no more than that long before
     it came from another floor, while that was no more than that long ago. Not a room it was let
-    out of at that shutting, nor one it was held at the door of until just before it."""
+    out of at that shutting, nor one it was held at the door of until just before it. Never a pet:
+    pets do not shut doors behind them, and a near-tie floor flip let a cat on the stairs into a
+    bedroom shut minutes earlier."""
     secs, at = _tuning(layout, "door_arrival_secs"), _floor_arrived.get(entity)
-    if secs <= 0 or at is None or not 0 <= now - at <= secs:
+    if (secs <= 0 or at is None or not 0 <= now - at <= secs
+            or thing_class(layout, entity) in rooms_mod.PET_CLASSES):
         return set()
     held = _held_out.get(entity)
     rooms = set()
