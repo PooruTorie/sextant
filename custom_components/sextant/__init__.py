@@ -1375,6 +1375,10 @@ _truth_marks = []
 # Floor name -> how many times an import moved it into a new plan frame: a
 # truth mark whose samples were taken before a move is refused (ws_truth_mark).
 _frame_epoch = {}
+# Held by each positioning cycle, and by an import that moves a floor while it
+# switches the layout, the marks and what the cycles keep: no cycle sees half.
+# Taken before the layout lock, never after it.
+FRAME_LOCK = asyncio.Lock()
 _frame_moved_at = {}   # floor name -> when; a fix from before is not a Wi-Fi map sample
 _mark_ref_cache = {"key": None, "refs": []}
 
@@ -2441,15 +2445,16 @@ async def update_tracked_entities(hass):
             # A thing added to Bermuda since setup has no sensors yet.
             from .sensor import ensure_sensors_for_things  # sensor.py imports this package
             ensure_sensors_for_things(hass, unique_values)
-            # Use a separate copy per entity to avoid cross-entity mutation side effects.
-            layout, version = get_layout(hass), get_layout_version(hass)
-            epochs = dict(_frame_epoch)   # the frames this layout copy is in (sextant.import_layout's transform)
-            _refresh_fingerprint_references(hass, layout, now_ts)
-            new_global_data = [{"entity": ent, "data": _thing_layout(layout), "epochs": epochs} for ent in unique_values]
+            async with FRAME_LOCK:
+                # Use a separate copy per entity to avoid cross-entity mutation side effects.
+                layout, version = get_layout(hass), get_layout_version(hass)
+                epochs = dict(_frame_epoch)   # the frames this layout copy is in (sextant.import_layout's transform)
+                _refresh_fingerprint_references(hass, layout, now_ts)
+                new_global_data = [{"entity": ent, "data": _thing_layout(layout), "epochs": epochs} for ent in unique_values]
 
-            started = time.perf_counter()
-            await process_entities(hass, new_global_data, cycle=(layout, version))
-            _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
+                started = time.perf_counter()
+                await process_entities(hass, new_global_data, cycle=(layout, version))
+                _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
             async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
 
         except Exception as e:  # noqa: BLE001 - one bad cycle must not end the loop
@@ -5031,7 +5036,8 @@ async def _radar_cycle(hass, layout, now=None):
              if isinstance(z, dict) and not z.get("no_go") and isinstance(z.get("hold_s"), (int, float)) and z["hold_s"] >= 0}
     tracks = _radar_tracker.update(targets, now, scales, holds)
     # Pair per floor, against each thing's Bluetooth fix from the last cycle.
-    rows = [r for r in apitricords if isinstance(r, dict) and now - (r.get("updated") or 0) <= RADAR_FRESH_S]
+    rows = [r for r in apitricords if isinstance(r, dict) and now - (r.get("updated") or 0) <= RADAR_FRESH_S
+            and (r.get("updated") or 0) > _frame_moved_at.get(r.get("floor"), 0.0)]   # not a fix from before its floor moved
     radius_m = _tuning(layout, "mmwave_pair_m")
     for floor in {t["floor"] for t in tracks}:
         scale = scales.get(floor) or 1.0
@@ -9816,7 +9822,8 @@ def _register_calibration_services(hass) -> None:
             raise HomeAssistantError(f"Not imported: {problem}")
         scanners = bermuda_source.async_get_scanner_directory(hass) or {}
         maps_path = maps_dir(hass)
-        async with LAYOUT_LOCK:
+        reframing = not dry and any(f.get("transform") is not None for f in call.data["floors"])
+        async with FRAME_LOCK if reframing else contextlib.nullcontext(), LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
                 data = {"floor": []}
@@ -9921,7 +9928,8 @@ def _register_calibration_services(hass) -> None:
             return {}
         try:
             async with contextlib.nullcontext() if locked else TRUTH_LOCK:
-                store = await load_truth(hass)
+                store = await load_truth(hass, strict=True)   # an unreadable store is not an empty one
+
                 def reframe_marks():   # in the executor: thousands of stored solver points
                     for name, t in transforms:
                         move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
