@@ -118,6 +118,8 @@ def check(floors) -> str | None:
 def transform_problem(t) -> str | None:
     """Why ``t`` ({a, b, c, d, tx, ty}: x' = a x + b y + tx, y' = c x + d y + ty)
     is not a turn, a scale and a shift, or None."""
+    if not all(_num(t.get(k)) for k in ("a", "b", "c", "d", "tx", "ty")):
+        return "the transform needs six finite numbers: a, b, c, d, tx, ty"
     s = math.hypot(t["a"], t["c"])
     if not s or abs(t["a"] - t["d"]) > SIMILAR_TOL * s or abs(t["b"] + t["c"]) > SIMILAR_TOL * s:
         return "the transform may only turn, scale and shift (no mirror, shear or squash)"
@@ -152,8 +154,9 @@ def move_floor(layout: dict, floor: dict, t: dict) -> dict:
                 continue
             cords = item.get("cords")
             hit = any([move(p) for p in cords]) if isinstance(cords, list) else move(cords)
-            if key == "radars" and _num(item.get("heading")):
-                item["heading"] = round((item["heading"] + math.degrees(turn)) % 360, 3)   # clockwise, as the plan's y points down
+            if key == "radars" and (_num(item.get("heading")) or item.get("heading") is None):
+                # Clockwise, as the plan's y points down; unset is 0 (radars.to_plan).
+                item["heading"] = round(((item.get("heading") or 0.0) + math.degrees(turn)) % 360, 3)
             if hit:
                 moved[key] = moved.get(key, 0) + 1
     field = floor.get("bias_field")

@@ -97,9 +97,12 @@ class Buffer:
             sample["raw_vec"] = {str(k): float(v) for k, v in raw_vec.items()}
         self._by_entity.setdefault(entity, deque(maxlen=self._maxlen)).append(sample)
 
-    def reframe(self, floor, move, scale) -> int:
-        """Every buffered sample on ``floor`` into a new plan frame (see reframe)."""
-        return sum(reframe(s, floor, move, scale) for buf in self._by_entity.values() for s in buf)
+    def forget_floor(self, floor) -> None:
+        """Drop every buffered cycle's ``floor`` (its plan changed frame): the
+        buffer is minutes deep, so new marks there wait for fresh cycles."""
+        for buf in self._by_entity.values():
+            for sample in buf:
+                sample.get("floors", {}).pop(floor, None)
 
     def samples(self, entity, since=None, floor=None):
         return [
@@ -149,8 +152,9 @@ def reframe(sample, floor, move, scale) -> bool:
         corners = [move(x, y) for x in (x0, x1) for y in (y0, y1)]
         row["bounds"] = (min(c[0] for c in corners), min(c[1] for c in corners),
                          max(c[0] for c in corners), max(c[1] for c in corners))
-    if isinstance(row.get("scale"), (int, float)):
-        row["scale"] = row["scale"] * scale
+    for key in ("scale", "min_wr"):   # pixels per metre, and the solver's smallest radius in pixels
+        if isinstance(row.get(key), (int, float)):
+            row[key] = row[key] * scale
     return True
 
 

@@ -491,11 +491,16 @@ def test_transform_review_edges():
         layout_import.apply(lay, "df", [{"id": "f", "adopt": True, "transform": TURN, **({"scale": sent} if sent else {})}])
         assert lay["floor"][0]["scale"] == want
     # A truth sample's solver geometry follows its mark.
-    sample = {"floors": {"G": {"weighted": [(10.0, 0.0, 5.0, 1.0, 2.0)], "bounds": (0.0, 0.0, 10.0, 10.0), "scale": 50.0},
+    sample = {"floors": {"G": {"weighted": [(10.0, 0.0, 5.0, 1.0, 2.0)], "bounds": (0.0, 0.0, 10.0, 10.0), "scale": 50.0, "min_wr": 1.5},
                          "Up": {"weighted": [(1.0, 1.0, 1.0, 1.0, 1.0)], "bounds": None, "scale": 50.0}}}
     move = lambda x, y: layout_import.move_point(TURN, x, y)
     assert truth.reframe(sample, "G", move, 2.0) and not truth.reframe(sample, "Gone", move, 2.0)
-    assert sample["floors"]["G"] == {"weighted": ((1000.0, 30.0, 10.0, 1.0, 4.0),), "bounds": (980.0, 10.0, 1000.0, 30.0), "scale": 100.0}
+    assert sample["floors"]["G"] == {"weighted": ((1000.0, 30.0, 10.0, 1.0, 4.0),), "bounds": (980.0, 10.0, 1000.0, 30.0), "scale": 100.0, "min_wr": 3.0}
+    # A radar left at the default heading turns too; a non-finite coefficient is refused.
+    floor = {"name": "G", "radars": [{"radar_id": "d", "cords": {"x": 0, "y": 0}}]}
+    layout_import.move_floor({"floor": [floor]}, floor, TURN)
+    assert floor["radars"][0]["heading"] == 90.0
+    assert "finite" in layout_import.check([{"id": "f", "adopt": True, "transform": {**TURN, "ty": float("nan")}}])
     assert sample["floors"]["Up"]["weighted"] == [(1.0, 1.0, 1.0, 1.0, 1.0)]
 
 
@@ -506,7 +511,12 @@ def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
     run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground", "x": 10.0, "y": 0.0, "samples": [sample]}], "next_id": 2}))
     heat = {"cells": {"Ground|0|0": {}, "Ground|Annex|0|0": {}}, "bias": {}, "last": {}}
     monkeypatch.setattr(sextant, "_wifi_heat", heat)
+    from sextant import truth
+    buf = truth.Buffer()
+    buf._by_entity["cat"] = [{"floors": {"Ground": {}, "Up": {}}}]
+    monkeypatch.setattr(sextant, "_truth_buffer", buf)
     run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
+    assert list(buf._by_entity["cat"][0]["floors"]) == ["Up"]
     mark = run(st.load_truth(hass))["marks"][0]
     assert (mark["x"], mark["y"]) == (1000.0, 30.0) and mark["samples"][0]["floors"]["Ground"]["weighted"][0][:3] == [1000.0, 30.0, 10.0]
     assert list(heat["cells"]) == ["Ground|Annex|0|0"] and _ground(hass)["scale"] == 100.0

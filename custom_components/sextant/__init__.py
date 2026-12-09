@@ -9877,8 +9877,8 @@ def _register_calibration_services(hass) -> None:
 
     async def _move_kept_points(hass, layout_import, transforms, dry):
         """What an adopted floor's transform moves outside the layout: its truth
-        marks (plan pixels, with their samples' solver geometry) and the recent
-        samples new marks are taken from move with it; its Wi-Fi map cells
+        marks (plan pixels, with their samples' solver geometry) move with it,
+        the last minutes of cycles new marks are taken from are dropped, and its Wi-Fi map cells
         (metre cells along the old plan's axes) are dropped to be measured
         again. A dry run only counts. Never raises: the layout is saved by
         then. Returns {floor name: counts}."""
@@ -9888,18 +9888,22 @@ def _register_calibration_services(hass) -> None:
         try:
             async with TRUTH_LOCK:
                 store = await load_truth(hass)
-                for name, t in transforms:
-                    move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
-                    for mark in store["marks"]:
-                        if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
-                            continue
-                        out[name]["truth_marks"] += 1
-                        if not dry:
-                            mark["x"], mark["y"] = move(mark["x"], mark["y"])
-                            for sample in mark.get("samples") or []:
-                                truth_mod.reframe(sample, name, move, scale)
-                    if not dry:
-                        _truth_buffer.reframe(name, move, scale)
+                def reframe_marks():   # in the executor: thousands of stored solver points
+                    for name, t in transforms:
+                        move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
+                        for mark in store["marks"]:
+                            if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
+                                continue
+                            out[name]["truth_marks"] += 1
+                            if not dry:
+                                mark["x"], mark["y"] = move(mark["x"], mark["y"])
+                                for sample in mark.get("samples") or []:
+                                    truth_mod.reframe(sample, name, move, scale)
+
+                await hass.async_add_executor_job(reframe_marks)   # the store is ours while the truth lock is held
+                if not dry:
+                    for name, _t in transforms:
+                        _truth_buffer.forget_floor(name)
                 if not dry and any(v["truth_marks"] for v in out.values()):
                     await save_truth(hass, store)
                     _set_truth_marks(store["marks"])
