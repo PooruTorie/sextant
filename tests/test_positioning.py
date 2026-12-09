@@ -4035,6 +4035,10 @@ def test_a_door_shut_just_before_a_floor_arrival_does_not_keep_the_thing_out(mon
     assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == {"Bed"}
     assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1301.0) == set()
     assert sextant._arrived_through("e", "Up", shut, {"tuning": {"door_arrival_secs": 0}}, 1100.0) == set()
+    # Never a pet: Willow on the stairs was put in a bedroom shut 3.6 minutes before her floor flipped.
+    for cls in ("cat", "dog", "paw"):
+        assert sextant._arrived_through("e", "Up", shut, {"tuning": {}, "thing_classes": {"e": cls}}, 1100.0) == set()
+    assert sextant._arrived_through("e", "Up", shut, {"tuning": {}, "thing_classes": {"e": "phone"}}, 1100.0) == {"Bed"}
     # Let out of it as that door shut: not back in through the same shutting.
     monkeypatch.setitem(sextant._let_out, "e", ("Up", "Bed", 1000.0 - 242))
     assert sextant._arrived_through("e", "Up", shut, {"tuning": {}}, 1100.0) == set()
