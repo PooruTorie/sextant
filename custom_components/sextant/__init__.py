@@ -9807,6 +9807,7 @@ def _register_calibration_services(hass) -> None:
             except ValueError as e:
                 raise HomeAssistantError(f"Not imported: {e}") from e
             images, rooms_changed = report.pop("images"), set(report.pop("rooms_changed"))
+            transforms = report.pop("transforms")
             if (problem := await hass.async_add_executor_job(layout_check.layout_problem, data)) is not None:
                 raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
             by_name = {f["name"]: f for f in data["floor"]}
@@ -9852,6 +9853,12 @@ def _register_calibration_services(hass) -> None:
                     await hass.async_add_executor_job(_undo_floor_images, undo)
                     raise
                 await hass.async_add_executor_job(_drop_backups, undo)
+        if transforms:
+            # Outside the layout lock: the truth lock is taken on its own elsewhere.
+            kept = await _move_kept_points(hass, layout_import, transforms, dry)
+            for entry in report["floors"]:
+                if entry.get("floor") in kept:
+                    entry.setdefault("moved", {}).update(kept[entry["floor"]])
         if not dry:
             try:
                 refresh_receivers_from_coords(hass, data)
@@ -9862,6 +9869,42 @@ def _register_calibration_services(hass) -> None:
         report["dry_run"] = dry
         _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])
         return report
+
+    async def _move_kept_points(hass, layout_import, transforms, dry):
+        """What an adopted floor's transform moves outside the layout: its truth
+        marks (plan pixels) move with it, and its Wi-Fi map cells (metre cells
+        along the old plan's axes) are dropped to be measured again. A dry run
+        only counts them. Returns {floor name: counts}."""
+        out = {name: {"truth_marks": 0, "wifi_map_cells_dropped": 0} for name, _t in transforms}
+        try:
+            async with TRUTH_LOCK:
+                store = await load_truth(hass)
+                for name, t in transforms:
+                    for mark in store["marks"]:
+                        if mark.get("floor") == name and layout_import._num(mark.get("x")) and layout_import._num(mark.get("y")):
+                            out[name]["truth_marks"] += 1
+                            if not dry:
+                                mark["x"], mark["y"] = layout_import.move_point(t, mark["x"], mark["y"])
+                if not dry and any(v["truth_marks"] for v in out.values()):
+                    await save_truth(hass, store)
+                    _set_truth_marks(store["marks"])
+        except Exception as e:  # noqa: BLE001 - the layout is saved; say what was not moved
+            _LOGGER.error("sextant.import_layout: truth marks not moved with their floor: %s", e)
+            for v in out.values():
+                v["truth_marks_error"] = str(e)
+        cells = _wifi_heat.get("cells") or {}
+        for name, _t in transforms:
+            gone = [k for k in cells if k.startswith(f"{name}|")]
+            out[name]["wifi_map_cells_dropped"] = len(gone)
+            if not dry:
+                for k in gone:
+                    del cells[k]
+        if not dry and any(v["wifi_map_cells_dropped"] for v in out.values()):
+            try:
+                await save_wifi_heat(hass, _wifi_heat)
+            except Exception as e:  # noqa: BLE001 - kept in memory; the next periodic save writes it
+                _LOGGER.warning("sextant.import_layout: Wi-Fi map not saved: %s", e)
+        return out
 
     _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
            vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}
@@ -9880,6 +9923,9 @@ def _register_calibration_services(hass) -> None:
                 vol.Optional("scale"): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=10000)),
                 vol.Optional("image"): cv.string,
                 vol.Optional("adopt", default=False): cv.boolean,
+                vol.Optional("transform"): vol.Schema({
+                    vol.Required(k): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))
+                    for k in ("a", "b", "c", "d", "tx", "ty")}),
                 vol.Optional("rooms"): vol.All([vol.Schema({
                     vol.Required("id"): _id,
                     vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=100)),

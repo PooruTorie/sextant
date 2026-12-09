@@ -24,7 +24,10 @@ missing from it are removed. A list that is not sent is not touched. Floors are
 never removed here.
 
 Coordinates are plan pixels at the floor's ``scale`` (pixels per metre), as
-everywhere else in the layout. Pure: no Home Assistant imports.
+everywhere else in the layout. An adopted floor drawn on another picture can
+carry a ``transform`` (old pixels to new: a turn, a scale and a shift), and
+everything already on it moves with the floor before the sent lists apply.
+Pure: no Home Assistant imports.
 """
 from __future__ import annotations
 
@@ -36,6 +39,14 @@ import time
 # importer's side would otherwise mark its calibration stale on every import.
 PROXY_MOVE_M = 0.02
 FLOOR_KEYS = ("floor_id", "level", "elevation", "scale")
+# Every list on a floor whose items have a place on the plan (layout_check.FLOOR_LISTS).
+PLACED_LISTS = ("receivers", "zones", "subzones", "pins", "remarks", "radars", "access_points")
+# A transform may stray from a pure turn and scale by this share of its scale
+# (the importer's fit rounds); anything more mirrors, shears or squashes the floor.
+SIMILAR_TOL = 0.01
+# The bias field is a grid along the plan's axes: it moves with a turn this
+# small, and past it is dropped for the user to paint again.
+GRID_TURN_DEG = 0.5
 
 
 def _uid(prefix: str) -> str:
@@ -96,7 +107,81 @@ def check(floors) -> str | None:
             return f"pin name {sorted(d)[0]!r} is used twice on floor {f['id']!r}"
         if any(c in str(f.get("name") or "") for c in "/\\"):
             return f"floor name {f['name']!r} cannot contain a slash (it names the plan's file)"
+        if f.get("transform") is not None:
+            if not f.get("adopt"):
+                return f"floor {f['id']!r}: a transform moves what Sextant has on the floor, so it needs adopt: true"
+            if (problem := transform_problem(f["transform"])) is not None:
+                return f"floor {f['id']!r}: {problem}"
     return None
+
+
+def transform_problem(t) -> str | None:
+    """Why ``t`` ({a, b, c, d, tx, ty}: x' = a x + b y + tx, y' = c x + d y + ty)
+    is not a turn, a scale and a shift, or None."""
+    s = math.hypot(t["a"], t["c"])
+    if not s or abs(t["a"] - t["d"]) > SIMILAR_TOL * s or abs(t["b"] + t["c"]) > SIMILAR_TOL * s:
+        return "the transform may only turn, scale and shift (no mirror, shear or squash)"
+    if not 0.1 <= s <= 10:
+        return "the transform's scale must be between 0.1 and 10"
+    return None
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def move_floor(layout: dict, floor: dict, t: dict) -> dict:
+    """Move everything on ``floor`` (and the robots lined up with it) by ``t``,
+    in place. Returns how many of each moved, and whether the bias field was
+    dropped. The turn and scale are taken from ``a`` and ``c``; check() has
+    made sure ``b`` and ``d`` agree."""
+    s, turn = math.hypot(t["a"], t["c"]), math.atan2(t["c"], t["a"])
+
+    def move(p) -> bool:
+        if not isinstance(p, dict) or not _num(p.get("x")) or not _num(p.get("y")):
+            return False
+        p["x"], p["y"] = move_point(t, p["x"], p["y"])
+        if _num(p.get("r")):
+            p["r"] = round(p["r"] * s, 3)   # a rounded corner's radius, in pixels
+        return True
+
+    moved = {}
+    for key in PLACED_LISTS:
+        for item in floor.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            cords = item.get("cords")
+            hit = any([move(p) for p in cords]) if isinstance(cords, list) else move(cords)
+            if key == "radars" and _num(item.get("heading")):
+                item["heading"] = round((item["heading"] + math.degrees(turn)) % 360, 3)   # clockwise, as the plan's y points down
+            if hit:
+                moved[key] = moved.get(key, 0) + 1
+    field = floor.get("bias_field")
+    if isinstance(field, dict):
+        corner = {"x": field.get("x0"), "y": field.get("y0")}
+        if abs(math.degrees(turn)) <= GRID_TURN_DEG and _num(field.get("cell_px")) and move(corner):
+            field["x0"], field["y0"], field["cell_px"] = corner["x"], corner["y"], round(field["cell_px"] * s, 4)
+        else:
+            floor.pop("bias_field")
+            moved["bias_field_dropped"] = True
+    robots = layout.get("robots")
+    for robot in robots.values() if isinstance(robots, dict) else ():
+        if not isinstance(robot, dict) or robot.get("floor") != floor.get("name") or not isinstance(robot.get("fit"), dict):
+            continue
+        fit = robot["fit"].get("transform")   # robots.apply: plan = turn(scale * map) + (tx, ty)
+        if isinstance(fit, dict) and all(_num(fit.get(k)) for k in ("scale", "theta", "tx", "ty")):
+            origin = {"x": fit["tx"], "y": fit["ty"]}
+            move(origin)
+            fit.update(scale=fit["scale"] * s, theta=fit["theta"] + turn, tx=origin["x"], ty=origin["y"])
+            moved["robots"] = moved.get("robots", 0) + 1
+    return moved
+
+
+def move_point(t: dict, x: float, y: float) -> tuple:
+    """One plan point moved by ``t``, as move_floor moves them."""
+    s, turn = math.hypot(t["a"], t["c"]), math.atan2(t["c"], t["a"])
+    co, si = s * math.cos(turn), s * math.sin(turn)
+    return round(co * x - si * y + float(t["tx"]), 3), round(si * x + co * y + float(t["ty"]), 3)
 
 
 def _unique(names, kind, floor):
@@ -259,10 +344,12 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
     spots (the objects) whose room the import removed; ``report["images"]`` lists
     ``(floor name, image path)`` for the caller to copy, which is file work
     this module does not do; ``report["rooms_changed"]`` names the floors
-    whose rooms were sent, the only ones whose spots need clipping.
+    whose rooms were sent, the only ones whose spots need clipping;
+    ``report["transforms"]`` lists ``(floor name, transform)`` for what is
+    kept outside the layout (truth marks, the Wi-Fi map).
     """
     have = layout.setdefault("floor", [])
-    report = {"floors": [], "orphaned_spots": [], "images": [], "rooms_changed": []}
+    report = {"floors": [], "orphaned_spots": [], "images": [], "rooms_changed": [], "transforms": []}
     accepted, claimed = [], set()
     for incoming in floors:
         adopt = bool(incoming.get("adopt"))
@@ -290,6 +377,10 @@ def apply(layout: dict, source: str, floors: list, scanners: dict | None = None)
     for incoming, floor, entry, adopt in accepted:
         floor["source"] = {"integration": source, "id": incoming["id"]}
         entry["floor"] = floor["name"]
+        if incoming.get("transform") is not None and not entry.get("created"):
+            # First, so the sent lists then land on a floor already in the new frame.
+            entry["moved"] = move_floor(layout, floor, incoming["transform"])
+            report["transforms"].append((floor["name"], incoming["transform"]))
         if incoming.get("name") and incoming["name"] != floor["name"]:
             entry["name_kept"] = floor["name"]   # renaming would orphan its map and every place named by it
         for key in FLOOR_KEYS:

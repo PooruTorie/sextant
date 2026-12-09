@@ -149,7 +149,8 @@ import_layout:
       description: >-
         One entry per floor - id (the source's own), name, floor_id, level,
         elevation (m), scale (px per m), image (a /local/ path, copied in as
-        the floor's plan), adopt, and the lists rooms (id, name, area_id,
+        the floor's plan), adopt, transform (old plan pixels to new, {a, b, c, d,
+        tx, ty}: a turn, a scale and a shift, with adopt), and the lists rooms (id, name, area_id,
         cords), pins (id, name, x, y) and proxies (address, x, y, height).
       required: true
       selector:
