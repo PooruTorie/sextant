@@ -6,7 +6,7 @@
 
 Sextant listens to the Bluetooth devices around your house (phones,
 watches, pet collar tags, key finders) through the small Bluetooth
-receivers you may already have, and places each one on a map of your
+proxies you may already have, and places each one on a map of your
 home. Your automations then know who is in which room, and even on which
 spot: the sofa, the bed, the dog basket.
 
@@ -45,12 +45,12 @@ spot: the sofa, the bed, the dog basket.
 
 ## How it works
 
-1. **Bluetooth receivers hear your things.** ESP32 boards running ESPHome
+1. **Bluetooth proxies hear your things.** ESP32 boards running ESPHome
    or Shelly Plus switches and plugs act as Bluetooth proxies, a few per
    floor. Phones, watches and tags are heard by several of them at once.
 2. **[Bermuda](https://github.com/agittins/bermuda) turns that into
    distances.** It is a Home Assistant integration that works out how far
-   each thing is from each receiver.
+   each thing is from each proxy.
 3. **Sextant puts it on your floor plan.** It turns those distances into a
    position on the map, then decides the floor, the room and the spot, and
    keeps the answer steady so a watch on the line between two rooms

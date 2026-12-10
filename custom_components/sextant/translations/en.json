@@ -103,7 +103,7 @@
         },
         "item": {
           "name": "Item",
-          "description": "Which item, by its id or entity id (receivers by entity_id; zones by zone_id, entity_id or name; pins by pin_id or name; radars by radar_id or device_id; access points by ap_id or mac). Not used for floor."
+          "description": "Which item, by its id or entity id (proxies by entity_id; zones by zone_id, entity_id or name; pins by pin_id or name; radars by radar_id or device_id; access points by ap_id or mac). Not used for floor."
         },
         "changes": {
           "name": "Changes",
@@ -270,7 +270,7 @@
       "message": "{key} must be {allowed}, got {value}"
     },
     "no_layout_place": {
-      "message": "No Sextant layout saved yet; place receivers first."
+      "message": "No Sextant layout saved yet; place proxies first."
     },
     "no_layout": {
       "message": "No Sextant layout saved yet."

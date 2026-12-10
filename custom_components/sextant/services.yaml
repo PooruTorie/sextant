@@ -115,7 +115,7 @@ update_layout:
     item:
       name: Item
       description: >-
-        Which item, by its id or entity id (receivers by entity_id; zones by
+        Which item, by its id or entity id (proxies by entity_id; zones by
         zone_id, entity_id or name; pins by pin_id or name; radars by radar_id
         or device_id; access points by ap_id or mac). Not used for floor.
       required: false
