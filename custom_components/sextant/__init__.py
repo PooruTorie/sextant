@@ -727,6 +727,7 @@ _tag_beacons: dict = {}  # slug -> its latest advert's iBeacon minors (tag_batte
 _minor_counts: dict = {}  # slug -> Counter of the cycles each motion-slot minor was heard in
 MINOR_COUNTS_CAP = 2000   # about three hours of cycles; past it every count halves
 _last_moving: dict = {}   # slug -> when its collar last said it was moving
+_still_spot: dict = {}   # slug -> [(x, y) where its collar last said moving, when its fix first sat far from it]
 _shown_activity: dict = {}  # slug -> the activity its sensors last showed, kept through a cycle that heard no frame
 _activity_at: dict = {}     # slug -> when its collar last gave an activity
 ACTIVITY_KEEP_S = 120.0     # how long the last activity stays shown with no frame; then the collar is not being heard
@@ -822,17 +823,40 @@ def _activity(entity, beacon):
     return "still" if set(seen) == {still} else "moving"
 
 
-def _still_hold(entity, activity, now, layout):
+def _still_hold(entity, activity, now, layout, point=None, scale=None, last_moving=None, spots=None):
     """Whether the room election should hold: the collar has said still for motion_settle_secs.
 
     Not from the first still cycle: a walk into the next room ends before the
     election has followed it there (Leela, pantry to Morning Room: still 26 s
     before the switch), and holding then would keep her in the room she left.
+
+    A fix (``point``, plan pixels at ``scale`` px/m) that stays over
+    motion_hold_release_m from where the collar last said moving for
+    motion_hold_release_secs counts as moving too: a cat's soft walk stays under
+    the shake threshold (Willow walked 11 m to the litter boxes on "still",
+    2026-12-10, and was held in the Home Theater 2 min). ``last_moving`` and
+    ``spots`` default to the live tables; the replay passes its own.
     """
+    last_moving = _last_moving if last_moving is None else last_moving
+    spots = _still_spot if spots is None else spots
+    here = (point.x, point.y) if point is not None and isinstance(scale, (int, float)) and scale > 0 else None
     if activity not in (None, "still"):   # moving, shake or fall
-        _last_moving[entity] = now
+        last_moving[entity] = now
+        spots[entity] = [here, None]
+    elif activity == "still" and here is not None:
+        spot = spots.setdefault(entity, [here, None])
+        if spot[0] is None:
+            spot[0] = here
+        release_m = _tuning(layout, "motion_hold_release_m")
+        if release_m > 0 and math.dist(here, spot[0]) / scale > release_m:
+            spot[1] = now if spot[1] is None else spot[1]
+            if now - spot[1] >= _tuning(layout, "motion_hold_release_secs"):
+                last_moving[entity] = now   # it walked: settle again from here
+                spots[entity] = [here, None]
+        else:
+            spot[1] = None
     return (activity == "still" and bool(_tuning(layout, "motion_hold"))
-            and now - _last_moving.get(entity, now) >= _tuning(layout, "motion_settle_secs"))
+            and now - last_moving.get(entity, now) >= _tuning(layout, "motion_settle_secs"))
 
 
 def _faint_signal(n_prox, nearest_m, max_prox, far_m, near_m):
@@ -973,6 +997,8 @@ TUNING_SPEC = {
     "motion_hold": (True, bool),   # a motion collar that says it is still keeps its room...
     "motion_settle_secs": (60.0, float, 0.0, 600.0),   # ...once it has been still this long
     "motion_hold_secs": (180.0, float, 0.0, 3600.0),   # ...unless another room leads for this long
+    "motion_hold_release_m": (4.0, float, 0.0, 30.0),   # ...or its fix sits this far (m) from where it stopped (0 = off)
+    "motion_hold_release_secs": (20.0, float, 0.0, 600.0),   # ...for this long
     "zone_prob_smoothing": (0.6, float, 0.0, 0.95),     # EMA weight on the previous probability
     "zone_switch_margin": (0.15, float, 0.0, 1.0),      # lead a challenger needs
     "zone_switch_secs": (20.0, float, 0.0, 600.0),      # ...held this long, wall clock
@@ -3948,7 +3974,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             anchor_point=Point(anchor["x"], anchor["y"]) if anchor is not None else None,
             closed=closed, doors_shut=doors_shut,
             new_floor=came_from is not None and came_from != lowest_floor_name,
-            still=_still_hold(entity, activity, now, layout),
+            still=_still_hold(entity, activity, now, layout, test_point, scale),
             unattended=_unattended(hass, layout, entity, lowest_floor_name, now),
             parks=(layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES,
             near_point=(Point(*min(weighted, key=lambda pt: pt[2])[:2])
@@ -4507,7 +4533,7 @@ async def forget_thing_settings(hass, ents):
     """
     had = [t.pop(ent, None) for ent in ents for t in (_fingerprint_db.thing_gain, _range_scale)]
     for ent in ents:   # a new tag under the same name must not inherit a collar's motion slots
-        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since, _slot_runs, _cat_activity):
+        for t in (_minor_counts, _last_moving, _still_spot, _shown_activity, _activity_at, _still_since, _slot_runs, _cat_activity):
             t.pop(ent, None)
     if any(v is not None for v in had):
         # Saved now, not at the next periodic save: a reload before then would

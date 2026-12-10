@@ -3692,6 +3692,30 @@ def test_a_collar_given_new_slots_learns_its_new_resting_minor():
     assert sextant._activity("c", {"seen": [7]}) == "still"
 
 
+def test_a_still_collar_that_walks_off_is_let_go():
+    """Willow walked 11 m to the litter boxes with her collar on "still"
+    (2026-12-10) and was held in the Home Theater for 2 min."""
+    from shapely.geometry import Point
+    sextant._last_moving.clear()
+    sextant._still_spot.clear()
+    layout = {"tuning": {}}
+    hold = lambda t, x, act="still": sextant._still_hold("w", act, t, layout, Point(x, 0), 100.0)
+    assert not hold(0.0, 0, "shake")               # stopped moving at x=0
+    assert hold(60.0, 0)                           # settled: the hold is on
+    assert hold(70.0, 300)                         # 3 m: within the sit's wander
+    assert hold(80.0, 500)                         # 5 m away, but not for 20 s yet
+    assert hold(90.0, 100)                         # back within 4 m: that was noise
+    assert hold(100.0, 600)
+    assert not hold(120.0, 900)                    # 20 s over 4 m: it walked
+    assert not hold(150.0, 900)                    # settling again from there
+    assert hold(180.0, 950)                        # still at the new spot: held again
+    off = {"tuning": {"motion_hold_release_m": 0}}
+    sextant._last_moving.clear(); sextant._still_spot.clear()
+    assert not sextant._still_hold("w", "shake", 0.0, off, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 60.0, off, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 200.0, off, Point(2000, 0), 100.0)   # 0 = off: never let go
+
+
 def test_the_still_hold_waits_for_the_walk_to_settle():
     """Leela walked from the pantry to the Morning Room and was still 26 s
     before the election had followed her: holding then kept her in the pantry."""

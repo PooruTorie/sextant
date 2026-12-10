@@ -77,6 +77,8 @@ distances in metres.
 | `motion_hold` | true | a thing whose collar has motion slots keeps its room while the collar says it is still, unless another room leads for `motion_hold_secs` (see `activity` in [automation](automation.md)) |
 | `motion_settle_secs` | 60 | how long the collar must have said still before that hold starts, so a walk into the next room is followed first |
 | `motion_hold_secs` | 180 | how long another room must lead while the collar says still before the thing moves anyway: a collar whose motion slot fires only on a hard shake says still through a gentle walk |
+| `motion_hold_release_m` | 4 | the still hold also ends when the fix sits this far (m) from where the collar last said moving, for `motion_hold_release_secs`: a cat's soft walk can stay under the collar's shake threshold. 0 = off |
+| `motion_hold_release_secs` | 20 | how long the fix must stay that far before the hold ends |
 | `far_move_margin` | 0.3 | the lead a room that is not next door needs (the larger of this and `zone_switch_margin`) |
 | `habit_margin_gain` | 0.1 | how far a thing's usual room at this hour (weekday or weekend, learned over weeks) eases the lead a challenger room needs: at most this much, and only for a close call. 0 turns it off |
 | `sensor_gone_secs` | 21600 | raise a repair for a room's input or door sensor that has been unavailable this long |
