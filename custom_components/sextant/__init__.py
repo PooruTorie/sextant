@@ -8530,21 +8530,30 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     ch = st["challenge"]
     # Out of the room it was shut in, the clock runs while any other room leads: Leela, carried out
     # as the door shut, read Kitchen, Foyer and Great Room by turns and was held inside 22 minutes.
-    # Not into another shut room or a far one: each of those has its own long lead to earn.
+    # A far room too (it still needs its far margin every cycle): Socks, 2026-12-09 18:50, out of the
+    # shut Office, read Foyer and Kitchen by turns and was held 6+ minutes. Not into another shut room.
     shutting = list(_shut_in.get(entity) or ()) if incumbent == home else None
-    carry = shutting is not None and best not in closed and not _far_move(zone_polys, incumbent, best, scale)
-    if ch and (ch.get("zone") == best or (carry and ch.get("home") == shutting)):
+    carry = shutting is not None and best not in closed
+    same = bool(ch) and ch.get("zone") == best
+    own_since = ch.get("own_since", ch["since"]) if same else None   # this room's own lead
+    if ch and carry and ch.get("home") == shutting:
         since = ch["since"]
+    elif same:
+        # A room no longer carried onto (its door shut meanwhile) keeps only its own time.
+        since = own_since if ch.get("home") else ch["since"]
     else:
         since = challenge_since if challenge_since is not None else now
-    if now - since >= dwell and not hold:
+    if own_since is None:
+        own_since = now if ch and carry and ch.get("home") == shutting else since
+    far = carry and _far_move(zone_polys, incumbent, best, scale)
+    if now - since >= dwell and not hold and not (far and now - own_since < _tuning(layout, "far_move_secs")):
         st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
         return best, False, speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
     # on the way from the bedroom to the office below). The challenge keeps
     # its clock, so a challenge that lapses costs the room switch nothing.
-    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
+    st["challenge"] = {"zone": best, "since": since, "own_since": own_since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
     return incumbent, bool(st["locked"]), speed
 
 

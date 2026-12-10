@@ -3210,6 +3210,21 @@ def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch
     assert _shut_room_walk(monkeypatch, plan) == ["Hall"] * 5   # a cycle back in the room restarts it
 
 
+def test_a_thing_shut_in_leaves_when_the_room_outside_alternates_with_a_far_one(monkeypatch):
+    """Socks, 2026-12-09 18:50: out of the shut Office, read the Foyer (next door) and the Kitchen
+    (far) by turns; each change restarted the clock and she was held in."""
+    hall, office, kitchen = {"Hall": 1.0}, {"Office": 1.0}, {"Kitchen": 1.0}
+    plan = [(0.0, office, {"Office"})] + [(10.0 + 30.0 * i, kitchen if i % 2 else hall, {"Office"}) for i in range(11)]
+    got = _shut_room_walk(monkeypatch, plan)
+    assert got[:-1] == ["Office"] * 11 and got[-1] == "Hall"   # 300 s out of the shut room, whichever room led
+    plan = [(0.0, office, {"Office"}), (10.0, hall, {"Office"}), (310.0, kitchen, {"Office"}),
+            (320.0, kitchen, {"Office"}), (360.0, kitchen, {"Office"})]
+    assert _shut_room_walk(monkeypatch, plan) == ["Office"] * 4 + ["Kitchen"]   # a far room still earns far_move_secs itself
+    plan = [(0.0, office, {"Office"}), (10.0, hall, {"Office"}), (300.0, kitchen, {"Office"}),
+            (310.0, kitchen, {"Office", "Kitchen"}), (400.0, kitchen, {"Office", "Kitchen"}), (610.0, kitchen, {"Office", "Kitchen"})]
+    assert _shut_room_walk(monkeypatch, plan) == ["Office"] * 5 + ["Kitchen"]   # shut meanwhile: its own door_leave_secs
+
+
 def test_a_shut_in_lead_does_not_carry_into_a_room_shut_unseen(monkeypatch):
     """Codex review: Kitchen led 299 s, then an unseen-shut Office took the lead; it must earn its own."""
     sextant._zone_state.clear()
