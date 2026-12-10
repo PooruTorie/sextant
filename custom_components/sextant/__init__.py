@@ -8538,14 +8538,16 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
         since = ch["since"]
     else:
         since = challenge_since if challenge_since is not None else now
-    if now - since >= dwell and not hold:
+    own_since = ch.get("own_since", ch["since"]) if ch and ch.get("zone") == best else now   # this room's own lead
+    far = carry and _far_move(zone_polys, incumbent, best, scale)
+    if now - since >= dwell and not hold and not (far and now - own_since < _tuning(layout, "far_move_secs")):
         st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
         return best, False, speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
     # on the way from the bedroom to the office below). The challenge keeps
     # its clock, so a challenge that lapses costs the room switch nothing.
-    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
+    st["challenge"] = {"zone": best, "since": since, "own_since": own_since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
     return incumbent, bool(st["locked"]), speed
 
 
