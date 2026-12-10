@@ -8534,13 +8534,17 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     # shut Office, read Foyer and Kitchen by turns and was held 6+ minutes. Not into another shut room.
     shutting = list(_shut_in.get(entity) or ()) if incumbent == home else None
     carry = shutting is not None and best not in closed
-    own_since = ch.get("own_since", ch["since"]) if ch and ch.get("zone") == best else now   # this room's own lead
+    same = bool(ch) and ch.get("zone") == best
+    own_since = ch.get("own_since", ch["since"]) if same else None   # this room's own lead
     if ch and carry and ch.get("home") == shutting:
         since = ch["since"]
-    elif ch and ch.get("zone") == best:
-        since = own_since   # a room no longer carried onto (its door shut meanwhile) keeps only its own time
+    elif same:
+        # A room no longer carried onto (its door shut meanwhile) keeps only its own time.
+        since = own_since if ch.get("home") else ch["since"]
     else:
         since = challenge_since if challenge_since is not None else now
+    if own_since is None:
+        own_since = now if ch and carry and ch.get("home") == shutting else since
     far = carry and _far_move(zone_polys, incumbent, best, scale)
     if now - since >= dwell and not hold and not (far and now - own_since < _tuning(layout, "far_move_secs")):
         st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
