@@ -243,7 +243,7 @@ def _auto_house(tmp_path, judge):
     for k in range(12):
         cal_mod._ingest_dump(cal, _dump(bias, rng, stamp=1000.0 + k))
 
-    async def fake_judge(_hass, _cal, _coords, floor, result):
+    async def fake_judge(_hass, _cal, _coords, floor, result, samples):
         return judge(floor, result)
 
     return hass, cal, fake_judge
@@ -280,6 +280,33 @@ def test_auto_takes_its_own_corrections_out_when_none_beats_them(tmp_path, monke
     # The stamp says why and keeps what was taken out.
     stamp = floor["calibration"]
     assert "no corrections beat" in stamp["reason"] and stamp["selftest"]["none_m"] < stamp["selftest"]["current_m"] and stamp["removed"]
+
+
+def test_split_holdout_keeps_the_newest_third_out_of_the_fit():
+    fit, held = cal_mod.split_holdout({"a|b": list(range(30)), "a|c": list(range(7))})
+    assert fit["a|b"] == list(range(20)) and held["a|b"] == list(range(20, 30))
+    # Too short to split: both sides get the whole window, as before.
+    assert fit["a|c"] == held["a|c"] == list(range(7))
+
+
+def test_auto_judges_on_readings_the_fit_never_saw(tmp_path, monkeypatch):
+    verdict = {"none_m": 2.0, "current_m": None, "new_m": 2.4, "solved": 5, "current_auto": False}
+    seen = {}
+
+    def judge(floor, result):
+        return dict(verdict)
+    hass, cal, _fake = _auto_house(tmp_path, judge)
+
+    async def fake(_hass, _cal, _coords, floor, result, samples):
+        seen.update(samples)
+        return judge(floor, result)
+    monkeypatch.setattr(cal_mod, "_judge_by_selftest", fake)
+    run(cal_mod._auto_solve_and_apply_locked(hass, cal))
+    key = next(iter(seen))
+    window = list(cal["samples"][key])
+    assert len(window) == 12 and seen[key] == window[-5:]
+    # The solve's matrix counts only the older readings.
+    assert {row["samples"] for row in cal["results"]["F"]["matrix"]} == {7}
 
 
 # --- sampling from the fork's scanner-ranging table ---------------------------

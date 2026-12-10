@@ -384,3 +384,26 @@ def test_pin_samples_finds_the_move_over_cycles_from_other_floors():
         b.remember("phone", jobs, {"a": 4.0, "b": 2.0, "c": 4.0}, gain, "fused", now=120 + i)
     kept, _ = truth.pin_samples(b, "phone", "F", since=0)
     assert [s["t"] for s in kept] == [120, 121, 122]
+
+
+def test_truth_marks_score_candidate_corrections():
+    # Four proxies on a 10 m square; the thing sits at the centre. Proxy "a"
+    # reads 1.5x long, so a correction of 1/1.5 on it should put the mark right.
+    corners = {"a": (0.0, 0.0), "b": (1000.0, 0.0), "c": (1000.0, 1000.0), "d": (0.0, 1000.0)}
+    layout = {"floor": [{"name": "F", "scale": 100.0, "receivers": [
+        {"entity_id": f"sensor.{k}", "address": k, "cords": {"x": x, "y": y}} for k, (x, y) in corners.items()]}]}
+    true_m = math.hypot(500.0, 500.0) / 100.0
+    raw = {k: true_m * (1.5 if k == "a" else 1.0) for k in corners}
+    weighted = [(x, y, raw[k] * 100.0, 1.0, raw[k] * 100.0) for k, (x, y) in corners.items()]
+    sample = {"t": 0, "gain": 1.0, "thing_vec": dict(raw), "raw_vec": dict(raw),
+              "floors": {"F": {"weighted": weighted, "bounds": (-100, -100, 1100, 1100), "min_wr": 50.0, "scale": 100.0}}}
+    mark = {"id": 1, "entity": "phone", "floor": "F", "x": 500.0, "y": 500.0, "samples": [sample] * 4}
+    other_floor = {**mark, "id": 2, "floor": "G"}
+    slugs = [f"sensor.{k}" for k in corners]
+    out = sextant.truth_errors_by_corrections(layout, [mark, other_floor], "F", {
+        "none": {s: 1.0 for s in slugs},
+        "new": {s: (1 / 1.5 if s == "sensor.a" else 1.0) for s in slugs},
+    })
+    assert out["marks"] == 1
+    assert out["new_m"] < 0.05 < out["none_m"]
+    assert sextant.truth_errors_by_corrections(layout, [other_floor], "F", {"none": {}}) is None

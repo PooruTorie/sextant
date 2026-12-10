@@ -50,6 +50,7 @@ from .storage import (
     get_layout_for_edit,
     save_layout,
     load_calib_state,
+    load_truth,
     save_calib_state,
 )
 
@@ -543,10 +544,40 @@ def solve_snapshot(cal: dict) -> dict:
     }
 
 
-async def async_solve(hass, cal: dict, floor_name: str):
-    """solve() off the event loop, against a snapshot taken on it."""
-    snap = solve_snapshot(cal)
+async def async_solve(hass, cal: dict, floor_name: str, snap=None):
+    """solve() off the event loop, against a snapshot taken on it (or ``snap``)."""
+    snap = snap or solve_snapshot(cal)
     return await hass.async_add_executor_job(solve, snap, floor_name)
+
+
+HOLDOUT_SHARE = 3  # the newest 1/HOLDOUT_SHARE of each pair's window judges the fit
+
+
+def split_holdout(samples: dict) -> tuple[dict, dict]:
+    """(fit, judge) from a snapshot's {"tx|rx": [distances]}, oldest first.
+
+    A fit judged on the readings it was fitted to always looks better than it
+    is, so the newest third of each pair's window is kept out of the fit and
+    the verdict is taken on it alone. A pair too short to split (fewer than
+    two solves' worth) goes to both, as before.
+    """
+    fit, judge = {}, {}
+    for key, values in samples.items():
+        held = max(MIN_SAMPLES_PER_PAIR, len(values) // HOLDOUT_SHARE)
+        if len(values) - held < MIN_SAMPLES_PER_PAIR:
+            fit[key] = judge[key] = values
+        else:
+            fit[key], judge[key] = values[:-held], values[-held:]
+    return fit, judge
+
+
+async def _solve_judged(hass, cal: dict, floor_name: str):
+    """(result, judge samples): a solve fitted on the older readings, and the
+    newer ones it never saw for the self-test (see split_holdout)."""
+    snap = solve_snapshot(cal)
+    fit, held = split_holdout(snap["samples"])
+    result = await async_solve(hass, cal, floor_name, {**snap, "samples": fit})
+    return result, held
 
 
 def solve(cal: dict, floor_name: str):
@@ -885,9 +916,10 @@ async def _auto_solve_and_apply(hass, cal: dict) -> None:
 JUDGE_MARGIN = 0.02  # a candidate must beat the incumbent's median by this much (relative)
 
 
-async def _judge_by_selftest(hass, cal: dict, coords: dict, floor: dict, result: dict):
+async def _judge_by_selftest(hass, cal: dict, coords: dict, floor: dict, result: dict, samples: dict):
     """Median self-test error on this floor with no corrections, with the ones
-    in place, and with this solve's. None when too few proxies are solvable.
+    in place, and with this solve's, on ``samples`` (the held-out readings the
+    solve was not fitted to). None when too few proxies are solvable.
 
     The fit's own before/after error factor is a median over pairs that the
     asymmetric loss deliberately leaves unexplained (walls), so it can read
@@ -895,13 +927,12 @@ async def _judge_by_selftest(hass, cal: dict, coords: dict, floor: dict, result:
     that matters - how far each proxy lands from where it is placed - and
     it takes a candidate correction set without writing it anywhere.
     """
-    from . import run_selftest  # noqa: PLC0415 - the package imports this module
+    from . import run_selftest, truth_errors_by_corrections  # noqa: PLC0415 - the package imports this module
 
     floor_name = floor.get("name")
     slugs = [str(r.get("entity_id")) for r in floor.get("receivers", []) if r.get("entity_id")]
     current = {str(r.get("entity_id")): r.get("correction") for r in floor.get("receivers", [])
                if isinstance(r.get("correction"), (int, float)) and r.get("correction") > 0}
-    samples = solve_snapshot(cal)["samples"]
     candidates = {
         "none": {slug: 1.0 for slug in slugs},
         "current": {slug: current.get(slug, 1.0) for slug in slugs},
@@ -916,13 +947,35 @@ async def _judge_by_selftest(hass, cal: dict, coords: dict, floor: dict, result:
     if min(solved.values()) < 3:
         return None
     stamp = floor.get("calibration") or {}
-    return {
+    verdict = {
         "none_m": round(medians["none"], 3),
         "current_m": round(medians["current"], 3) if current else None,
         "new_m": round(medians["new"], 3),
         "solved": solved["new"],
         "current_auto": bool(current) and bool(stamp.get("auto")),
     }
+    # Report only: the same three sets scored on the truth marks. Nothing
+    # decides on it yet; it shows whether the proxies' verdict holds for things.
+    try:
+        marks = [m for m in (await load_truth(hass)).get("marks", []) if m.get("floor") == floor_name]
+        if marks:
+            truth = await hass.async_add_executor_job(truth_errors_by_corrections, coords, marks, floor_name, candidates)
+            if truth:
+                if not current:
+                    truth.pop("current_m", None)
+                verdict["truth"] = truth
+    except Exception as e:  # noqa: BLE001 - a report, never a reason to lose the verdict
+        _LOGGER.debug("Truth-mark score unavailable on %s: %s", floor_name, e)
+    return verdict
+
+
+def _truth_note(judge) -> str:
+    """The truth-mark figures for a decision's reason, or ""."""
+    t = (judge or {}).get("truth")
+    if not t:
+        return ""
+    in_place = f", in place {t['current_m']:.2f} m" if t.get("current_m") is not None else ""
+    return f"; truth marks ({t['marks']}): none {t['none_m']:.2f} m{in_place}, this solve {t['new_m']:.2f} m"
 
 
 def _auto_decision(judge, result):
@@ -957,13 +1010,15 @@ async def _auto_solve_and_apply_locked(hass, cal: dict) -> None:
     cal["all_placed_slugs"] = _all_placed_slugs(coords)
 
     changed = False
+    to_bermuda = _calibration_target(coords) == "bermuda"
     for floor in coords.get("floor", []):
         floor_name = floor.get("name")
         on_floor = [s for s, r in cal["receivers"].items() if _normalize(r["floor"]) == _normalize(floor_name)]
         if len(on_floor) < 3:
             continue
         try:
-            result = await async_solve(hass, cal, floor_name)
+            # Bermuda offsets are never judged, so they fit on the whole window.
+            result, held = (await async_solve(hass, cal, floor_name), None) if to_bermuda else await _solve_judged(hass, cal, floor_name)
         except ValueError:
             continue  # not enough pairs on this floor yet
         cal["results"][floor_name] = result
@@ -972,7 +1027,7 @@ async def _auto_solve_and_apply_locked(hass, cal: dict) -> None:
         previous = cal["applied"].get(floor_name, {})
         decisions = cal.setdefault("auto_decisions", {})
         now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        if _calibration_target(coords) == "bermuda":
+        if to_bermuda:
             # Offsets already written are inside the samples, so each solve
             # fits the RESIDUAL: nothing to do while it stays near 1.0. (The
             # self-test cannot judge offsets that live inside Bermuda.)
@@ -992,9 +1047,10 @@ async def _auto_solve_and_apply_locked(hass, cal: dict) -> None:
             if previous and deltas and max(deltas) < APPLY_EPSILON:
                 decisions[floor_name] = {"action": "hold", "reason": "no factor moved more than 1 %", "at": now_iso}
                 continue
-            judge = await _judge_by_selftest(hass, cal, coords, floor, result)
+            judge = await _judge_by_selftest(hass, cal, coords, floor, result, held)
             result["selftest"] = judge
             action, reason = _auto_decision(judge, result)
+            reason += _truth_note(judge)
 
         decisions[floor_name] = {"action": action, "reason": reason, "at": now_iso, **({"selftest": result.get("selftest")} if result.get("selftest") else {})}
         if action == "apply":
@@ -1420,12 +1476,13 @@ async def async_calibration_action(hass, data: dict) -> dict:
             if coords:
                 cal["receivers"] = _build_receiver_map(coords)
                 cal["all_placed_slugs"] = _all_placed_slugs(coords)
-        result = await async_solve(hass, cal, floor_name)
         coords = await _read_coords(hass)
-        floor = _find_floor(coords, result["floor"]) if coords else None
-        if floor is not None and _calibration_target(coords) != "bermuda":
+        floor = _find_floor(coords, floor_name) if coords else None
+        judged = floor is not None and _calibration_target(coords) != "bermuda"
+        result, held = await _solve_judged(hass, cal, floor_name) if judged else (await async_solve(hass, cal, floor_name), None)
+        if judged:
             try:
-                result["selftest"] = await _judge_by_selftest(hass, cal, coords, floor, result)
+                result["selftest"] = await _judge_by_selftest(hass, cal, coords, floor, result, held)
             except Exception as e:  # noqa: BLE001 - a verdict is advice, never a reason to lose the solve
                 _LOGGER.debug("Self-test verdict unavailable: %s", e)
         cal["results"][result["floor"]] = result
