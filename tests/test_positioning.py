@@ -3718,9 +3718,9 @@ def test_a_still_collar_that_walks_off_is_let_go():
     # A gap in the fixes restarts the far spell; a cycle with no frame breaks it.
     assert fl(110.0, 400, "Ground Floor") and fl(200.0, 400, "Ground Floor")   # 90 s gap: not 20 s watched
     assert not sextant._still_hold("w", None, 205.0, layout, Point(400, 0), 100.0, floor="Ground Floor")
-    assert fl(210.0, 400, "Ground Floor") and fl(226.0, 400, "Ground Floor")   # 16 s with no fix between
-    assert fl(236.0, 400, "Ground Floor")
-    assert not fl(246.0, 400, "Ground Floor")   # 20 s watched far away: let go
+    assert fl(210.0, 400, "Ground Floor") and fl(250.0, 400, "Ground Floor")   # 40 s with no fix (15 s cycle)
+    assert fl(260.0, 400, "Ground Floor")
+    assert not fl(270.0, 400, "Ground Floor")   # 20 s watched far away: let go
     # motion_settle_secs 0: a walk-off still lets go, for motion_hold_release_secs.
     zero = {"tuning": {"motion_settle_secs": 0}}
     sextant._last_moving.clear(); sextant._still_spot.clear()
@@ -3728,6 +3728,17 @@ def test_a_still_collar_that_walks_off_is_let_go():
     assert z(0.0, 0) and z(10.0, 500) and z(20.0, 500)
     assert not z(30.0, 500) and not z(45.0, 520)
     assert z(55.0, 520)
+    # At the default 15 s cycle, fixes ~17 s apart are the normal cadence, not a gap.
+    was = sextant.secToUpdate
+    sextant.secToUpdate = 15
+    try:
+        sextant._last_moving.clear(); sextant._still_spot.clear()
+        c = lambda t, x: sextant._still_hold("w", "still" if t else "shake", t, layout, Point(x, 0), 100.0)
+        assert not c(0.0, 0) and not c(17.0, 0) and not c(34.0, 0) and c(68.0, 0)
+        assert c(85.0, 600) and c(102.0, 600)            # far from 85: 17 s, not 20 yet
+        assert not c(119.0, 600)                         # 34 s far on the normal cadence: let go
+    finally:
+        sextant.secToUpdate = was
     off = {"tuning": {"motion_hold_release_m": 0}}
     sextant._last_moving.clear(); sextant._still_spot.clear()
     assert not sextant._still_hold("w", "shake", 0.0, off, Point(0, 0), 100.0)

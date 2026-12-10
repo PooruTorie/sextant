@@ -853,7 +853,7 @@ def _still_hold(entity, activity, now, layout, point=None, scale=None, last_movi
         if spot is None or spot["at"] is None or spot["floor"] != floor:   # no spot yet, or another plan's pixels
             spot = spots[entity] = {"at": here, "floor": floor, "far": None, "seen": now,
                                     "released": spot["released"] if spot else None}
-        if now - spot["seen"] > CROSS_GAP_S:   # a gap in the fixes: the spell was not watched
+        if now - spot["seen"] > 2.5 * cycle_interval(now):   # a cycle or more with no fix: the spell was not watched
             spot["far"] = None
         spot["seen"] = now
         release_m = _tuning(layout, "motion_hold_release_m")
