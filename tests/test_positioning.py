@@ -3692,6 +3692,69 @@ def test_a_collar_given_new_slots_learns_its_new_resting_minor():
     assert sextant._activity("c", {"seen": [7]}) == "still"
 
 
+def test_a_still_collar_that_walks_off_is_let_go():
+    """Willow walked 11 m to the litter boxes with her collar on "still"
+    (2026-12-10) and was held in the Home Theater for 2 min."""
+    from shapely.geometry import Point
+    sextant._last_moving.clear()
+    sextant._still_spot.clear()
+    layout = {"tuning": {}}
+    hold = lambda t, x, act="still": sextant._still_hold("w", act, t, layout, Point(x, 0), 100.0)
+    assert not hold(0.0, 0, "shake")               # stopped moving at x=0
+    assert hold(60.0, 0)                           # settled: the hold is on
+    assert hold(70.0, 300)                         # 3 m: within the sit's wander
+    assert hold(80.0, 500)                         # 5 m away, but not for 20 s yet
+    assert hold(90.0, 100)                         # back within 4 m: that was noise
+    assert hold(100.0, 600) and hold(110.0, 700)
+    assert not hold(120.0, 900)                    # 20 s over 4 m: it walked
+    assert not hold(150.0, 900)                    # settling again from there
+    assert hold(180.0, 950)                        # still at the new spot: held again
+    # A floor change is another plan's pixels: a new spot, not a walk.
+    sextant._last_moving.clear(); sextant._still_spot.clear()
+    fl = lambda t, x, f: sextant._still_hold("w", "still" if t else "shake", t, layout, Point(x, 0), 100.0, floor=f)
+    assert not fl(0.0, 0, "Basement")
+    assert fl(60.0, 0, "Basement")
+    assert fl(70.0, 900, "Ground Floor") and fl(100.0, 900, "Ground Floor")
+    # A gap in the fixes restarts the far spell; a cycle with no frame breaks it.
+    assert fl(110.0, 400, "Ground Floor") and fl(200.0, 400, "Ground Floor")   # 90 s gap: not 20 s watched
+    assert not sextant._still_hold("w", None, 205.0, layout, Point(400, 0), 100.0, floor="Ground Floor")
+    assert fl(210.0, 400, "Ground Floor") and fl(250.0, 400, "Ground Floor")   # 40 s with no fix (15 s cycle)
+    assert fl(260.0, 400, "Ground Floor")
+    assert not fl(270.0, 400, "Ground Floor")   # 20 s watched far away: let go
+    # motion_settle_secs 0: a walk-off still lets go, for motion_hold_release_secs.
+    zero = {"tuning": {"motion_settle_secs": 0}}
+    sextant._last_moving.clear(); sextant._still_spot.clear()
+    z = lambda t, x: sextant._still_hold("w", "still", t, zero, Point(x, 0), 100.0)
+    assert z(0.0, 0) and z(10.0, 500) and z(20.0, 500)
+    assert not z(30.0, 500) and not z(45.0, 520)
+    assert not z(55.0, 520)                       # off until the lock can let go: zone_unlock_secs + a cycle
+    assert z(80.0, 520)
+    # At the default 15 s cycle, fixes ~17 s apart are the normal cadence, not a gap.
+    was = sextant.secToUpdate
+    sextant.secToUpdate = 15
+    try:
+        sextant._last_moving.clear(); sextant._still_spot.clear()
+        c = lambda t, x: sextant._still_hold("w", "still" if t else "shake", t, layout, Point(x, 0), 100.0)
+        assert not c(0.0, 0) and not c(17.0, 0) and not c(34.0, 0) and c(68.0, 0)
+        assert c(85.0, 600) and c(102.0, 600)            # far from 85: 17 s, not 20 yet
+        assert not c(119.0, 600)                         # 34 s far on the normal cadence: let go
+    finally:
+        sextant.secToUpdate = was
+    # A cycle with no fix breaks a far spell (the live cycle clears it; here, no position).
+    sextant._last_moving.clear(); sextant._still_spot.clear()
+    assert not sextant._still_hold("w", "shake", 0.0, layout, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 60.0, layout, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 70.0, layout, Point(600, 0), 100.0)
+    assert sextant._still_hold("w", "still", 80.0, layout)                 # no fix this cycle: held, spell broken
+    assert sextant._still_hold("w", "still", 90.0, layout, Point(600, 0), 100.0)   # 20 s, but not watched throughout
+    assert not sextant._still_hold("w", "still", 110.0, layout, Point(600, 0), 100.0)   # 20 s watched from 90
+    off = {"tuning": {"motion_hold_release_m": 0}}
+    sextant._last_moving.clear(); sextant._still_spot.clear()
+    assert not sextant._still_hold("w", "shake", 0.0, off, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 60.0, off, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 200.0, off, Point(2000, 0), 100.0)   # 0 = off: never let go
+
+
 def test_the_still_hold_waits_for_the_walk_to_settle():
     """Leela walked from the pantry to the Morning Room and was still 26 s
     before the election had followed her: holding then kept her in the pantry."""
