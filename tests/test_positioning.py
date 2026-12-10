@@ -3705,7 +3705,7 @@ def test_a_still_collar_that_walks_off_is_let_go():
     assert hold(70.0, 300)                         # 3 m: within the sit's wander
     assert hold(80.0, 500)                         # 5 m away, but not for 20 s yet
     assert hold(90.0, 100)                         # back within 4 m: that was noise
-    assert hold(100.0, 600)
+    assert hold(100.0, 600) and hold(110.0, 700)
     assert not hold(120.0, 900)                    # 20 s over 4 m: it walked
     assert not hold(150.0, 900)                    # settling again from there
     assert hold(180.0, 950)                        # still at the new spot: held again
@@ -3718,13 +3718,14 @@ def test_a_still_collar_that_walks_off_is_let_go():
     # A gap in the fixes restarts the far spell; a cycle with no frame breaks it.
     assert fl(110.0, 400, "Ground Floor") and fl(200.0, 400, "Ground Floor")   # 90 s gap: not 20 s watched
     assert not sextant._still_hold("w", None, 205.0, layout, Point(400, 0), 100.0, floor="Ground Floor")
-    assert fl(210.0, 400, "Ground Floor")
-    assert not fl(230.0, 400, "Ground Floor")   # 20 s watched far away: let go
+    assert fl(210.0, 400, "Ground Floor") and fl(226.0, 400, "Ground Floor")   # 16 s with no fix between
+    assert fl(236.0, 400, "Ground Floor")
+    assert not fl(246.0, 400, "Ground Floor")   # 20 s watched far away: let go
     # motion_settle_secs 0: a walk-off still lets go, for motion_hold_release_secs.
     zero = {"tuning": {"motion_settle_secs": 0}}
     sextant._last_moving.clear(); sextant._still_spot.clear()
     z = lambda t, x: sextant._still_hold("w", "still", t, zero, Point(x, 0), 100.0)
-    assert z(0.0, 0) and z(10.0, 500)
+    assert z(0.0, 0) and z(10.0, 500) and z(20.0, 500)
     assert not z(30.0, 500) and not z(45.0, 520)
     assert z(55.0, 520)
     off = {"tuning": {"motion_hold_release_m": 0}}

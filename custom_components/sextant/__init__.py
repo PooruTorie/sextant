@@ -853,7 +853,7 @@ def _still_hold(entity, activity, now, layout, point=None, scale=None, last_movi
         if spot is None or spot["at"] is None or spot["floor"] != floor:   # no spot yet, or another plan's pixels
             spot = spots[entity] = {"at": here, "floor": floor, "far": None, "seen": now,
                                     "released": spot["released"] if spot else None}
-        if now - spot["seen"] > max(release_secs, 30.0):   # a gap in the fixes: the spell was not watched
+        if now - spot["seen"] > CROSS_GAP_S:   # a gap in the fixes: the spell was not watched
             spot["far"] = None
         spot["seen"] = now
         release_m = _tuning(layout, "motion_hold_release_m")
@@ -10063,7 +10063,7 @@ def _register_calibration_services(hass) -> None:
             _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
             _frame_moved_at[name] = moved_at
             _truth_buffer.forget_floor(name)
-            for store in (_anchor_state, _kf_position_state):
+            for store in (_anchor_state, _kf_position_state, _still_spot):
                 for entity in [e for e, v in store.items() if isinstance(v, dict) and v.get("floor") == name]:
                     store.pop(entity, None)
             on = lambda v, name=name: (v.get("floor") if isinstance(v, dict) else getattr(v, "floor", None)) == name  # noqa: E731
