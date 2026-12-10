@@ -240,7 +240,7 @@ def _auto_house(tmp_path, judge):
     rng = random.Random(9)
     bias = {s: 1.0 for s in ADDR}
     bias["r2"] = 1.3
-    for k in range(12):
+    for k in range(15):
         cal_mod._ingest_dump(cal, _dump(bias, rng, stamp=1000.0 + k))
 
     async def fake_judge(_hass, _cal, _coords, floor, result, samples):
@@ -284,7 +284,7 @@ def test_auto_takes_its_own_corrections_out_when_none_beats_them(tmp_path, monke
 
 def test_split_holdout_keeps_the_newest_third_out_of_the_fit():
     fit, held = cal_mod.split_holdout({"a|b": list(range(30)), "a|c": list(range(7))})
-    assert fit["a|b"] == list(range(20)) and held["a|b"] == list(range(20, 30))
+    assert fit["a|b"] == list(range(17)) and held["a|b"] == list(range(20, 30))   # three dropped between
     # Too short to split: both sides get the whole window, as before.
     assert fit["a|c"] == held["a|c"] == list(range(7))
 
@@ -304,8 +304,8 @@ def test_auto_judges_on_readings_the_fit_never_saw(tmp_path, monkeypatch):
     run(cal_mod._auto_solve_and_apply_locked(hass, cal))
     key = next(iter(seen))
     window = list(cal["samples"][key])
-    assert len(window) == 12 and seen[key] == window[-5:]
-    # The solve's matrix counts only the older readings.
+    assert len(window) == 15 and seen[key] == window[-5:]
+    # The solve's matrix counts only the older readings, three short of the held ones.
     assert {row["samples"] for row in cal["results"]["F"]["matrix"]} == {7}
 
 

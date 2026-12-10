@@ -551,6 +551,9 @@ async def async_solve(hass, cal: dict, floor_name: str, snap=None):
 
 
 HOLDOUT_SHARE = 3  # the newest 1/HOLDOUT_SHARE of each pair's window judges the fit
+# Readings dropped between the two sides: an advert that stops refreshing is
+# re-read for up to STALE_ADVERT_SECS, three rounds of a timed run.
+HOLDOUT_GAP = 3
 
 
 def split_holdout(samples: dict) -> tuple[dict, dict]:
@@ -559,15 +562,15 @@ def split_holdout(samples: dict) -> tuple[dict, dict]:
     A fit judged on the readings it was fitted to always looks better than it
     is, so the newest third of each pair's window is kept out of the fit and
     the verdict is taken on it alone. A pair too short to split (fewer than
-    two solves' worth) goes to both, as before.
+    two solves' worth and the gap) goes to both, as before.
     """
     fit, judge = {}, {}
     for key, values in samples.items():
         held = max(MIN_SAMPLES_PER_PAIR, len(values) // HOLDOUT_SHARE)
-        if len(values) - held < MIN_SAMPLES_PER_PAIR:
+        if len(values) - held - HOLDOUT_GAP < MIN_SAMPLES_PER_PAIR:
             fit[key] = judge[key] = values
         else:
-            fit[key], judge[key] = values[:-held], values[-held:]
+            fit[key], judge[key] = values[:-(held + HOLDOUT_GAP)], values[-held:]
     return fit, judge
 
 

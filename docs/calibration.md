@@ -23,10 +23,11 @@ corrections out again if none beats them, and otherwise leaves the floor
 alone; the decision and the three figures show against each floor's
 result. The verdict is taken on readings the solve never saw: the newest
 third of each pair's window is held out of the fit and the self-test runs
-on it alone (a pair with fewer than ten readings is fitted and judged on
-all of them). Where the floor has truth marks, the same three sets are also
+on it alone, with three readings dropped between the two so a repeated
+advert cannot land on both sides (a pair with fewer than thirteen readings
+is fitted and judged on all of them). Where the floor has truth marks, the same three sets are also
 scored on them: the median of each mark's median error with the geometric
-fit alone. That figure is a report for now and decides nothing; proxies
+fit alone, over the samples that kept their raw readings. That figure is a report for now and decides nothing; proxies
 sit high and on walls, phones and watches do not, and the two can rank a
 calibration differently. A manual solve gets the same verdict, and a solve that would not
 help is marked *do not apply* (Apply then asks for a confirmation). **Apply** stores the

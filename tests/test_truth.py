@@ -407,3 +407,6 @@ def test_truth_marks_score_candidate_corrections():
     assert out["marks"] == 1
     assert out["new_m"] < 0.05 < out["none_m"]
     assert sextant.truth_errors_by_corrections(layout, [other_floor], "F", {"none": {}}) is None
+    # A mark from before raw readings were kept cannot tell the candidates apart: left out.
+    legacy = {**mark, "samples": [{k: v for k, v in sample.items() if k != "raw_vec"}] * 4}
+    assert sextant.truth_errors_by_corrections(layout, [legacy], "F", {"none": {}, "new": {}}) is None

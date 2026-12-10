@@ -1618,6 +1618,10 @@ def truth_errors_by_corrections(layout, marks, floor_name, candidates):
     for mark in marks:
         if mark.get("floor") != floor_name:
             continue
+        # Only samples with their raw readings: older ones are recovered by
+        # dividing out the corrections in force, which each candidate would
+        # then put straight back, so every candidate would score the same.
+        mark = {**mark, "samples": [s for s in mark.get("samples") or [] if s.get("raw_vec")]}
         errors = {}
         for name, lay in layouts.items():
             rows = truth_mod.evaluate(_rebased_samples(lay, mark), floor_name, (mark["x"], mark["y"]), scale,
