@@ -345,7 +345,8 @@ class SextantEdit extends LitElement {
     return !this.unsaved && this._tool === "select" && !this._wizard && !this._measure && !this._placing
       && !this._placingAp && !this._calib && !this._proposal && !this._busy && !this._redo?.length
       && !document.querySelector('[role="alertdialog"]')
-      && ![...(this.renderRoot?.querySelectorAll("form input") || [])].some((i) => i.value);
+      && ![...(this.renderRoot?.querySelectorAll("form input") || [])]
+        .some((i) => i.name === "floor_name" ? i.value !== this._floorObj()?.name : !!i.value);
   }
 
   /** Corners of a room or spot drawn but not yet closed (they live in the map). */
@@ -1196,6 +1197,35 @@ class SextantEdit extends LitElement {
 
   // --- floors ------------------------------------------------------------------
 
+  async _renameFloor(name) {
+    const f = this._floorObj();
+    name = String(name ?? "").trim();
+    if (!f || this._busy || name === f.name) return;
+    if (this.unsaved) return toast(this, "Save or discard your changes before renaming a floor");
+    this._busy = true;
+    try {
+      const r = await callWS(this, this.hass, { type: "sextant/floor/rename", floor: f.name, name });
+      if (!r?.changed) return;
+      const keepEdits = this.unsaved;
+      const renamed = (this._draft?.floor || []).find((fl) => fl.name === f.name);
+      if (renamed) renamed.name = r.name;
+      this.floor = r.name;
+      this.data = { ...this.data, layout: r.layout, maps: r.maps, version: r.version };
+      if (keepEdits) {
+        this._base = planKey(r.layout);
+        this._undo = [];
+        this._redo = [];
+        this._pushFloor();
+      } else this._syncDraft(true);
+      this._history = null;
+      this.dispatchEvent(new CustomEvent("floor-changed", { detail: r.name }));
+      this.dispatchEvent(new CustomEvent("layout-changed"));
+      toast(this, `Floor renamed to ${r.name}`);
+    } finally {
+      this._busy = false;
+    }
+  }
+
   async _addFloor(name, file) {
     if (!name || !file) return toast(this, "A floor needs a name and a map image");
     if ((this._draft?.floor || []).some((f) => String(f.name).trim().toLowerCase() === String(name).trim().toLowerCase())) return toast(this, `There is already a floor named ${name}`);
@@ -1466,6 +1496,12 @@ class SextantEdit extends LitElement {
                 { label: "Delete floor", icon: "mdi:delete-outline", danger: true, disabled: this._busy, onClick: () => this._removeFloor() },
               ] })}</h4>
             <div class="row small muted">${(f.receivers || []).length} proxies · ${(f.zones || []).filter((z) => !z.no_go).length} rooms · ${(f.zones || []).filter((z) => z.no_go).length} no-go · ${(f.subzones || []).length} spots${(f.access_points || []).length ? ` · ${f.access_points.length} access point${f.access_points.length === 1 ? "" : "s"}` : ""}</div>
+            <form @submit=${(e) => { e.preventDefault(); this._renameFloor(new FormData(e.target).get("floor_name")); }}>
+              <div class="row">
+                <label class="field grow">Floor name<input name="floor_name" type="text" .value=${f.name} maxlength="128" required ?disabled=${this._busy}></label>
+                <button type="submit" ?disabled=${this._busy || this.unsaved} title="Save or discard other changes before renaming">Rename</button>
+              </div>
+            </form>
             <details class="more"><summary>More options</summary>
             <div class="row small muted">Level: storey number, 0 = ground, -1 = basement; orders the floor picker top-down. Elevation: this floor's finished floor above the ground floor's, so ceiling height plus the floor structure; blank assumes 3 m a storey. Bias: election prior, 1.2 = a 20 % head start every cycle.</div>
             <div class="row">

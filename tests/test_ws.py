@@ -3,6 +3,8 @@ import asyncio
 import sys
 import types
 
+import pytest
+
 import sextant
 from sextant import ws
 from sextant import storage as st
@@ -93,6 +95,116 @@ def test_layout_save_clips_each_spot_to_its_one_room(tmp_path):
     assert conn.results[-1][1]["confined"] == ["Couch"]
     xs = {c["x"] for c in st.get_layout(hass)["floor"][0]["subzones"][0]["cords"]}
     assert xs == {300, 400}
+
+
+def test_floor_rename_keeps_maps_settings_pins_and_learned_places(tmp_path, monkeypatch):
+    layout = _layout()
+    floor = layout["floor"][0]
+    floor.update(floor_id="ha_floor", calibration={"at": 123}, bias_field={"cell_m": 1})
+    layout["robots"] = {"vacuum.robot": {"floor": "F", "dock_plan": [12, 34]}}
+    hass = _hass_with_layout(tmp_path, layout)
+    maps = tmp_path / "sextant_maps"
+    maps.mkdir()
+    (maps / "F.png").write_bytes(b"floor map")
+    truth = {"next_id": 3, "marks": [
+        {"id": 1, "floor": "F", "x": 12, "y": 34, "samples": [{"floors": {"F": {"scale": 100}}}]},
+        {"id": 2, "floor": "Other", "samples": [{"floors": {"F": {"scale": 100}, "Other": {}}}]},
+    ]}
+    run(st.save_truth(hass, truth))
+    monkeypatch.setattr(sextant, "_habits", {"phone": {"wd1": {
+        "at": 100, "z": {"F|Kitchen": 1200, "Other|Hall": 50}, "s": {"F|Kitchen\x1fSofa": 900}}}})
+    monkeypatch.setattr(sextant, "_wifi_heat", {"cells": {"F|1|2": {"t": 100, "aps": {}}}})
+    monkeypatch.setattr(sextant, "_wifi_store", {"aps": {"ap": {"floors": {"F": 12}}}})
+    monkeypatch.setattr(sextant, "_last_seen", {"phone": {"floor": "F", "zone": "Kitchen"}})
+    monkeypatch.setattr(sextant, "apitricords", [{"ent": "phone", "floor": "F"}])
+    monkeypatch.setattr(sextant, "_frame_epoch", {})
+    monkeypatch.setattr(sextant, "_truth_marks", [])
+    hass.data["sextant"]["apitricords"] = [{"ent": "phone", "floor": "F"}]
+
+    conn = _Conn()
+    run(ws.ws_floor_rename(hass, conn, {"id": 1, "floor": "F", "name": "  Ground  "}))
+    assert not conn.errors
+    result = conn.results[-1][1]
+    assert result["name"] == "Ground" and result["changed"]
+    saved = st.get_layout(hass)
+    assert saved["floor"][0] == {**floor, "name": "Ground"}
+    assert saved["robots"]["vacuum.robot"] == {"floor": "Ground", "dock_plan": [12, 34]}
+    assert saved["tuning"] == layout["tuning"]
+    assert (maps / "Ground.png").read_bytes() == b"floor map"
+    assert (maps / "F.png").read_bytes() == b"floor map"
+    assert result["maps"] == ["F.png", "Ground.png"]
+    marks = run(st.load_truth(hass))["marks"]
+    assert [m["floor"] for m in marks] == ["Ground", "Other"]
+    assert marks[1]["samples"][0]["floors"] == {"Ground": {"scale": 100}, "Other": {}}
+    assert sextant._truth_marks == marks
+    habits = run(st.load_habits(hass))
+    assert habits["phone"]["wd1"]["z"] == {"Ground|Kitchen": 1200, "Other|Hall": 50}
+    assert habits["phone"]["wd1"]["s"] == {"Ground|Kitchen\x1fSofa": 900}
+    assert "Ground|1|2" in run(st.load_wifi_heat(hass))["cells"]
+    assert sextant._wifi_store["aps"]["ap"]["floors"] == {"Ground": 12}
+    assert sextant._last_seen["phone"]["floor"] == "Ground"
+    assert sextant.apitricords[0]["floor"] == "Ground"
+    assert hass.data["sextant"]["apitricords"][0]["floor"] == "Ground"
+
+
+@pytest.mark.parametrize("name", ["", "  ", "../bad", "bad\\name", "bad\nname", "F.png", "___", "x" * 129, "other-floor"])
+def test_floor_rename_rejects_bad_or_duplicate_names_without_writing(tmp_path, name):
+    layout = _layout()
+    layout["floor"].append({"name": "Other Floor"})
+    hass = _hass_with_layout(tmp_path, layout)
+    saves = len(hass._store_saves)
+    conn = _Conn()
+    run(ws.ws_floor_rename(hass, conn, {"id": 1, "floor": "F", "name": name}))
+    assert conn.errors and not conn.results
+    assert st.get_layout(hass) == layout
+    assert len(hass._store_saves) == saves
+
+
+def test_floor_rename_does_not_replace_an_existing_map(tmp_path):
+    hass = _hass_with_layout(tmp_path, _layout())
+    maps = tmp_path / "sextant_maps"
+    maps.mkdir()
+    (maps / "F.png").write_bytes(b"original")
+    (maps / "Ground.webp").write_bytes(b"unrelated")
+    conn = _Conn()
+    run(ws.ws_floor_rename(hass, conn, {"id": 1, "floor": "F", "name": "Ground"}))
+    assert conn.errors and "already exists" in conn.errors[0][2]
+    assert st.get_layout(hass)["floor"][0]["name"] == "F"
+    assert (maps / "Ground.webp").read_bytes() == b"unrelated"
+    assert not (maps / "Ground.png").exists()
+
+
+def test_floor_rename_rolls_back_maps_and_pins_when_layout_write_fails(tmp_path, monkeypatch):
+    hass = _hass_with_layout(tmp_path, _layout())
+    maps = tmp_path / "sextant_maps"
+    maps.mkdir()
+    (maps / "F.png").write_bytes(b"original")
+    truth = {"marks": [{"id": 1, "floor": "F"}], "next_id": 2}
+    run(st.save_truth(hass, truth))
+
+    async def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ws, "save_layout", fail)
+    conn = _Conn()
+    run(ws.ws_floor_rename(hass, conn, {"id": 1, "floor": "F", "name": "Ground"}))
+    assert conn.errors and "disk full" in conn.errors[0][2]
+    assert st.get_layout(hass)["floor"][0]["name"] == "F"
+    assert run(st.load_truth(hass)) == truth
+    assert (maps / "F.png").read_bytes() == b"original"
+    assert not (maps / "Ground.png").exists()
+
+
+def test_floor_rename_handles_missing_maps_and_repeated_or_stale_requests(tmp_path):
+    hass = _hass_with_layout(tmp_path, _layout())
+    conn = _Conn()
+    run(ws.ws_floor_rename(hass, conn, {"id": 1, "floor": "F", "name": "F"}))
+    assert conn.results[-1][1]["changed"] is False
+    run(ws.ws_floor_rename(hass, conn, {"id": 2, "floor": "missing", "name": "Ground"}))
+    assert conn.errors and "reload" in conn.errors[-1][2]
+    run(ws.ws_floor_rename(hass, conn, {"id": 3, "floor": "F", "name": "Ground"}))
+    assert conn.results[-1][1]["name"] == "Ground"
+    assert conn.results[-1][1]["maps"] == []
 
 
 def test_tuning_set_and_thing_tune_write_the_layout(tmp_path):
