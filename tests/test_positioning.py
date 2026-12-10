@@ -3220,6 +3220,9 @@ def test_a_thing_shut_in_leaves_when_the_room_outside_alternates_with_a_far_one(
     plan = [(0.0, office, {"Office"}), (10.0, hall, {"Office"}), (310.0, kitchen, {"Office"}),
             (320.0, kitchen, {"Office"}), (360.0, kitchen, {"Office"})]
     assert _shut_room_walk(monkeypatch, plan) == ["Office"] * 4 + ["Kitchen"]   # a far room still earns far_move_secs itself
+    plan = [(0.0, office, {"Office"}), (10.0, hall, {"Office"}), (300.0, kitchen, {"Office"}),
+            (310.0, kitchen, {"Office", "Kitchen"}), (400.0, kitchen, {"Office", "Kitchen"}), (610.0, kitchen, {"Office", "Kitchen"})]
+    assert _shut_room_walk(monkeypatch, plan) == ["Office"] * 5 + ["Kitchen"]   # shut meanwhile: its own door_leave_secs
 
 
 def test_a_shut_in_lead_does_not_carry_into_a_room_shut_unseen(monkeypatch):
