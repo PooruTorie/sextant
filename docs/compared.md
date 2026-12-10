@@ -105,7 +105,7 @@ where people are. What it adds, and what Sextant has in its place:
 | Presence sensors and camera person counts linked to a zone | Radars, presence, motion, door and media sensors and number tests [per room](occupancy.md#every-kind-of-sensor-a-room-can-use) |
 | Follow me: music moves with a person, after asking | Not built in. [A recipe](recipes.md#music-follows-a-person) does it with an automation |
 | Suggestions that ask before changing lights, and learn from the answers | Not built in. Sextant says who is where and leaves acting on it to your automations |
-| Receiver placement from a model of the expected error, weighted by where people spend time | [Advice](advice.md) from the measured error and how well the receivers cover each room, with each room's share of people's time beside it |
+| Proxy placement from a model of the expected error, weighted by where people spend time | [Advice](advice.md) from the measured error and how well the proxies cover each room, with each room's share of people's time beside it |
 | Administrators only by default, with a switch to open it to everyone | Everyone can look and administrators change things: [who can see and change what](install.md#who-can-see-and-change-what) |
 | Swedish and English | English |
 

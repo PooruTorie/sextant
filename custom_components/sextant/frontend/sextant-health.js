@@ -675,7 +675,7 @@ class SextantHealth extends LitElement {
     </section>`;
   }
 
-  // --- Receivers against real fixes -------------------------------------------------
+  // --- Proxies against real fixes ---------------------------------------------------
 
   _renderReport() {
     if (!this._isAdmin()) return nothing;
@@ -684,17 +684,17 @@ class SextantHealth extends LitElement {
     const rows = [...(r?.rows || [])].sort((a, b) => Math.abs(b.bias_m) - Math.abs(a.bias_m));
     const len = (m) => `${m > 0 ? "+" : ""}${fmtLen(m, this.hass, 1)}`;
     return html`<section class="card">
-      <h3>Receivers against real fixes</h3>
-      <p class="small muted">Each receiver's ranges set against the fixes they went into, from the election log: a receiver that reads far short or long of where things were placed is misplaced or needs calibrating. Unlike the self-test this uses the things you track, not the proxies hearing each other. It needs the election log (Tuning, Election log hours). A fix that came mostly from fingerprints can make a healthy receiver look off, so trust a receiver that is off across many readings.</p>
+      <h3>Proxies against real fixes</h3>
+      <p class="small muted">Each proxy's ranges set against the fixes they went into, from the election log: a proxy that reads far short or long of where things were placed is misplaced or needs calibrating. Unlike the self-test this uses the things you track, not the proxies hearing each other. It needs the election log (Tuning, Election log hours). A fix that came mostly from fingerprints can make a healthy receiver look off, so trust a receiver that is off across many readings.</p>
       <div class="row">${uiButton({ label: this._busy === "report" ? "Reading…" : r ? "Refresh" : "Read the last 6 hours", kind: r ? "outline" : "primary", disabled: !!this._busy, onClick: () => this._runReport() })}</div>
       ${r && !rows.length ? html`<p class="small muted">Nothing to read: the election log holds no range fixes for the last ${r.hours} hours.</p>` : nothing}
       ${rows.length ? html`<div class="wrap"><table>
-        <tr><th>Receiver</th><th>Floor</th><th class="num">Heard</th><th class="num">Reads</th><th class="num">Off by</th></tr>
+        <tr><th>Proxy</th><th>Floor</th><th class="num">Heard</th><th class="num">Reads</th><th class="num">Off by</th></tr>
         ${rows.slice(0, 12).map((v) => html`<tr><td>${proxyName(this.data, v.receiver)}</td><td class="muted">${v.floor}</td><td class="num">${v.heard}</td>
           <td class="num">${Math.abs(v.bias_m) >= 2 ? html`<span class="pill warn">${len(v.bias_m)}</span>` : len(v.bias_m)}</td><td class="num">${fmtLen(v.off_m, this.hass, 1)}</td></tr>`)}
       </table></div>
       <p class="small muted">Reads: the usual gap between its range and the distance to the fix (minus is short). Off by: the typical size of that gap. ${rows.length > 12 ? `The worst 12 of ${rows.length}.` : ""}</p>` : nothing}
-      ${r?.silent?.length ? html`<details><summary>${r.silent.length} placed receiver${r.silent.length === 1 ? "" : "s"} in no fix</summary>
+      ${r?.silent?.length ? html`<details><summary>${r.silent.length} placed prox${r.silent.length === 1 ? "y" : "ies"} in no fix</summary>
         <p class="small">${r.silent.map((v) => `${proxyName(this.data, v.receiver)} (${v.floor})`).join(", ")}</p></details>` : nothing}
     </section>`;
   }

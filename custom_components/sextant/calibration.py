@@ -631,11 +631,11 @@ def solve(cal: dict, floor_name: str):
         hint = ""
         if missing_unmatched:
             hint = (
-                " Placed receivers with no matching Bermuda scanner (renamed device?): "
+                " Placed proxies with no matching Bermuda scanner (renamed device?): "
                 + ", ".join(missing_unmatched) + "."
             )
         raise ValueError(
-            f"Only {len(pairs)} usable receiver pairs (need at least {MIN_PAIRS}). "
+            f"Only {len(pairs)} usable proxy pairs (need at least {MIN_PAIRS}). "
             "Sample longer, or check that the probes are advertising their iBeacon."
             + hint
         )
@@ -1105,7 +1105,7 @@ async def start_calibration(hass, floor_name: str, duration: int) -> dict:
 
     receivers = _build_receiver_map(coords, floor_name=floor_name)
     if len(receivers) < 3:
-        raise ValueError("At least three placed receivers are needed to calibrate.")
+        raise ValueError("At least three placed proxies are needed to calibrate.")
 
     duration = max(MIN_DURATION, min(MAX_DURATION, int(duration or DEFAULT_DURATION)))
     now = time.time()

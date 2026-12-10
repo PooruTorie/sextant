@@ -9572,7 +9572,7 @@ async def async_apply_tuning(hass, settings, reset=False, keep_maps=False):
     async with LAYOUT_LOCK:
         data = get_layout_for_edit(hass)
         if not isinstance(data, dict):
-            raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
+            raise HomeAssistantError("No Sextant layout saved yet; place proxies first.", translation_domain=DOMAIN, translation_key="no_layout_place")
         stored = data.get("tuning")
         tuning = dict(stored) if isinstance(stored, dict) else {}  # a hand-edited non-map is dropped
         if reset:
@@ -9653,7 +9653,7 @@ def _register_calibration_services(hass) -> None:
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict) or not data.get("floor"):
-                raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
+                raise HomeAssistantError("No Sextant layout saved yet; place proxies first.", translation_domain=DOMAIN, translation_key="no_layout_place")
 
             seen: set[str] = set()
             changed = 0
@@ -10131,7 +10131,7 @@ def _register_calibration_services(hass) -> None:
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
-                raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
+                raise HomeAssistantError("No Sextant layout saved yet; place proxies first.", translation_domain=DOMAIN, translation_key="no_layout_place")
             live = [p for p in data.get("habit_pauses") or [] if isinstance(p, dict) and (p.get("until") or 0) > now]
             if len(live) >= habits_mod.MAX_PAUSES:   # never end a running pause to make room
                 raise HomeAssistantError(f"pause_habits: {len(live)} pauses already running; resume_habits ends them", translation_domain=DOMAIN, translation_key="pause_limit", translation_placeholders={"count": str(len(live))})
