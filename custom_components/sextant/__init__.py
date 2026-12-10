@@ -8530,9 +8530,10 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     ch = st["challenge"]
     # Out of the room it was shut in, the clock runs while any other room leads: Leela, carried out
     # as the door shut, read Kitchen, Foyer and Great Room by turns and was held inside 22 minutes.
-    # Not into another shut room or a far one: each of those has its own long lead to earn.
+    # A far room too (it still needs its far margin every cycle): Socks, 2026-12-09 18:50, out of the
+    # shut Office, read Foyer and Kitchen by turns and was held 6+ minutes. Not into another shut room.
     shutting = list(_shut_in.get(entity) or ()) if incumbent == home else None
-    carry = shutting is not None and best not in closed and not _far_move(zone_polys, incumbent, best, scale)
+    carry = shutting is not None and best not in closed
     if ch and (ch.get("zone") == best or (carry and ch.get("home") == shutting)):
         since = ch["since"]
     else:
