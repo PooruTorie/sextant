@@ -124,6 +124,9 @@ and nothing else will be placed there; pick none and it takes anything.
 Person also takes a man, a woman or a child, Pet also takes the dog or the
 cat, and Bag also takes a backpack, a purse or luggage — shown outlined in
 the picker so the spot's reach is visible.
+Person also accepts a person's assigned phone, watch or other thing enabled
+to locate its owner; pet tags are excluded. Occupancy still follows the
+device currently locating the person, not every device they own.
 Undo holds fifty steps. **Adjust rooms** squares
 near-rectangles, snaps neighbours to shared walls and removes overlaps
 with a live preview. Nothing is written until Save, unless **Auto** next

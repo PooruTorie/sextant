@@ -2196,6 +2196,44 @@ def test_a_specific_class_is_not_satisfied_by_the_family():
     assert set(sextant.CLASS_FAMILIES) == {"person", "paw", "bag"}
 
 
+@pytest.mark.parametrize(("cls", "owner", "locates", "accepted"), [
+    ("phone", "person.owner", None, True),
+    ("watch", "person.owner", None, True),
+    ("phone", "person.owner", False, False),
+    ("keys", "person.owner", None, False),
+    ("keys", "person.owner", True, True),
+    ("cat", "person.pet", True, False),
+    ("phone", None, None, False),
+    ("phone", "sensor.invalid_owner", None, False),
+])
+def test_person_spots_accept_owned_things_that_locate_people(cls, owner, locates, accepted):
+    from shapely.geometry import Point
+
+    polygon = _class_polys()[0][2]
+    layout = {
+        "thing_classes": {"device": cls},
+        "thing_owners": {"device": owner},
+        "thing_locates_owner": {"device": locates},
+        "floor": [{
+            "name": "F",
+            "zones": [{"zone_id": "bedroom", "entity_id": "Bedroom"}],
+            "subzones": [{
+                "entity_id": "Sofa", "parent": "bedroom", "classes": ["person"],
+                "cords": [{"x": x, "y": y} for x, y in polygon.exterior.coords],
+            }],
+        }],
+    }
+    expected = ("Sofa", "Bedroom") if accepted else ("unknown", "Bedroom")
+    polys = [("Sofa", "Bedroom", polygon, frozenset({"person"}))]
+    assert _settle("device", BEDSIDE, polys, layout) == expected
+
+    data = [{"entity": "other", "data": {}}, {"entity": "device", "data": layout}]
+    assert sextant.find_sub_zone_for_point(make_hass(), data, "device", "F", Point(*BEDSIDE)) == (
+        expected if accepted else ("unknown", None))
+    assert sextant.spot_accepts(frozenset({"cat"}), cls, layout, "device") == (cls == "cat")
+    assert not sextant.spot_accepts(frozenset({"man"}), cls, layout, "device")
+
+
 def test_spot_class_helpers():
     assert sextant.spot_classes({"classes": ["cat", "dog"]}) == frozenset({"cat", "dog"})
     assert sextant.spot_classes({"classes": []}) == frozenset()

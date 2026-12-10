@@ -8967,7 +8967,7 @@ def _elect_subzone(entity, floor_name, zone, zone_locked, point, kf_state, sub_p
     now = time.time() if now is None else now
     cls = thing_class(layout, entity)
     polys = [(sid, parent, poly) for sid, parent, poly, allowed in sub_polys
-             if parent == zone and spot_accepts(allowed, cls)]
+             if parent == zone and spot_accepts(allowed, cls, layout, entity)]
     st = _subzone_state.get(entity)
     if st is None or st.get("floor") != floor_name or st.get("zone") != zone:
         st = _subzone_state[entity] = _new_subzone_state(floor_name, zone, now)
@@ -9409,11 +9409,16 @@ CLASS_FAMILIES = {
 }
 
 
-def spot_accepts(allowed, cls) -> bool:
-    """Whether a spot restricted to `allowed` takes a thing of class `cls`."""
+def spot_accepts(allowed, cls, layout=None, entity=None) -> bool:
+    """Match classes, or a person's owned thing allowed to locate them."""
     if not allowed:
         return True
-    return cls in allowed or any(cls in CLASS_FAMILIES.get(a, ()) for a in allowed)
+    if cls in allowed or any(cls in CLASS_FAMILIES.get(a, ()) for a in allowed):
+        return True
+    owner = ((layout or {}).get("thing_owners") or {}).get(entity)
+    return ("person" in allowed and cls not in rooms_mod.PET_CLASSES
+            and isinstance(owner, str) and owner.startswith("person.")
+            and persons_mod.locates_owner(layout, entity, cls))
 
 
 def _floor_sub_zone_polygons(hass, data, entity, floor_name):
@@ -9475,9 +9480,10 @@ def find_sub_zone_for_point(hass, data, entity, floor_name, point):
     Returns (sub_zone_name, parent_zone_name); ("unknown", None) when the point
     is in no sub-zone.
     """
-    cls = thing_class((data[0] or {}).get("data") if data else None, entity)
+    layout = next((item["data"] for item in data if item.get("entity") == entity), {})
+    cls = thing_class(layout, entity)
     for sub_id, parent_id, polygon, allowed in _floor_sub_zone_polygons(hass, data, entity, floor_name):
-        if not spot_accepts(allowed, cls):
+        if not spot_accepts(allowed, cls, layout, entity):
             continue
         if polygon.covers(point):
             return sub_id, parent_id
