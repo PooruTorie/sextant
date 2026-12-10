@@ -183,7 +183,7 @@ export function confirmAsync(text, { ok = "OK", cancel = "Cancel", danger = fals
     const finish = (v) => {
       if (done) return;
       done = true;
-      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("keydown", onKey, { capture: true });
       overlay.remove();
       try { prev?.focus?.(); } catch { /* element gone */ }
       resolve(v);
@@ -201,7 +201,7 @@ export function confirmAsync(text, { ok = "OK", cancel = "Cancel", danger = fals
     okBtn.addEventListener("click", accept);
     cancelBtn.addEventListener("click", () => finish(false));
     overlay.addEventListener("click", (e) => { if (e.target === overlay) finish(false); });
-    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("keydown", onKey, { capture: true });
     document.body.appendChild(overlay);
     (input || okBtn).focus();
     input?.select();
