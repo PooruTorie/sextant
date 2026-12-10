@@ -81,7 +81,7 @@ class SextantMapCard extends LitElement {
   _push() {
     const layout = this._data?.layout;
     const floor = (layout?.floor || []).find((f) => f.name === this._floor) || null;
-    const url = this._config?.image || this._config?.map_file ? (this._config.image || `/api/sextant/map/${encodeURIComponent(this._config.map_file)}`) : mapUrlFor(this._floor, this._data?.maps);
+    const url = this._config?.image || this._config?.map_file ? (this._config.image || `/api/sextant/map/${encodeURIComponent(this._config.map_file)}`) : mapUrlFor(this._floor, this._data?.maps, floor?.map_sha);
     this._map.setFloor(floor, url);
     this._map.setAreas(this._hass?.areas || this.hass?.areas);
     const stale = layout?.tuning?.stale_after_secs ?? this._data?.tuning_spec?.stale_after_secs?.default ?? 120;

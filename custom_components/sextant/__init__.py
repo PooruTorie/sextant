@@ -2,6 +2,7 @@ import aiofiles
 import aiofiles.os
 import collections
 import contextlib
+import copy
 import itertools
 import importlib
 import importlib.util
@@ -37,6 +38,9 @@ import math
 import os
 import json
 import re
+import hashlib
+import shutil
+import urllib.parse
 import difflib
 import shapely
 from shapely.geometry import Point, Polygon
@@ -355,6 +359,96 @@ def _map_taken(maps_path, filename):
     return any(p.is_file() and _map_key(p.name) == key for p in Path(maps_path).iterdir())
 
 
+def _import_image_source(hass, image):
+    """``(path, sha256)`` of the file behind an import's ``/local/...`` image, or None.
+
+    Only a plain image under www/ (what /local/ serves), resolved so a
+    ``..`` or a symlink cannot reach out of it, and no bigger than an upload.
+    """
+    if not isinstance(image, str) or not image.startswith("/local/"):
+        return None
+    base = Path(hass.config.path("www")).resolve()
+    target = (base / urllib.parse.unquote(image[len("/local/"):].split("?")[0])).resolve()
+    if not target.is_relative_to(base) or target.suffix.lower() not in _ALLOWED_MAP_EXTS:
+        return None
+    try:
+        if not target.is_file() or target.stat().st_size > MAX_MAP_UPLOAD_BYTES:
+            return None
+        return target, hashlib.sha256(target.read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def _map_is(maps_path, floor_name, suffix, digest):
+    """The floor's plan on disk is already this image (same name, same bytes) and no
+    other file could be shown for the floor instead."""
+    target = Path(maps_path) / f"{floor_name}{suffix}"
+    key = _map_key(floor_name)
+    try:
+        rivals = [p for p in Path(maps_path).iterdir() if p.is_file() and p.name != target.name
+                  and p.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(p.name) == key]
+        return not rivals and target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest()[:16] == digest
+    except OSError:
+        return False
+
+
+def _install_floor_images(maps_path, plans):
+    """Put each imported plan in as ``<floor name><ext>``, undoably.
+
+    Any file the pages would match to the floor (mapUrlFor goes by name, under
+    any extension) is moved aside first. Returns the undo steps for
+    _undo_floor_images / _drop_backups; on a failure part way, what was done
+    is undone before raising.
+    """
+    Path(maps_path).mkdir(parents=True, exist_ok=True)
+    undo = []
+    try:
+        for floor_name, src, digest in plans:
+            name = f"{floor_name}{src.suffix.lower()}"
+            final = _safe_maps_child(maps_path, name, _ALLOWED_MAP_EXTS)
+            if final is None or final.name != name:
+                raise HomeAssistantError(f"Not saved: {floor_name!r} cannot be a map file name")
+            step = {"final": final, "tmp": final.with_name(f".import-{name}.tmp"), "moved": [], "installed": False}
+            undo.append(step)
+            shutil.copyfile(src, step["tmp"])
+            if hashlib.sha256(step["tmp"].read_bytes()).hexdigest()[:16] != digest:
+                raise HomeAssistantError(f"Not saved: the image for {floor_name!r} changed while it was imported; try again")
+            key = _map_key(floor_name)
+            for old in list(Path(maps_path).iterdir()):
+                if old.is_file() and old.suffix.lower() in _ALLOWED_MAP_EXTS and _map_key(old.name) == key:
+                    backup = old.with_name(f".import-backup-{old.name}.bak")
+                    os.replace(old, backup)
+                    step["moved"].append((backup, old))
+            os.replace(step["tmp"], final)
+            step["installed"] = True
+    except BaseException:
+        _undo_floor_images(undo)
+        raise
+    return undo
+
+
+def _undo_floor_images(undo):
+    """Remove the plans an import put in and bring back the ones it moved aside."""
+    for step in reversed(undo):
+        try:
+            step["tmp"].unlink(missing_ok=True)
+            if step["installed"]:
+                step["final"].unlink(missing_ok=True)
+        except OSError as e:
+            _LOGGER.warning("import_layout: could not remove %s: %s", step["final"].name, e)
+        for backup, original in step["moved"]:
+            try:
+                os.replace(backup, original)
+            except OSError as e:   # the old plan stays under its backup name, not lost
+                _LOGGER.error("import_layout: could not restore %s from %s: %s", original.name, backup.name, e)
+
+
+def _drop_backups(undo):
+    for step in undo:
+        for backup, _original in step["moved"]:
+            backup.unlink(missing_ok=True)
+
+
 def _safe_maps_child(maps_path, raw_name, allowed_exts=None):
     """Resolve raw_name to a path guaranteed to sit directly inside maps_path.
 
@@ -633,6 +727,7 @@ _tag_beacons: dict = {}  # slug -> its latest advert's iBeacon minors (tag_batte
 _minor_counts: dict = {}  # slug -> Counter of the cycles each motion-slot minor was heard in
 MINOR_COUNTS_CAP = 2000   # about three hours of cycles; past it every count halves
 _last_moving: dict = {}   # slug -> when its collar last said it was moving
+_still_spot: dict = {}   # slug -> where its collar last said moving, and its fix's far spell (_still_hold)
 _shown_activity: dict = {}  # slug -> the activity its sensors last showed, kept through a cycle that heard no frame
 _activity_at: dict = {}     # slug -> when its collar last gave an activity
 ACTIVITY_KEEP_S = 120.0     # how long the last activity stays shown with no frame; then the collar is not being heard
@@ -728,17 +823,53 @@ def _activity(entity, beacon):
     return "still" if set(seen) == {still} else "moving"
 
 
-def _still_hold(entity, activity, now, layout):
+def _still_hold(entity, activity, now, layout, point=None, scale=None, last_moving=None, spots=None, floor=None, cycle=None):
     """Whether the room election should hold: the collar has said still for motion_settle_secs.
 
     Not from the first still cycle: a walk into the next room ends before the
     election has followed it there (Leela, pantry to Morning Room: still 26 s
     before the switch), and holding then would keep her in the room she left.
+
+    A fix (``point``, plan pixels at ``scale`` px/m on ``floor``) that stays over
+    motion_hold_release_m from where the collar last said moving for
+    motion_hold_release_secs counts as moving too: a cat's soft walk stays under
+    the shake threshold (Willow walked 11 m to the litter boxes on "still",
+    2026-12-10, and was held in the Home Theater 2 min). The hold then stays off
+    for the settle time and long enough for the room lock to let go
+    (zone_unlock_secs and a cycle). ``last_moving``, ``spots`` and ``cycle``
+    (seconds between fixes) default to the live ones; the replay passes its own.
     """
+    cycle = cycle_interval(now) if cycle is None else cycle
+    last_moving = _last_moving if last_moving is None else last_moving
+    spots = _still_spot if spots is None else spots
+    here = (point.x, point.y) if point is not None and isinstance(scale, (int, float)) and scale > 0 else None
+    release_secs = _tuning(layout, "motion_hold_release_secs")
+    spot = spots.get(entity)
     if activity not in (None, "still"):   # moving, shake or fall
-        _last_moving[entity] = now
+        last_moving[entity] = now
+        spots[entity] = {"at": here, "floor": floor, "far": None, "seen": now, "released": None}
+    elif activity is None or here is None:   # no evidence this cycle: a far spell must be seen again from the start
+        if spot is not None:
+            spot["far"] = None
+    else:
+        if spot is None or spot["at"] is None or spot["floor"] != floor:   # no spot yet, or another plan's pixels
+            spot = spots[entity] = {"at": here, "floor": floor, "far": None, "seen": now,
+                                    "released": spot["released"] if spot else None}
+        if now - spot["seen"] > 2.5 * cycle:   # a cycle or more with no fix: the spell was not watched
+            spot["far"] = None
+        spot["seen"] = now
+        release_m = _tuning(layout, "motion_hold_release_m")
+        if release_m > 0 and math.dist(here, spot["at"]) / scale > release_m:
+            spot["far"] = now if spot["far"] is None else spot["far"]
+            if now - spot["far"] >= release_secs:
+                last_moving[entity] = now   # it walked: settle again from here
+                spot.update(at=here, far=None, released=now)
+        else:
+            spot["far"] = None
+    released = (spots.get(entity) or {}).get("released")
     return (activity == "still" and bool(_tuning(layout, "motion_hold"))
-            and now - _last_moving.get(entity, now) >= _tuning(layout, "motion_settle_secs"))
+            and now - last_moving.get(entity, now) >= _tuning(layout, "motion_settle_secs")
+            and (released is None or now - released > max(release_secs, _tuning(layout, "zone_unlock_secs") + cycle)))
 
 
 def _faint_signal(n_prox, nearest_m, max_prox, far_m, near_m):
@@ -879,6 +1010,8 @@ TUNING_SPEC = {
     "motion_hold": (True, bool),   # a motion collar that says it is still keeps its room...
     "motion_settle_secs": (60.0, float, 0.0, 600.0),   # ...once it has been still this long
     "motion_hold_secs": (180.0, float, 0.0, 3600.0),   # ...unless another room leads for this long
+    "motion_hold_release_m": (4.0, float, 0.0, 30.0),   # ...or its fix sits this far (m) from where it stopped (0 = off)
+    "motion_hold_release_secs": (20.0, float, 0.0, 600.0),   # ...for this long
     "zone_prob_smoothing": (0.6, float, 0.0, 0.95),     # EMA weight on the previous probability
     "zone_switch_margin": (0.15, float, 0.0, 1.0),      # lead a challenger needs
     "zone_switch_secs": (20.0, float, 0.0, 600.0),      # ...held this long, wall clock
@@ -1279,6 +1412,14 @@ def _fingerprint_wanted(layout):
 # Truth marks as stored (with their samples), and the references built from
 # them under the corrections in force when they were last built.
 _truth_marks = []
+# Floor name -> how many times an import moved it into a new plan frame: a
+# truth mark whose samples were taken before a move is refused (ws_truth_mark).
+_frame_epoch = {}
+# Held by each positioning cycle, and by an import that moves a floor while it
+# switches the layout, the marks and what the cycles keep: no cycle sees half.
+# Taken before the layout lock, never after it.
+FRAME_LOCK = asyncio.Lock()
+_frame_moved_at = {}   # floor name -> when; a fix from before is not a Wi-Fi map sample
 _mark_ref_cache = {"key": None, "refs": []}
 
 
@@ -1485,6 +1626,54 @@ def _rebased_samples(layout, mark):
     """A mark's samples with the corrections in force now (see truth.rebase)."""
     mult, rx_at = _mark_rebase_fns(layout, mark.get("entity"))
     return truth_mod.rebase(mark.get("samples") or [], mult, rx_at, MIN_WEIGHT_RADIUS_M)
+
+
+def truth_errors_by_corrections(layout, marks, floor_name, candidates):
+    """How far the truth marks on ``floor_name`` land under each candidate set of
+    receiver corrections (``{name: {receiver entity_id: factor}}``): per name,
+    the median over marks of each mark's median error in metres, re-solved
+    with the geometric fit alone (the part corrections move). Only marks every
+    candidate could solve count, so the figures compare like with like.
+    ``{"marks": n, "<name>_m": ...}``, or None with no mark to score. Pure CPU.
+
+    Calibration's own verdict is proxy-to-proxy; phones and watches sit lower
+    and nearer the walls, and can rank two calibrations the other way round.
+    """
+    floor = next((f for f in (layout or {}).get("floor") or [] if f.get("name") == floor_name), None)
+    scale = float((floor or {}).get("scale") or 0.0)
+    if not scale or not marks:
+        return None
+
+    def with_corrections(corrections):
+        floors = [
+            {**f, "receivers": [{**r, "correction": corrections.get(str(r.get("entity_id")), r.get("correction"))}
+                                for r in f.get("receivers") or []]} if f is floor else f
+            for f in layout.get("floor") or []
+        ]
+        return {**layout, "floor": floors}
+
+    layouts = {name: with_corrections(c) for name, c in candidates.items()}
+    per_name = {name: [] for name in candidates}
+    for mark in marks:
+        if mark.get("floor") != floor_name:
+            continue
+        # Only samples with their raw readings: older ones are recovered by
+        # dividing out the corrections in force, which each candidate would
+        # then put straight back, so every candidate would score the same.
+        mark = {**mark, "samples": [s for s in mark.get("samples") or [] if s.get("raw_vec")]}
+        errors = {}
+        for name, lay in layouts.items():
+            rows = truth_mod.evaluate(_rebased_samples(lay, mark), floor_name, (mark["x"], mark["y"]), scale,
+                                      lambda _p: None, _solve_floor_jobs, lambda _g: None, weights=(0.0,), gains=(1.0,))
+            if rows:
+                errors[name] = rows[0]["median_m"]
+        if len(errors) == len(layouts):
+            for name, err in errors.items():
+                per_name[name].append(err)
+    used = len(next(iter(per_name.values()), []))
+    if not used:
+        return None
+    return {"marks": used, **{f"{name}_m": round(float(np.median(errs)), 3) for name, errs in per_name.items()}}
 
 
 def _mark_basis(layout):
@@ -2132,7 +2321,9 @@ def _kalman_position_update(entity, floor_name, meas, scale, bounds):
     # while, so the filter starts again. A state from before this was kept
     # has no scale and is taken as matching.
     rescaled = st is not None and st.get("scale") not in (None, s)
-    if st is None or st["floor"] != floor_name or now - st["ts"] > KF_MAX_GAP_S or rescaled:
+    # So is a floor an import moved since (sextant.import_layout's transform).
+    reframed = st is not None and st.get("frame", 0) != _frame_epoch.get(floor_name, 0)
+    if st is None or st["floor"] != floor_name or now - st["ts"] > KF_MAX_GAP_S or rescaled or reframed:
         v_var = (KF_INIT_VEL_UNC_MS * s) ** 2
         _kf_position_state[entity] = {
             "x": np.array([zx, zy, 0.0, 0.0], dtype=float),
@@ -2140,6 +2331,7 @@ def _kalman_position_update(entity, floor_name, meas, scale, bounds):
             "ts": now,
             "floor": floor_name,
             "scale": s,
+            "frame": _frame_epoch.get(floor_name, 0),
         }
         return _clip(zx, zy)
 
@@ -2341,14 +2533,16 @@ async def update_tracked_entities(hass):
             # A thing added to Bermuda since setup has no sensors yet.
             from .sensor import ensure_sensors_for_things  # sensor.py imports this package
             ensure_sensors_for_things(hass, unique_values)
-            # Use a separate copy per entity to avoid cross-entity mutation side effects.
-            layout, version = get_layout(hass), get_layout_version(hass)
-            _refresh_fingerprint_references(hass, layout, now_ts)
-            new_global_data = [{"entity": ent, "data": _thing_layout(layout)} for ent in unique_values]
+            async with FRAME_LOCK:
+                # Use a separate copy per entity to avoid cross-entity mutation side effects.
+                layout, version = get_layout(hass), get_layout_version(hass)
+                epochs = dict(_frame_epoch)   # the frames this layout copy is in (sextant.import_layout's transform)
+                _refresh_fingerprint_references(hass, layout, now_ts)
+                new_global_data = [{"entity": ent, "data": _thing_layout(layout), "epochs": epochs} for ent in unique_values]
 
-            started = time.perf_counter()
-            await process_entities(hass, new_global_data, cycle=(layout, version))
-            _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
+                started = time.perf_counter()
+                await process_entities(hass, new_global_data, cycle=(layout, version))
+                _cycle_last.update(at=time.time(), ms=round((time.perf_counter() - started) * 1000.0))
             async_dispatcher_send(hass, SIGNAL_BPS_UPDATE, _push_payload(hass))
 
         except Exception as e:  # noqa: BLE001 - one bad cycle must not end the loop
@@ -3335,6 +3529,9 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
     incumbent = update_trilateration_and_zone.last_floor.get(entity)
 
     layout = _layout_for(new_global_data, entity)
+    # The frames the cycle's layout copy is in: an import that moves a floor meanwhile makes this fix stale.
+    epochs = next((e.get("epochs") for e in new_global_data if e.get("entity") == entity and e.get("epochs") is not None), None)
+    epochs = dict(_frame_epoch) if epochs is None else epochs
     estimator = _thing_estimator(layout, entity)
     refs_by_floor = {}
     thing_vec = {}
@@ -3710,6 +3907,10 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
         tricords = tuple(radar_claim["cords"])
         elected["conf"] = max(elected["conf"], ANCHOR_CONF)
 
+    if tricords is not None and _frame_epoch.get(lowest_floor_name, 0) != epochs.get(lowest_floor_name, 0):
+        tricords = None   # solved in the plan's old frame: the next cycle solves in the new one
+    if tricords is None and entity in _still_spot:
+        _still_spot[entity]["far"] = None   # an unwatched cycle: a walk-off spell starts again
     if tricords is not None:
         # Constant-velocity Kalman smoothing of the published position. The RAW
         # trilaterated fix feeds the filter (so the estimate is never biased by
@@ -3788,7 +3989,7 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
             anchor_point=Point(anchor["x"], anchor["y"]) if anchor is not None else None,
             closed=closed, doors_shut=doors_shut,
             new_floor=came_from is not None and came_from != lowest_floor_name,
-            still=_still_hold(entity, activity, now, layout),
+            still=_still_hold(entity, activity, now, layout, test_point, scale, floor=lowest_floor_name),
             unattended=_unattended(hass, layout, entity, lowest_floor_name, now),
             parks=(layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES,
             near_point=(Point(*min(weighted, key=lambda pt: pt[2])[:2])
@@ -4347,7 +4548,7 @@ async def forget_thing_settings(hass, ents):
     """
     had = [t.pop(ent, None) for ent in ents for t in (_fingerprint_db.thing_gain, _range_scale)]
     for ent in ents:   # a new tag under the same name must not inherit a collar's motion slots
-        for t in (_minor_counts, _last_moving, _shown_activity, _activity_at, _still_since, _slot_runs, _cat_activity):
+        for t in (_minor_counts, _last_moving, _still_spot, _shown_activity, _activity_at, _still_since, _slot_runs, _cat_activity):
             t.pop(ent, None)
     if any(v is not None for v in had):
         # Saved now, not at the next periodic save: a reload before then would
@@ -4925,7 +5126,8 @@ async def _radar_cycle(hass, layout, now=None):
              if isinstance(z, dict) and not z.get("no_go") and isinstance(z.get("hold_s"), (int, float)) and z["hold_s"] >= 0}
     tracks = _radar_tracker.update(targets, now, scales, holds)
     # Pair per floor, against each thing's Bluetooth fix from the last cycle.
-    rows = [r for r in apitricords if isinstance(r, dict) and now - (r.get("updated") or 0) <= RADAR_FRESH_S]
+    rows = [r for r in apitricords if isinstance(r, dict) and now - (r.get("updated") or 0) <= RADAR_FRESH_S
+            and (r.get("updated") or 0) > _frame_moved_at.get(r.get("floor"), 0.0)]   # not a fix from before its floor moved
     radius_m = _tuning(layout, "mmwave_pair_m")
     for floor in {t["floor"] for t in tracks}:
         scale = scales.get(floor) or 1.0
@@ -4988,6 +5190,7 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
                 seen_by[r] = seen_by.get(r, 0) + 1
     still_speed = _tuning(layout, "stationary_speed")
     row_of = {r["ent"]: r for r in rows}
+    frames = dict(_frame_epoch)   # the targets' frame: a floor moved meanwhile pins nothing
     seen = set()
     for t in targets:
         members = t.get("radars") or [t["radar"]]
@@ -5008,13 +5211,13 @@ async def _radar_auto_pins(hass, layout, targets, rows, now, seen_by=None):
             continue
         if now - prev["since"] < AUTO_PIN_STILL_S or now - _radar_last_pin.get(ent, 0.0) < AUTO_PIN_EVERY_S:
             continue
-        if await _add_auto_pin(hass, ent, t, scale, now):
+        if await _add_auto_pin(hass, ent, t, scale, now, frames.get(t["floor"], 0)):
             _radar_last_pin[ent] = now
     for ent in [e for e in _radar_still if e not in seen]:
         _radar_still.pop(ent, None)
 
 
-async def _add_auto_pin(hass, ent, target, scale, now):
+async def _add_auto_pin(hass, ent, target, scale, now, frame=None):
     """Record an automatic location pin at a radar target. False when there
     are too few recent cycles to pin, or a recent pin is already that close."""
     # Nothing from before the radar saw them settle here, nor from before they moved.
@@ -5024,6 +5227,8 @@ async def _add_auto_pin(hass, ent, target, scale, now):
         return False
     x, y = target["cords"]
     async with TRUTH_LOCK:  # the Tune page edits the same file
+        if frame is not None and _frame_epoch.get(target["floor"], 0) != frame:
+            return False   # an import moved the floor since the target was seen
         store = await load_truth(hass)
         marks = store.setdefault("marks", [])
         mine = [m for m in marks if m.get("entity") == ent and str(m.get("source") or "").startswith(AUTO_PIN_SOURCE)]
@@ -6195,7 +6400,8 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
             # belong to either spot.
             kind = "watch" if "watch" in f"{c.get('name')} {a.get('entity')}".lower() else "phone"
             mine = [e for e in things if classes.get(e) == kind and isinstance((rows.get(e) or {}).get("updated"), (int, float))
-                    and 0 <= now - rows[e]["updated"] <= WIFI_HEAT_FIX_S]
+                    and 0 <= now - rows[e]["updated"] <= WIFI_HEAT_FIX_S
+                    and rows[e]["updated"] > _frame_moved_at.get(rows[e].get("floor"), 0.0)]
             if len(mine) != 1:
                 continue
             row = rows[mine[0]]
@@ -7845,9 +8051,12 @@ def _arrived_through(entity, floor, doors_shut, layout, now):
     """The rooms in ``doors_shut`` on ``floor`` whose shutting this thing may have gone through on
     its way onto that floor (see door_arrival_secs): seen shutting no more than that long before
     it came from another floor, while that was no more than that long ago. Not a room it was let
-    out of at that shutting, nor one it was held at the door of until just before it."""
+    out of at that shutting, nor one it was held at the door of until just before it. Never a pet:
+    pets do not shut doors behind them, and a near-tie floor flip let a cat on the stairs into a
+    bedroom shut minutes earlier."""
     secs, at = _tuning(layout, "door_arrival_secs"), _floor_arrived.get(entity)
-    if secs <= 0 or at is None or not 0 <= now - at <= secs:
+    if (secs <= 0 or at is None or not 0 <= now - at <= secs
+            or thing_class(layout, entity) in rooms_mod.PET_CLASSES):
         return set()
     held = _held_out.get(entity)
     rooms = set()
@@ -8410,21 +8619,30 @@ def _elect_zone(entity, floor_name, instant_zone, point, kf_state, zone_polys, s
     ch = st["challenge"]
     # Out of the room it was shut in, the clock runs while any other room leads: Leela, carried out
     # as the door shut, read Kitchen, Foyer and Great Room by turns and was held inside 22 minutes.
-    # Not into another shut room or a far one: each of those has its own long lead to earn.
+    # A far room too (it still needs its far margin every cycle): Socks, 2026-12-09 18:50, out of the
+    # shut Office, read Foyer and Kitchen by turns and was held 6+ minutes. Not into another shut room.
     shutting = list(_shut_in.get(entity) or ()) if incumbent == home else None
-    carry = shutting is not None and best not in closed and not _far_move(zone_polys, incumbent, best, scale)
-    if ch and (ch.get("zone") == best or (carry and ch.get("home") == shutting)):
+    carry = shutting is not None and best not in closed
+    same = bool(ch) and ch.get("zone") == best
+    own_since = ch.get("own_since", ch["since"]) if same else None   # this room's own lead
+    if ch and carry and ch.get("home") == shutting:
         since = ch["since"]
+    elif same:
+        # A room no longer carried onto (its door shut meanwhile) keeps only its own time.
+        since = own_since if ch.get("home") else ch["since"]
     else:
         since = challenge_since if challenge_since is not None else now
-    if now - since >= dwell and not hold:
+    if own_since is None:
+        own_since = now if ch and carry and ch.get("home") == shutting else since
+    far = carry and _far_move(zone_polys, incumbent, best, scale)
+    if now - since >= dwell and not hold and not (far and now - own_since < _tuning(layout, "far_move_secs")):
         st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
         return best, False, speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
     # on the way from the bedroom to the office below). The challenge keeps
     # its clock, so a challenge that lapses costs the room switch nothing.
-    st["challenge"] = {"zone": best, "since": since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
+    st["challenge"] = {"zone": best, "since": since, "own_since": own_since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
     return incumbent, bool(st["locked"]), speed
 
 
@@ -9395,7 +9613,7 @@ async def async_apply_tuning(hass, settings, reset=False, keep_maps=False):
     async with LAYOUT_LOCK:
         data = get_layout_for_edit(hass)
         if not isinstance(data, dict):
-            raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
+            raise HomeAssistantError("No Sextant layout saved yet; place proxies first.", translation_domain=DOMAIN, translation_key="no_layout_place")
         stored = data.get("tuning")
         tuning = dict(stored) if isinstance(stored, dict) else {}  # a hand-edited non-map is dropped
         if reset:
@@ -9476,7 +9694,7 @@ def _register_calibration_services(hass) -> None:
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict) or not data.get("floor"):
-                raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
+                raise HomeAssistantError("No Sextant layout saved yet; place proxies first.", translation_domain=DOMAIN, translation_key="no_layout_place")
 
             seen: set[str] = set()
             changed = 0
@@ -9686,6 +9904,226 @@ def _register_calibration_services(hass) -> None:
                      call.data.get("item"), changed)
         return {"changed": changed, "version": get_layout_version(hass), "confined": confined, "lost": lost}
 
+    async def _import_layout(call: ServiceCall) -> dict:
+        """Create or update floors from another integration (layout_import.py).
+
+        Same checks, room clipping and snapshot as an editor save, under the
+        same lock. A dry run reports what would happen and changes nothing.
+        Plan images are staged first and only put in place once the layout
+        is saved, so a failed import leaves every map as it was.
+        """
+        from . import layout_import  # noqa: PLC0415
+        from .zone_adjust import confine_spots  # noqa: PLC0415
+
+        source, dry = call.data["source"], call.data["dry_run"]
+        kept = {}
+        if (problem := layout_import.check(call.data["floors"])) is not None:
+            raise HomeAssistantError(f"Not imported: {problem}")
+        scanners = bermuda_source.async_get_scanner_directory(hass) or {}
+        maps_path = maps_dir(hass)
+        reframing = not dry and any(f.get("transform") is not None for f in call.data["floors"])
+        async with contextlib.AsyncExitStack() as locks:
+            # A floor changing frames: the positioning cycles wait, and its truth marks move in the
+            # same step as the layout. Frame, layout, truth: the order every holder takes them in.
+            if reframing:
+                await locks.enter_async_context(FRAME_LOCK)
+            await locks.enter_async_context(LAYOUT_LOCK)
+            if reframing:
+                await locks.enter_async_context(TRUTH_LOCK)
+            data = get_layout_for_edit(hass)
+            if not isinstance(data, dict):
+                data = {"floor": []}
+            try:   # off the loop: a big import walks thousands of items
+                report = await hass.async_add_executor_job(layout_import.apply, data, source, call.data["floors"], scanners)
+            except ValueError as e:
+                raise HomeAssistantError(f"Not imported: {e}") from e
+            images, rooms_changed = report.pop("images"), set(report.pop("rooms_changed"))
+            transforms = report.pop("transforms")
+            if (problem := await hass.async_add_executor_job(layout_check.layout_problem, data)) is not None:
+                raise HomeAssistantError(f"Not saved: {problem}", translation_domain=DOMAIN, translation_key="not_saved", translation_placeholders={"problem": str(problem)})
+            by_name = {f["name"]: f for f in data["floor"]}
+            plans = []
+            for floor_name, image in images:
+                found = await hass.async_add_executor_job(_import_image_source, hass, image)
+                if found is None:
+                    raise HomeAssistantError(f"Not saved: image {image!r} must be an image file under /local/ of at most {MAX_MAP_UPLOAD_BYTES // 2**20} MB")
+                src, digest = found
+                if _map_key(f"{floor_name}{src.suffix.lower()}") != _map_key(floor_name):
+                    raise HomeAssistantError(f"Not saved: the pages could not find a plan for a floor named {floor_name!r}; drop the dot from its name")
+                by_name[floor_name]["map_sha"] = digest   # the floor changes with its plan, so the change event names it
+                if not await hass.async_add_executor_job(_map_is, maps_path, floor_name, src.suffix.lower(), digest):
+                    plans.append((floor_name, src, digest))
+            report["confined"] = await hass.async_add_executor_job(
+                lambda: [n for f in data["floor"] if f["name"] in rooms_changed for n in confine_spots(f)])
+            # A spot confinement gave a room of its own is not orphaned any more.
+            report["orphaned_spots"] = [spot.get("entity_id") for spot in report["orphaned_spots"] if not spot.get("parent")]
+            report["lost"] = []
+            marks, kept = await _stage_marks(hass, layout_import, transforms, dry)
+            if not dry:
+                # Plans first, kept undoable until the layout is saved, so the
+                # change event never names a floor whose plan is not there yet.
+                installing = hass.async_add_executor_job(_install_floor_images, maps_path, plans)
+                try:
+                    undo = await asyncio.shield(installing)
+                except asyncio.CancelledError:
+                    # The thread carries on regardless: wait for it, then take it back.
+                    with contextlib.suppress(Exception):
+                        await hass.async_add_executor_job(_undo_floor_images, await installing)
+                    raise
+                async def _commit():
+                    # One shielded step: a cancelled call that saved the floor still moves its marks.
+                    # The marks are written first: until the layout is, nothing reads them from disk
+                    # (the truth lock is held) and the ones in memory are still the old frame's.
+                    if marks is not None:
+                        await save_truth(hass, marks[0])
+                    try:
+                        lost = await save_layout(hass, data, source=source, also=[name for name, *_ in plans])
+                    except Exception:
+                        if marks is not None:
+                            await save_truth(hass, marks[1])   # back as they were: a retry moves them once
+                        raise
+                    if transforms:
+                        # No await since the layout was published: no loop (radar, robots) sees half a switch.
+                        _switch_frames(layout_import, transforms, marks and marks[0])
+                    return lost
+
+                saving = asyncio.ensure_future(_commit())
+                try:
+                    report["lost"] = await asyncio.shield(saving)
+                except asyncio.CancelledError:
+                    # The write may still land: the maps follow whatever it did.
+                    with contextlib.suppress(Exception):
+                        await saving
+                    await hass.async_add_executor_job(
+                        _undo_floor_images if not saving.done() or saving.exception() else _drop_backups, undo)
+                    raise
+                except BaseException:
+                    await hass.async_add_executor_job(_undo_floor_images, undo)
+                    raise
+                await hass.async_add_executor_job(_drop_backups, undo)
+        if transforms and not dry and any(v["wifi_map_cells_dropped"] for v in kept.values()):
+            try:
+                await save_wifi_heat(hass, _wifi_heat)
+            except Exception as e:  # noqa: BLE001 - kept in memory; the next periodic save writes it
+                _LOGGER.warning("sextant.import_layout: Wi-Fi map not saved: %s", e)
+        for entry in report["floors"]:
+            if entry.get("floor") in kept:
+                entry.setdefault("moved", {}).update(kept[entry["floor"]])
+        if not dry:
+            try:
+                refresh_receivers_from_coords(hass, data)
+            except Exception as e:  # noqa: BLE001 - calibration bookkeeping must not fail a save
+                _LOGGER.debug("refresh_receivers_from_coords: %s", e)
+        report["images"] = [name for name, *_ in plans]
+        report["version"] = get_layout_version(hass)
+        report["dry_run"] = dry
+        _LOGGER.info("sextant.import_layout from %s%s: %s", source, " (dry run)" if dry else "", report["floors"])
+        return report
+
+    async def _stage_marks(hass, layout_import, transforms, dry):
+        """(the truth store with an adopted floor's marks moved (plan pixels, and
+        their samples' solver geometry), the store as it was), or None when none move; and per floor
+        the counts the report gives, the Wi-Fi map cells to drop included. A
+        store that cannot be read refuses the import before anything changes."""
+        if not transforms:
+            return None, {}
+        try:
+            store = await load_truth(hass, strict=True)   # an unreadable store is not an empty one
+        except Exception as e:
+            raise HomeAssistantError(f"Not imported: the truth marks could not be read to move them: {e}") from e
+        counts = {name: {"truth_marks": 0, "wifi_map_cells_dropped": 0} for name, _t in transforms}
+
+        def reframe():   # in the executor: thousands of stored solver points, on a copy
+            staged = copy.deepcopy(store)
+            for name, t in transforms:
+                move, scale = (lambda x, y, t=t: layout_import.move_point(t, x, y)), layout_import.turn_and_scale(t)[0]
+                for mark in staged["marks"]:
+                    if mark.get("floor") != name or not layout_import._num(mark.get("x")) or not layout_import._num(mark.get("y")):
+                        continue
+                    counts[name]["truth_marks"] += 1
+                    mark["x"], mark["y"] = move(mark["x"], mark["y"])
+                    for sample in mark.get("samples") or []:
+                        truth_mod.reframe(sample, name, move, scale)
+            return staged
+
+        staged = await hass.async_add_executor_job(reframe)
+        cells = _wifi_heat.get("cells") or {}
+        for name, _t in transforms:
+            counts[name]["wifi_map_cells_dropped"] = sum(k.rsplit("|", 2)[0] == name for k in cells)   # "floor|ix|iy"
+        return (None if dry or not any(v["truth_marks"] for v in counts.values()) else (staged, store)), counts
+
+    def _switch_frames(layout_import, transforms, marks):
+        """What the positioning cycles keep, onto the new frame, as the layout
+        and marks are saved (under the frame lock: no cycle is running). A solve
+        or a mark begun on the old frame is refused, the position filter starts
+        again, the live fixes move, and nothing else held in the old frame (an
+        anchor, a radar track or claim, the minutes of cycles kept for new
+        marks, the floor's Wi-Fi map cells) is used again."""
+        if marks is not None:
+            _set_truth_marks(marks["marks"])
+        moved_at = time.time()
+        cells = _wifi_heat.get("cells") or {}
+        for name, t in transforms:
+            _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
+            _frame_moved_at[name] = moved_at
+            _truth_buffer.forget_floor(name)
+            for store in (_anchor_state, _kf_position_state, _still_spot):
+                for entity in [e for e, v in store.items() if isinstance(v, dict) and v.get("floor") == name]:
+                    store.pop(entity, None)
+            on = lambda v, name=name: (v.get("floor") if isinstance(v, dict) else getattr(v, "floor", None)) == name  # noqa: E731
+            _radar_frame["claims"] = {e: v for e, v in (_radar_frame.get("claims") or {}).items() if not on(v)}
+            _radar_frame["targets"] = [v for v in _radar_frame.get("targets") or [] if not on(v)]
+            _radar_tracker.tracks = [v for v in _radar_tracker.tracks if not on(v)]
+            for row in apitricords:
+                if isinstance(row, dict) and row.get("floor") == name:
+                    for key in ("cords", "raw"):
+                        p = row.get(key)
+                        if isinstance(p, list) and len(p) == 2 and all(layout_import._num(v) for v in p):
+                            row[key] = list(layout_import.move_point(t, *p))
+                    row["radii"], row["fp"] = [], None   # the Live page's circles and matches, until the next solve
+            for k in [k for k in cells if k.rsplit("|", 2)[0] == name]:
+                del cells[k]
+
+    _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
+           vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}
+    _id = vol.All(cv.string, vol.Length(min=1, max=128))
+    async_register_admin_service(hass,
+        DOMAIN, "import_layout", _import_layout,
+        schema=vol.Schema({
+            vol.Required("source"): vol.All(cv.string, vol.Match(r"^[a-z0-9_]{1,64}$")),
+            vol.Optional("dry_run", default=False): cv.boolean,
+            vol.Required("floors"): vol.All([vol.Schema({
+                vol.Required("id"): _id,
+                vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
+                vol.Optional("floor_id"): cv.string,
+                vol.Optional("level"): vol.Coerce(int),
+                vol.Optional("elevation"): vol.All(vol.Coerce(float), vol.Range(min=-50, max=200)),
+                vol.Optional("scale"): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=10000)),
+                vol.Optional("image"): cv.string,
+                vol.Optional("adopt", default=False): cv.boolean,
+                vol.Optional("transform"): vol.Schema({
+                    vol.Required(k): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))
+                    for k in ("a", "b", "c", "d", "tx", "ty")}),
+                vol.Optional("rooms"): vol.All([vol.Schema({
+                    vol.Required("id"): _id,
+                    vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
+                    vol.Optional("area_id"): cv.string,
+                    vol.Required("cords"): vol.All([vol.Schema(_xy)], vol.Length(min=3, max=layout_check.MAX_VERTICES)),
+                })], vol.Length(max=layout_check.MAX_ITEMS_PER_LIST)),
+                vol.Optional("pins"): vol.All([vol.Schema({
+                    vol.Required("id"): _id,
+                    vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=100)),
+                    **_xy,
+                })], vol.Length(max=layout_check.MAX_ITEMS_PER_LIST)),
+                vol.Optional("proxies"): vol.All([vol.Schema({
+                    vol.Required("address"): vol.All(cv.string, vol.Match(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")),
+                    vol.Optional("height"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+                    **_xy,
+                })], vol.Length(max=layout_check.MAX_ITEMS_PER_LIST)),
+            })], vol.Length(min=1, max=layout_check.MAX_FLOORS)),
+        }),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     async_register_admin_service(hass,
         DOMAIN, "update_layout", _update_layout,
         schema=vol.Schema({
@@ -9734,7 +10172,7 @@ def _register_calibration_services(hass) -> None:
         async with LAYOUT_LOCK:
             data = get_layout_for_edit(hass)
             if not isinstance(data, dict):
-                raise HomeAssistantError("No Sextant layout saved yet; place receivers first.", translation_domain=DOMAIN, translation_key="no_layout_place")
+                raise HomeAssistantError("No Sextant layout saved yet; place proxies first.", translation_domain=DOMAIN, translation_key="no_layout_place")
             live = [p for p in data.get("habit_pauses") or [] if isinstance(p, dict) and (p.get("until") or 0) > now]
             if len(live) >= habits_mod.MAX_PAUSES:   # never end a running pause to make room
                 raise HomeAssistantError(f"pause_habits: {len(live)} pauses already running; resume_habits ends them", translation_domain=DOMAIN, translation_key="pause_limit", translation_placeholders={"count": str(len(live))})

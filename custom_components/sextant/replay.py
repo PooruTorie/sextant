@@ -32,6 +32,7 @@ ROOM_KEYS = (
     "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "stationary_speed", "stationary_secs",
     "zone_lock_warmup_secs", "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs",
     "zone_anchor_inset_m", "habit_margin_gain", "motion_settle_secs", "motion_hold_secs",
+    "motion_hold_release_m", "motion_hold_release_secs",
     "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs", "zone_cross_secs", "zone_cross_floor", "zone_cross_stay_secs", "zone_circle_exit_m", "zone_circle_exit_secs",
 )
 
@@ -84,11 +85,10 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
     last, carried = {}, {}
     mute = {(f.get("name"), str(rx.get("entity_id"))) for f in lay.get("floor") or [] for rx in f.get("receivers") or [] if rx.get("floor_vote") is False}
 
-    def still_hold(ent, activity, t, lay):
-        if activity not in (None, "still"):   # moving, shake or fall
-            moved[ent] = t
-        return (activity == "still" and bool(core._tuning(lay, "motion_hold"))
-                and t - moved.get(ent, t) >= core._tuning(lay, "motion_settle_secs"))
+    spots = {}   # and its own _still_spot
+
+    def still_hold(ent, activity, t, lay, point, scale, floor):
+        return core._still_hold(ent, activity, t, lay, point, scale, last_moving=moved, spots=spots, floor=floor, cycle=float(core.secToUpdate))
 
     for r in rows:
         if r["floor"] not in floors:
@@ -118,7 +118,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
             claim, proxied = (got[1] if fired else None), {key[1] for _m, key in rooms}
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
                                      closed=set(r.get("closed") or ()),
-                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay),
+                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay, Point(x, y), scale, r["floor"]),
                                      parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
                                      near_point=near, claim=claim, proxied=proxied)
         last[r["ent"]] = zone

@@ -4,7 +4,7 @@
 
 Sextant wants many proxies. Three per floor is the floor, not the target,
 and the difference between a room fix and a spot fix is usually one more
-receiver in the right place. That runs into a practical problem: a purpose-
+proxy in the right place. That runs into a practical problem: a purpose-
 built BLE proxy is a box with a wall wart, and nobody wants twenty of those.
 
 The way out is that every room already has mains-powered devices screwed into
@@ -119,7 +119,7 @@ each node includes the same BLE package, which sets:
 - **An iBeacon advertisement**, every 500 to 1000 ms. This is what makes
   [calibration](calibration.md) possible: the proxies range each other, and
   comparing those proxy-to-proxy distances against their placed positions is
-  what exposes each receiver's error. A proxy that does not beacon is a
+  what exposes each proxy's error. A proxy that does not beacon is a
   proxy calibration cannot measure.
 - **WiFi/BLE coexistence enabled**, because the radio genuinely has two users
   here. The same house's light firmware turns it off, where it would idle.

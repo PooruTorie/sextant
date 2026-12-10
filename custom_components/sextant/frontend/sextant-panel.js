@@ -1239,7 +1239,7 @@ class SextantLive extends LitElement {
   _pushFloor() {
     const f = this._floorObj();
     if (f) for (const r of f.receivers || []) r.label = proxyName(this.data, r.address || r.entity_id);
-    this._map.setFloor(f, mapUrlFor(this.floor, this.data?.maps));
+    this._map.setFloor(f, mapUrlFor(this.floor, this.data?.maps, f?.map_sha));
     this._map.setOffline(this.positions?.offline_receivers || this.data?.offline_receivers || []);
     this._map.setOptions({ ...this._options, focus: this._selected });
   }

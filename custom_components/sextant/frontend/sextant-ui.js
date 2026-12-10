@@ -560,12 +560,13 @@ export function uiColour({ host, label = "Colour", value, onChange, auto = null,
 }
 
 /** The map file for a floor, matched loosely on its name; null when none. */
-export function mapUrlFor(floorName, maps) {
+// rev: the floor's map_sha (set by an import), so a replaced plan under the same file name is fetched anew.
+export function mapUrlFor(floorName, maps, rev) {
   if (!floorName || !maps) return null;
   const norm = (s) => String(s).toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/[\s_-]+/g, "");
   const want = norm(floorName);
   const hit = maps.find((m) => norm(m) === want) || maps.find((m) => norm(m).startsWith(want));
-  return hit ? `/api/sextant/map/${encodeURIComponent(hit)}` : null;
+  return hit ? `/api/sextant/map/${encodeURIComponent(hit)}${rev ? `?v=${encodeURIComponent(rev)}` : ""}` : null;
 }
 
 // A failed layout fetch or subscription is not retried sooner than this: hass
