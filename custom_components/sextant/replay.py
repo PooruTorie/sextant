@@ -88,7 +88,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
     spots = {}   # and its own _still_spot
 
     def still_hold(ent, activity, t, lay, point, scale, floor):
-        return core._still_hold(ent, activity, t, lay, point, scale, last_moving=moved, spots=spots, floor=floor)
+        return core._still_hold(ent, activity, t, lay, point, scale, last_moving=moved, spots=spots, floor=floor, cycle=float(core.secToUpdate))
 
     for r in rows:
         if r["floor"] not in floors:

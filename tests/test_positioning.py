@@ -3727,7 +3727,8 @@ def test_a_still_collar_that_walks_off_is_let_go():
     z = lambda t, x: sextant._still_hold("w", "still", t, zero, Point(x, 0), 100.0)
     assert z(0.0, 0) and z(10.0, 500) and z(20.0, 500)
     assert not z(30.0, 500) and not z(45.0, 520)
-    assert z(55.0, 520)
+    assert not z(55.0, 520)                       # off until the lock can let go: zone_unlock_secs + a cycle
+    assert z(80.0, 520)
     # At the default 15 s cycle, fixes ~17 s apart are the normal cadence, not a gap.
     was = sextant.secToUpdate
     sextant.secToUpdate = 15
@@ -3739,6 +3740,14 @@ def test_a_still_collar_that_walks_off_is_let_go():
         assert not c(119.0, 600)                         # 34 s far on the normal cadence: let go
     finally:
         sextant.secToUpdate = was
+    # A cycle with no fix breaks a far spell (the live cycle clears it; here, no position).
+    sextant._last_moving.clear(); sextant._still_spot.clear()
+    assert not sextant._still_hold("w", "shake", 0.0, layout, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 60.0, layout, Point(0, 0), 100.0)
+    assert sextant._still_hold("w", "still", 70.0, layout, Point(600, 0), 100.0)
+    assert sextant._still_hold("w", "still", 80.0, layout)                 # no fix this cycle: held, spell broken
+    assert sextant._still_hold("w", "still", 90.0, layout, Point(600, 0), 100.0)   # 20 s, but not watched throughout
+    assert not sextant._still_hold("w", "still", 110.0, layout, Point(600, 0), 100.0)   # 20 s watched from 90
     off = {"tuning": {"motion_hold_release_m": 0}}
     sextant._last_moving.clear(); sextant._still_spot.clear()
     assert not sextant._still_hold("w", "shake", 0.0, off, Point(0, 0), 100.0)

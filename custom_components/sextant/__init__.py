@@ -823,7 +823,7 @@ def _activity(entity, beacon):
     return "still" if set(seen) == {still} else "moving"
 
 
-def _still_hold(entity, activity, now, layout, point=None, scale=None, last_moving=None, spots=None, floor=None):
+def _still_hold(entity, activity, now, layout, point=None, scale=None, last_moving=None, spots=None, floor=None, cycle=None):
     """Whether the room election should hold: the collar has said still for motion_settle_secs.
 
     Not from the first still cycle: a walk into the next room ends before the
@@ -835,9 +835,11 @@ def _still_hold(entity, activity, now, layout, point=None, scale=None, last_movi
     motion_hold_release_secs counts as moving too: a cat's soft walk stays under
     the shake threshold (Willow walked 11 m to the litter boxes on "still",
     2026-12-10, and was held in the Home Theater 2 min). The hold then stays off
-    for the settle time and at least motion_hold_release_secs. ``last_moving``
-    and ``spots`` default to the live tables; the replay passes its own.
+    for the settle time and long enough for the room lock to let go
+    (zone_unlock_secs and a cycle). ``last_moving``, ``spots`` and ``cycle``
+    (seconds between fixes) default to the live ones; the replay passes its own.
     """
+    cycle = cycle_interval(now) if cycle is None else cycle
     last_moving = _last_moving if last_moving is None else last_moving
     spots = _still_spot if spots is None else spots
     here = (point.x, point.y) if point is not None and isinstance(scale, (int, float)) and scale > 0 else None
@@ -853,7 +855,7 @@ def _still_hold(entity, activity, now, layout, point=None, scale=None, last_movi
         if spot is None or spot["at"] is None or spot["floor"] != floor:   # no spot yet, or another plan's pixels
             spot = spots[entity] = {"at": here, "floor": floor, "far": None, "seen": now,
                                     "released": spot["released"] if spot else None}
-        if now - spot["seen"] > 2.5 * cycle_interval(now):   # a cycle or more with no fix: the spell was not watched
+        if now - spot["seen"] > 2.5 * cycle:   # a cycle or more with no fix: the spell was not watched
             spot["far"] = None
         spot["seen"] = now
         release_m = _tuning(layout, "motion_hold_release_m")
@@ -867,7 +869,7 @@ def _still_hold(entity, activity, now, layout, point=None, scale=None, last_movi
     released = (spots.get(entity) or {}).get("released")
     return (activity == "still" and bool(_tuning(layout, "motion_hold"))
             and now - last_moving.get(entity, now) >= _tuning(layout, "motion_settle_secs")
-            and (released is None or now - released > release_secs))
+            and (released is None or now - released > max(release_secs, _tuning(layout, "zone_unlock_secs") + cycle)))
 
 
 def _faint_signal(n_prox, nearest_m, max_prox, far_m, near_m):
@@ -3907,6 +3909,8 @@ async def update_trilateration_and_zone(hass, new_global_data, entity):
 
     if tricords is not None and _frame_epoch.get(lowest_floor_name, 0) != epochs.get(lowest_floor_name, 0):
         tricords = None   # solved in the plan's old frame: the next cycle solves in the new one
+    if tricords is None and entity in _still_spot:
+        _still_spot[entity]["far"] = None   # an unwatched cycle: a walk-off spell starts again
     if tricords is not None:
         # Constant-velocity Kalman smoothing of the published position. The RAW
         # trilaterated fix feeds the filter (so the estimate is never biased by
