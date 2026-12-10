@@ -57,6 +57,7 @@ function editorWith(reply) {
   editor.data = { layout: { floor: [{ name: "Ground", scale: 100 }] }, maps: ["Ground.png"] };
   editor.floor = "Ground";
   editor._draft = structuredClone(editor.data.layout);
+  editor._base = planKey(editor.data.layout);
   editor._dirty = false;
   editor._drawing = () => false;
   editor._pushFloor = () => {};
@@ -126,6 +127,22 @@ test("edits made while the rename is saving are kept under the new floor name", 
   assert.equal(editor.data.layout.floor[0].scale, 100);
   assert.equal(editor._dirty, true);
   assert.equal(editor._base, planKey(editor.data.layout));
+  editor.hass.callWS = async () => ({ layout: editor.data.layout });
+  assert.equal(await editor._changedElsewhere(), false);
+});
+
+test("a rename keeps in-flight edits without accepting unrelated server changes as their baseline", async () => {
+  let finish;
+  const editor = editorWith(new Promise((resolve) => { finish = resolve; }));
+  const pending = editor._renameFloor("Downstairs");
+  editor._draft.floor[0].scale = 120;
+  editor._dirty = true;
+  finish({ name: "Downstairs", changed: true, layout: { floor: [{ name: "Downstairs", scale: 150 }] }, maps: [] });
+  await pending;
+  assert.equal(editor._floorObj().scale, 120);
+  assert.equal(editor.data.layout.floor[0].scale, 150);
+  editor.hass.callWS = async () => ({ layout: editor.data.layout });
+  assert.equal(await editor._changedElsewhere(), true);
 });
 
 test("the rename modal starts with the current name, validates, traps focus and accepts Enter", async () => {

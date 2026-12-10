@@ -1215,6 +1215,8 @@ class SextantEdit extends LitElement {
     if (this.unsaved) return toast(this, "Save or discard your changes before renaming a floor");
     this._busy = true;
     try {
+      const baseline = this._base == null ? null : JSON.parse(this._base);
+      const oldName = f.name;
       const r = await callWS(this, this.hass, { type: "sextant/floor/rename", floor: f.name, name });
       if (!r?.changed) return;
       const keepEdits = this.unsaved;
@@ -1223,7 +1225,9 @@ class SextantEdit extends LitElement {
       this.floor = r.name;
       this.data = { ...this.data, layout: r.layout, maps: r.maps, version: r.version };
       if (keepEdits) {
-        this._base = planKey(r.layout);
+        const baseFloor = baseline?.find((fl) => fl.name === oldName);
+        if (baseFloor) baseFloor.name = r.name;
+        this._base = baseline == null ? null : planKey({ floor: baseline });
         this._undo = [];
         this._redo = [];
         this._pushFloor();
