@@ -27,10 +27,27 @@ test("floors on the same level keep their file order either way", () => {
 });
 
 const source = readFileSync(new URL("../../custom_components/sextant/frontend/sextant-edit.js", import.meta.url), "utf8");
+const document = new EventTarget();
+class Element extends EventTarget {
+  constructor() { super(); this.children = []; this.attributes = {}; this.style = {}; this.valid = true; }
+  append(...children) { for (const child of children) { this.children.push(child); child.parentNode = this; } }
+  appendChild(child) { this.append(child); }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  focus() { document.activeElement = this; }
+  select() { this.selected = true; }
+  reportValidity() { return this.valid; }
+  remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); }
+}
+document.body = new Element();
+document.createElement = () => new Element();
+document.querySelector = () => document.body.children[0]?.children[0] || null;
+const uiSource = readFileSync(new URL("../../custom_components/sextant/frontend/sextant-ui.js", import.meta.url), "utf8");
+const confirmSource = uiSource.slice(uiSource.indexOf("export function confirmAsync"), uiSource.indexOf("export function slugLabel"));
+const confirmAsync = runInNewContext(confirmSource.replace("export ", "") + "\nconfirmAsync;", { document });
 const Editor = runInNewContext(source.replace(/^import .*;$/gm, "") + "\nSextantEdit;", {
   LitElement: class {}, css: () => "", sharedStyles: "", widgetStyles: "", mapOverlayStyles: "",
   customElements: { get: () => true }, planKey,
-  document: { querySelector: () => null },
+  document, confirmAsync,
   callWS: (host, hass, msg) => hass.callWS(msg), toast: () => {},
   CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
 });
@@ -79,7 +96,9 @@ test("a rename cannot discard unsaved edits or race another editor action", asyn
     editor._busy = blocked === "busy";
     editor._drawing = () => blocked === "drawing";
     await editor._renameFloor(blocked === "same name" ? " Ground " : "Downstairs");
+    if (blocked !== "same name") await editor._renameFloorDialog();
     assert.equal(editor.calls.length, 0, blocked);
+    assert.equal(document.querySelector(), null, blocked);
     assert.equal(editor.floor, "Ground", blocked);
   }
 });
@@ -109,13 +128,80 @@ test("edits made while the rename is saving are kept under the new floor name", 
   assert.equal(editor._base, planKey(editor.data.layout));
 });
 
-test("the unchanged floor name does not prevent an idle editor from refreshing", () => {
+test("the rename modal starts with the current name, validates, traps focus and accepts Enter", async () => {
+  const editor = editorWith(null);
+  const previous = new Element();
+  previous.focus();
+  const pending = editor._renameFloorDialog();
+  const box = document.querySelector();
+  const [, input, row] = box.children;
+  assert.equal(box.attributes["aria-modal"], "true");
+  assert.equal(box.attributes["aria-label"], "Rename floor");
+  assert.equal(input.attributes["aria-label"], "Floor name");
+  assert.equal(input.value, "Ground");
+  assert.equal(input.maxLength, 128);
+  assert.equal(document.activeElement, input);
+  assert.equal(input.selected, true);
+  key("Tab");
+  assert.equal(document.activeElement, row.children[0]);
+  key("Tab", { shiftKey: true });
+  assert.equal(document.activeElement, input);
+  key("Tab", { shiftKey: true });
+  assert.equal(document.activeElement, row.children[1]);
+  input.valid = false;
+  row.children[1].dispatchEvent(new Event("click"));
+  assert.equal(document.querySelector(), box);
+  assert.equal(editor.calls.length, 0);
+  input.valid = true;
+  input.value = "Downstairs";
+  input.focus();
+  key("Enter", { target: input });
+  await pending;
+  assert.equal(editor.calls[0].name, "Downstairs");
+  assert.equal(document.querySelector(), null);
+  assert.equal(document.activeElement, previous);
+});
+
+function key(name, extra = {}) {
+  const e = new Event("keydown", { cancelable: true });
+  Object.defineProperties(e, Object.fromEntries(Object.entries({ key: name, ...extra }).map(([k, value]) => [k, { value }])));
+  document.dispatchEvent(e);
+}
+
+test("Cancel, Escape and clicking outside dismiss rename without a request", async () => {
+  for (const action of ["cancel", "escape", "outside"]) {
+    const editor = editorWith(null);
+    const pending = editor._renameFloorDialog();
+    const box = document.querySelector();
+    if (action === "cancel") box.children[2].children[0].dispatchEvent(new Event("click"));
+    else if (action === "escape") key("Escape");
+    else document.body.children[0].dispatchEvent(new Event("click"));
+    await pending;
+    assert.equal(editor.calls.length, 0, action);
+    assert.equal(document.querySelector(), null, action);
+  }
+});
+
+test("an open rename modal prevents an idle editor from refreshing", async () => {
   const editor = editorWith(null);
   editor._tool = "select";
   editor._redo = [];
-  let name = "Ground";
-  editor.renderRoot = { querySelectorAll: () => [{ name: "floor_name", value: name }] };
   assert.equal(editor.atRest, true);
-  name = "Downstairs";
+  const pending = editor._renameFloorDialog();
   assert.equal(editor.atRest, false);
+  key("Escape");
+  await pending;
+  assert.equal(editor.atRest, true);
+});
+
+test("existing confirmation dialogs still focus and cycle between their two buttons", async () => {
+  const pending = confirmAsync("Confirm?");
+  const row = document.querySelector().children[1];
+  assert.equal(document.activeElement, row.children[1]);
+  key("Tab");
+  assert.equal(document.activeElement, row.children[0]);
+  key("Tab", { shiftKey: true });
+  assert.equal(document.activeElement, row.children[1]);
+  key("Escape");
+  assert.equal(await pending, false);
 });

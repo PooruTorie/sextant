@@ -345,8 +345,7 @@ class SextantEdit extends LitElement {
     return !this.unsaved && this._tool === "select" && !this._wizard && !this._measure && !this._placing
       && !this._placingAp && !this._calib && !this._proposal && !this._busy && !this._redo?.length
       && !document.querySelector('[role="alertdialog"]')
-      && ![...(this.renderRoot?.querySelectorAll("form input") || [])]
-        .some((i) => i.name === "floor_name" ? i.value !== this._floorObj()?.name : !!i.value);
+      && ![...(this.renderRoot?.querySelectorAll("form input") || [])].some((i) => i.value);
   }
 
   /** Corners of a room or spot drawn but not yet closed (they live in the map). */
@@ -1197,6 +1196,18 @@ class SextantEdit extends LitElement {
 
   // --- floors ------------------------------------------------------------------
 
+  async _renameFloorDialog() {
+    const f = this._floorObj();
+    if (!f || this._busy || this.unsaved) return;
+    const input = document.createElement("input");
+    input.value = f.name;
+    input.maxLength = 128;
+    input.required = true;
+    input.setAttribute("aria-label", "Floor name");
+    input.style.cssText = "box-sizing:border-box;width:100%;padding:8px;margin-bottom:14px;font:inherit;color:inherit;background:var(--card-background-color,#fff);border:1px solid var(--divider-color,#888);border-radius:8px";
+    if (await confirmAsync("Rename floor", { ok: "Rename", input })) await this._renameFloor(input.value);
+  }
+
   async _renameFloor(name) {
     const f = this._floorObj();
     name = String(name ?? "").trim();
@@ -1493,15 +1504,10 @@ class SextantEdit extends LitElement {
                 { label: "Adjust rooms", icon: "mdi:vector-square", disabled: this._busy, onClick: () => this._adjust("zones"), title: "Square up rooms and snap shared walls" },
                 { label: "Adjust spots", icon: "mdi:vector-rectangle", disabled: this._busy, onClick: () => this._adjust("subzones") },
                 { divider: true },
+                { label: "Rename floor", icon: "mdi:pencil-outline", disabled: this._busy || this.unsaved, onClick: () => this._renameFloorDialog(), title: "Save or discard other changes before renaming" },
                 { label: "Delete floor", icon: "mdi:delete-outline", danger: true, disabled: this._busy, onClick: () => this._removeFloor() },
               ] })}</h4>
             <div class="row small muted">${(f.receivers || []).length} proxies · ${(f.zones || []).filter((z) => !z.no_go).length} rooms · ${(f.zones || []).filter((z) => z.no_go).length} no-go · ${(f.subzones || []).length} spots${(f.access_points || []).length ? ` · ${f.access_points.length} access point${f.access_points.length === 1 ? "" : "s"}` : ""}</div>
-            <form @submit=${(e) => { e.preventDefault(); this._renameFloor(new FormData(e.target).get("floor_name")); }}>
-              <div class="row">
-                <label class="field grow">Floor name<input name="floor_name" type="text" .value=${f.name} maxlength="128" required ?disabled=${this._busy}></label>
-                <button type="submit" ?disabled=${this._busy || this.unsaved} title="Save or discard other changes before renaming">Rename</button>
-              </div>
-            </form>
             <details class="more"><summary>More options</summary>
             <div class="row small muted">Level: storey number, 0 = ground, -1 = basement; orders the floor picker top-down. Elevation: this floor's finished floor above the ground floor's, so ceiling height plus the floor structure; blank assumes 3 m a storey. Bias: election prior, 1.2 = a 20 % head start every cycle.</div>
             <div class="row">
