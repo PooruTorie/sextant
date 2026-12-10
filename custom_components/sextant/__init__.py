@@ -1589,6 +1589,54 @@ def _rebased_samples(layout, mark):
     return truth_mod.rebase(mark.get("samples") or [], mult, rx_at, MIN_WEIGHT_RADIUS_M)
 
 
+def truth_errors_by_corrections(layout, marks, floor_name, candidates):
+    """How far the truth marks on ``floor_name`` land under each candidate set of
+    receiver corrections (``{name: {receiver entity_id: factor}}``): per name,
+    the median over marks of each mark's median error in metres, re-solved
+    with the geometric fit alone (the part corrections move). Only marks every
+    candidate could solve count, so the figures compare like with like.
+    ``{"marks": n, "<name>_m": ...}``, or None with no mark to score. Pure CPU.
+
+    Calibration's own verdict is proxy-to-proxy; phones and watches sit lower
+    and nearer the walls, and can rank two calibrations the other way round.
+    """
+    floor = next((f for f in (layout or {}).get("floor") or [] if f.get("name") == floor_name), None)
+    scale = float((floor or {}).get("scale") or 0.0)
+    if not scale or not marks:
+        return None
+
+    def with_corrections(corrections):
+        floors = [
+            {**f, "receivers": [{**r, "correction": corrections.get(str(r.get("entity_id")), r.get("correction"))}
+                                for r in f.get("receivers") or []]} if f is floor else f
+            for f in layout.get("floor") or []
+        ]
+        return {**layout, "floor": floors}
+
+    layouts = {name: with_corrections(c) for name, c in candidates.items()}
+    per_name = {name: [] for name in candidates}
+    for mark in marks:
+        if mark.get("floor") != floor_name:
+            continue
+        # Only samples with their raw readings: older ones are recovered by
+        # dividing out the corrections in force, which each candidate would
+        # then put straight back, so every candidate would score the same.
+        mark = {**mark, "samples": [s for s in mark.get("samples") or [] if s.get("raw_vec")]}
+        errors = {}
+        for name, lay in layouts.items():
+            rows = truth_mod.evaluate(_rebased_samples(lay, mark), floor_name, (mark["x"], mark["y"]), scale,
+                                      lambda _p: None, _solve_floor_jobs, lambda _g: None, weights=(0.0,), gains=(1.0,))
+            if rows:
+                errors[name] = rows[0]["median_m"]
+        if len(errors) == len(layouts):
+            for name, err in errors.items():
+                per_name[name].append(err)
+    used = len(next(iter(per_name.values()), []))
+    if not used:
+        return None
+    return {"marks": used, **{f"{name}_m": round(float(np.median(errs)), 3) for name, errs in per_name.items()}}
+
+
 def _mark_basis(layout):
     """What a mark reference depends on: corrections, heights, trims, the fade."""
     rx = tuple(sorted(

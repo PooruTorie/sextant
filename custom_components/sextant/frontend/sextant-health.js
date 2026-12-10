@@ -738,7 +738,7 @@ class SextantHealth extends LitElement {
     // verdict, the fit's own error factor decides.
     const judged = (r) => (r?.selftest ? r.selftest.new_m > Math.min(r.selftest.none_m, r.selftest.current_m ?? Infinity) : !!r && r.error_factor_after > r.error_factor_before);
     const worse = judged(cur);
-    const verdict = (r) => (r?.selftest ? html` <span class="muted small">self-test median: none ${fmtLen(r.selftest.none_m, this.hass, 2)}${r.selftest.current_m != null ? ` · in place ${fmtLen(r.selftest.current_m, this.hass, 2)}` : ""} · this solve ${fmtLen(r.selftest.new_m, this.hass, 2)}</span>` : nothing);
+    const verdict = (r) => (r?.selftest ? html` <span class="muted small">self-test median: none ${fmtLen(r.selftest.none_m, this.hass, 2)}${r.selftest.current_m != null ? ` · in place ${fmtLen(r.selftest.current_m, this.hass, 2)}` : ""} · this solve ${fmtLen(r.selftest.new_m, this.hass, 2)}${r.selftest.truth ? html`<br>truth marks (${r.selftest.truth.marks}), report only: none ${fmtLen(r.selftest.truth.none_m, this.hass, 2)}${r.selftest.truth.current_m != null ? ` · in place ${fmtLen(r.selftest.truth.current_m, this.hass, 2)}` : ""} · this solve ${fmtLen(r.selftest.truth.new_m, this.hass, 2)}` : nothing}</span>` : nothing);
     const decision = (name) => { const d = cal?.auto_decisions?.[name]; return d ? html` <span class="pill ${d.action === "apply" ? "ok" : d.action === "revert" ? "warn" : ""}" title=${d.reason}>auto: ${d.action === "apply" ? "applied" : d.action === "revert" ? "removed its corrections" : "held back"}</span>` : nothing; };
     return html`<section class="card wide">
       <h3>Proxy calibration <span class="muted small">${floor ? `for ${floor}, picked in the header` : ""}</span></h3>
