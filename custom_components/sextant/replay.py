@@ -87,8 +87,8 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
 
     spots = {}   # and its own _still_spot
 
-    def still_hold(ent, activity, t, lay, point, scale):
-        return core._still_hold(ent, activity, t, lay, point, scale, last_moving=moved, spots=spots)
+    def still_hold(ent, activity, t, lay, point, scale, floor):
+        return core._still_hold(ent, activity, t, lay, point, scale, last_moving=moved, spots=spots, floor=floor)
 
     for r in rows:
         if r["floor"] not in floors:
@@ -118,7 +118,7 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
             claim, proxied = (got[1] if fired else None), {key[1] for _m, key in rooms}
         zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
                                      closed=set(r.get("closed") or ()),
-                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay, Point(x, y), scale),
+                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay, Point(x, y), scale, r["floor"]),
                                      parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
                                      near_point=near, claim=claim, proxied=proxied)
         last[r["ent"]] = zone
