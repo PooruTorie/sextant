@@ -165,6 +165,60 @@ def test_access_points_are_the_hubs_uap_devices_named_as_home_assistant_names_th
     assert wifi.access_points(None) == [] and wifi.access_points([{"type": "uap", "mac": "aa:bb:cc:dd:ee:ff"}], None)[0]["name"] == "aa:bb:cc:dd:ee:ff"
 
 
+def test_fritzmesh_nodes_are_access_points_and_only_connected_wifi_clients_map_to_them():
+    from types import SimpleNamespace
+
+    router = SimpleNamespace(mac="AA-BB-CC-00-01-01", name="FRITZ!Box", model="7590",
+                             role="master", is_meshed=True, clients=[])
+    repeater = SimpleNamespace(mac="aa:bb:cc:00:01:02", name="Repeater", model="1200",
+                               role="slave", parent_link_state="CONNECTED", is_meshed=True, clients=[])
+    offline = SimpleNamespace(mac="aa:bb:cc:00:01:04", name="Offline", role="slave",
+                              parent_link_state="DISCONNECTED", is_meshed=True, clients=[])
+    switch = SimpleNamespace(mac="aa:bb:cc:00:01:03", name="Switch", is_meshed=False, clients=[])
+    aps = wifi.fritzmesh_access_points(
+        [router, repeater, offline, switch],
+        {"aa:bb:cc:00:01:01": {"name": "Hall FRITZ!Box", "area_id": "hall"}},
+    )
+    by_mac = {a["mac"]: a for a in aps}
+    assert set(by_mac) == {"aa:bb:cc:00:01:01", "aa:bb:cc:00:01:02", "aa:bb:cc:00:01:04"}
+    assert by_mac["aa:bb:cc:00:01:01"]["name"] == "Hall FRITZ!Box"
+    assert by_mac["aa:bb:cc:00:01:01"]["area_id"] == "hall" and by_mac["aa:bb:cc:00:01:01"]["online"]
+    assert by_mac["aa:bb:cc:00:01:02"]["online"] and not by_mac["aa:bb:cc:00:01:04"]["online"]
+
+    phone = SimpleNamespace(mac="AA:BB:CC:00:04:91", connection_type="WLAN", connection_state="CONNECTED")
+    wired = SimpleNamespace(mac="aa:bb:cc:00:04:92", connection_type="LAN", connection_state="CONNECTED")
+    away = SimpleNamespace(mac="aa:bb:cc:00:04:93", connection_type="WLAN", connection_state="DISCONNECTED")
+    assert wifi.fritzmesh_client_aps({
+        phone.mac: (phone, router), wired.mac: (wired, router), away.mac: (away, repeater),
+    }) == {"aa:bb:cc:00:04:91": "aa:bb:cc:00:01:01"}
+    assert wifi.fritzmesh_access_points(None) == [] and wifi.fritzmesh_client_aps(None) == {}
+
+
+def test_network_access_point_inventory_merges_sources_and_keeps_unifi_details(monkeypatch):
+    import sextant as core
+
+    unifi = {"mac": "aa:bb:cc:00:01:01", "name": "UniFi", "model": "U7",
+             "clients": 4, "online": False, "area_id": "office"}
+    fritz_duplicate = {"mac": unifi["mac"], "name": "FRITZ duplicate", "model": None,
+                       "clients": 0, "online": True, "area_id": None}
+    fritz = {"mac": "aa:bb:cc:00:01:02", "name": "FRITZ repeater", "model": "1200",
+             "clients": 2, "online": True, "area_id": None}
+    monkeypatch.setattr(core, "_unifi_access_points", lambda _h: [unifi])
+    monkeypatch.setattr(core, "_fritzmesh_access_points", lambda _h: [fritz_duplicate, fritz])
+    aps = core._network_access_points(None)
+    assert [a["mac"] for a in aps] == [fritz["mac"], unifi["mac"]]
+    assert aps[1] == unifi
+
+
+def test_network_access_point_inventory_is_unknown_when_no_source_is_loaded():
+    import sextant as core
+
+    class Hass:
+        config_entries = type("Entries", (), {"async_entries": lambda _self, _domain: []})()
+
+    assert core._network_access_points(Hass()) is None
+
+
 def test_placed_access_points_first_placement_wins_and_bad_entries_are_skipped():
     layout = {"floor": [
         {"name": "Ground", "access_points": [
@@ -262,6 +316,41 @@ def test_wifi_cycle_candidates_match_a_second_pass_with_the_access_points_ruled_
     states[0][2]["friendly_name"] = "Alex's iPhone"
     assert group_wifi._wifi_cycle(Hass(), _ap_layout(), {"person.alex": []})["assigned"]["person.alex"][0]["how"] == "name"
     assert group_wifi._wifi_cycle(Hass(), {**_ap_layout(), "wifi_ignored": ["device_tracker.iphone"]}, {"person.alex": []})["assigned"] == {}
+
+
+def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cycle():
+    import types
+
+    import sextant as core
+
+    ap = types.SimpleNamespace(mac="aa:bb:cc:00:01:01", name="FRITZ!Box", model="7590",
+                               is_meshed=True, clients=[])
+    client = types.SimpleNamespace(mac="aa:bb:cc:00:04:91", connection_type="WLAN", connection_state="CONNECTED")
+    data = types.SimpleNamespace(mesh_nodes_by_mac={ap.mac: ap}, clients_by_mac={client.mac: (client, ap)})
+    tracker = types.SimpleNamespace(
+        entity_id="device_tracker.phone", state="home",
+        attributes={"source_type": "router", "mac": client.mac, "friendly_name": "Phone"},
+    )
+
+    class Hass:
+        config_entries = types.SimpleNamespace(async_entries=lambda _domain: [])
+
+        class states:  # noqa: N801
+            @staticmethod
+            def async_all(_domain):
+                return [tracker]
+
+            @staticmethod
+            def get(_entity):
+                return None
+
+    hass = Hass()
+    hass.data = {"fritzmesh": {"entry": types.SimpleNamespace(data=data)}}
+    core._wifi_store["clients"] = {}
+    view = core._wifi_cycle(hass, _ap_layout(), {})
+    assert view["candidates"]["device_tracker.phone"]["ap"] == ap.mac
+    assert view["aps"][ap.mac]["floor"] == "Ground"
+    assert [entry["mac"] for entry in core._network_access_points(hass)] == [ap.mac]
 
 
 def test_wifi_access_points_are_remembered_until_the_layout_version_moves(monkeypatch):

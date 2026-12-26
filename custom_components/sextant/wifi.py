@@ -363,6 +363,48 @@ def access_points(devices, registry=None) -> list:
     return sorted(out.values(), key=lambda a: (a["name"].lower(), a["mac"]))
 
 
+def fritzmesh_access_points(nodes, registry=None) -> list:
+    """The FRITZ!Box and repeaters in a FRITZ! Mesh snapshot."""
+    registry = registry if isinstance(registry, dict) else {}
+    out = {}
+    for node in nodes or ():
+        if not getattr(node, "is_meshed", False):
+            continue
+        mac = norm_mac(getattr(node, "mac", None))
+        if mac is None or mac in out:
+            continue
+        reg = registry.get(mac) if isinstance(registry.get(mac), dict) else {}
+        clients = getattr(node, "clients", ())
+        out[mac] = {
+            "mac": mac,
+            "name": str(reg.get("name") or getattr(node, "name", None) or mac),
+            "model": getattr(node, "model", None) or None,
+            "clients": len(clients) if isinstance(clients, (list, tuple)) else None,
+            "online": (getattr(node, "role", None) == "master"
+                       or getattr(node, "parent_link_state", None) == "CONNECTED"),
+            "area_id": reg.get("area_id") if isinstance(reg.get("area_id"), str) else None,
+        }
+    return sorted(out.values(), key=lambda a: (a["name"].lower(), a["mac"]))
+
+
+def fritzmesh_client_aps(clients) -> dict:
+    """{client MAC: mesh-node MAC} for connected wireless clients only."""
+    out = {}
+    if not isinstance(clients, dict):
+        return out
+    for mac, pair in clients.items():
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        client, node = pair
+        client_mac = norm_mac(mac) or norm_mac(getattr(client, "mac", None))
+        ap_mac = norm_mac(getattr(node, "mac", None))
+        if (client_mac and ap_mac and getattr(node, "is_meshed", False)
+                and str(getattr(client, "connection_type", "")).upper() == "WLAN"
+                and str(getattr(client, "connection_state", "")).upper() == "CONNECTED"):
+            out[client_mac] = ap_mac
+    return out
+
+
 def placed_access_points(layout) -> dict:
     """{mac: {"floor", "x", "y"}} for the access points placed on the plan.
 

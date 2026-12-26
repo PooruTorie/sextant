@@ -750,7 +750,9 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
 
     kitchen = types.SimpleNamespace(id="d1", name="U7 ctrl name", name_by_user="Kitchen E7", manufacturer="Ubiquiti Inc.",
                                     area_id="kitchen", connections={("mac", "aa:bb:cc:00:01:01")})
-    registry = _new_style_registry([kitchen])
+    fritz = types.SimpleNamespace(id="d2", name="FRITZ!Repeater", name_by_user="Bedroom repeater", manufacturer="AVM",
+                                  area_id="kitchen", connections=set(), identifiers={("fritzmesh", "aa:bb:cc:00:01:02")})
+    registry = _new_style_registry([kitchen, fritz])
     dr.async_get = lambda hass: registry
     ar.async_get = (lambda hass: types.SimpleNamespace(
         async_get_area=lambda area_id: types.SimpleNamespace(floor_id="ground") if area_id == "kitchen" else None))
@@ -767,6 +769,10 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
         {"entity_id": "Kitchen", "area_id": "kitchen", "cords": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}]}]}]}
     placed = group_wifi._wifi_access_points(Hass(), layout, ["aa:bb:cc:00:01:01"])
     assert placed["aa:bb:cc:00:01:01"]["room"] == "Kitchen" and placed["aa:bb:cc:00:01:01"]["name"] == "Kitchen E7"
+    mapped = core._access_point_devices(Hass(), {"aa:bb:cc:00:01:02"})
+    assert mapped["aa:bb:cc:00:01:02"] == {
+        "name": "Bedroom repeater", "area_id": "kitchen", "floor_id": "ground",
+    }
 
 
 def test_a_device_not_heard_since_a_reload_keeps_its_real_slug(monkeypatch):
