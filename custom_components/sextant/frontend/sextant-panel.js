@@ -1746,7 +1746,6 @@ class SextantLive extends LitElement {
     </details>`;
   }
 
-
   _setOption(key, value) {
     this._options = { ...this._options, [key]: value };
     try { localStorage.setItem("sextant.live.options", JSON.stringify(this._options)); } catch { /* ignore */ }

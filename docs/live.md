@@ -292,6 +292,11 @@ there. The readings are what the UniFi controller reports for each wireless
 client: the signal its access point hears from it, in dBm. They are placed
 where Sextant knows the client is:
 
+[FRITZ! Mesh](https://github.com/werthdavid/homeassistant-fritzmesh) can
+supply the access-point list and client-to-node associations, but it does not
+report signal strength. The signal map needs UniFi's dBm readings; placing
+FRITZ! Mesh access points alone cannot create samples or an estimate.
+
 - **The proxies on the Wi-Fi**, where they are placed. An ESP32's Bluetooth
   address is its Wi-Fi address plus two, which is how each proxy is matched
   to its Wi-Fi client. A proxy on Ethernet adds nothing.

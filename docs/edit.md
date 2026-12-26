@@ -291,13 +291,14 @@ turn the first, the second and the fourth off without removing the sensor.
 
 ## Wi-Fi access points
 
-With Home Assistant's UniFi Network or FRITZ! Mesh integration set up, the
-**Wi-Fi** tool places the house's access points on the plan. Pick one from the
-list (every access point the integration knows, with the HA area its device
-is in), then click where it is mounted. The list then empties again, so pick
-the next one before the next click. An access point that is already placed
-shows as placed, with its floor if that is another one; drag a placed one to
-move it.
+With Home Assistant's UniFi Network or
+[FRITZ! Mesh](https://github.com/werthdavid/homeassistant-fritzmesh)
+integration set up, the **Wi-Fi** tool places the house's access points on
+the plan. Pick one from the list (every access point the integration knows,
+with the HA area its device is in), then click where it is mounted. The list
+then empties again, so pick the next one before the next click. An access
+point that is already placed shows as placed, with its floor if that is
+another one; drag a placed one to move it.
 
 Selected, its card says whether the integration reports it online, how many
 clients are on it now, which of the people's phones and watches are among

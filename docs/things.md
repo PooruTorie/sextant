@@ -176,7 +176,12 @@ Assistant's **UniFi Network** integration (and any router integration that
 sets an `ap_mac` attribute) gives a `device_tracker` per Wi-Fi client with
 the access point it is on; turn those on for the phones and watches only
 (UniFi: *Configure → Create entities from network clients*). Sextant then
-does the rest by itself:
+does the rest by itself. With
+[FRITZ! Mesh](https://github.com/werthdavid/homeassistant-fritzmesh), Sextant
+can also discover mesh access points and read which mesh node each Wi-Fi
+client is connected to. It matches that information by MAC to an existing
+router `device_tracker`; FRITZ! Mesh itself does not create device trackers or
+report signal strength.
 
 - **Whose is it.** Every cycle a person is placed by BLE, each candidate
   tracker is scored by whether its access point's place agrees with where

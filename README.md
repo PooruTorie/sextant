@@ -129,8 +129,11 @@ A few more things it does:
 - **Teach it.** If something shows up in the wrong place, click where it
   really is and Sextant works out better settings for your house.
 - **Robot vacuums and Wi-Fi.** Roborock vacuums and Ecovacs Deebots show up
-  on the plan too. With UniFi, a phone on the home Wi-Fi keeps its owner
-  home.
+  on the plan too. UniFi Network or
+  [FRITZ! Mesh](https://github.com/werthdavid/homeassistant-fritzmesh) can
+  supply access points and client associations so Wi-Fi can help keep an
+  owner home when paired with a router device tracker. The Live signal map
+  needs UniFi's signal-strength readings; FRITZ! Mesh does not provide them.
 
 ## How it compares
 
