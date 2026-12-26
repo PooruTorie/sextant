@@ -1,8 +1,13 @@
 """replay.py: the room election replayed over the election log with other tuning."""
+import concurrent.futures
+import copy
 import json
+import pathlib
+import threading
 
 import sextant
 from sextant import replay
+from test_engine_state import _Poisoned
 
 SCALE = 100.0
 LAYOUT = {"floor": [{"name": "F", "scale": SCALE, "receivers": [{"entity_id": "p1", "cords": {"x": 50, "y": 50}}], "zones": [
@@ -24,7 +29,7 @@ def _rows(t0=1000.0):
 
 
 def test_a_longer_dwell_replays_as_fewer_bounces_and_leaves_the_live_state_alone():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     out = replay.compare(sextant, LAYOUT, _rows(), {"zone_switch_secs": 120})
     assert out["rows"] == 120 and out["things"] == 1
     assert out["logged"]["bounces"] > 3
@@ -32,7 +37,7 @@ def test_a_longer_dwell_replays_as_fewer_bounces_and_leaves_the_live_state_alone
     assert out["base"]["agree"] > 0.7 and out["base"]["bounces"] > 3
     assert out["trial"]["switches"] == 0 and out["trial"]["bounces"] == 0
     assert out["things_changed"]["cat"]["trial"] == {"switches": 0, "bounces": 0}
-    assert sextant._zone_state == {}                       # ran on its own state
+    assert sextant._engine.zone_state == {}                       # ran on its own state
     assert replay.compare(sextant, LAYOUT, [], {}) == {"rows": 0}
 
 
@@ -128,18 +133,70 @@ def _rows_heard():
     return [{**r, "floor_cands": {"F": {"heard": [["p1", 1.0]]}}} for r in _rows()]
 
 
-def test_the_replayed_room_election_keeps_its_own_door_and_collar_tables():
-    """Codex review of PR 427: the walking-pet rule read and wrote the live collar activity, floor
-    odds and window from inside a replay; each replay has its own, filled from the rows."""
-    elect = replay._elector(sextant, {})
-    g = elect.__globals__
-    for name in ("_door_out", "_away_since", "_shut_in", "_let_out", "_worn_read", "_held_out", "_habits_step"):
-        assert g[name] is not getattr(sextant, name)
-    assert g["_engine"] is not sextant._engine
-    assert g["_engine"].tag_activity is not sextant._engine.tag_activity
-    assert g["_pet_door_out"].__globals__ is g and g["_phone_with_watch_out"].__globals__ is g
-    g["_pet_door_out"]("socks", ("F", "Hall", None), 0.0, True, True, 600.0)
-    assert "socks" in g["_door_out"] and "socks" not in sextant._door_out
+def _door_house():
+    """A hall whose door shuts on a cat, a phone and its owner's watch, and a tag that comes to rest on a proxy in the office:
+    the cat's collar then moves and its dot is in the office, as are the phone's and the watch's."""
+    boxes = {"Kitchen": (0, 100), "Hall": (100, 400), "Office": (400, 600)}
+    layout = {"floor": [{"name": "F", "scale": SCALE, "receivers": [{"entity_id": "p1", "cords": {"x": 500, "y": 50}}], "zones": [
+        {"entity_id": name, "cords": [{"x": x, "y": y} for x, y in ((a, 0), (b, 0), (b, 100), (a, 100))]} for name, (a, b) in boxes.items()]}],
+        "thing_classes": {"socks": "cat", "phone": "phone", "watch": "watch", "keys": "tag"},
+        "thing_owners": {"phone": "person.robin", "watch": "person.robin"},
+        "tuning": {"zone_hysteresis": True, "zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "zone_switch_secs": 0.0,
+                   "zone_anchor_inset_m": 0.3, "door_pet_out_secs": 60.0, "door_leave_secs": 3600.0}}
+    rows = []
+    for i in range(41):
+        for ent in ("socks", "phone", "watch", "keys"):
+            out = i > 5
+            rows.append({"t": 1000.0 + 10 * i, "ent": ent, "floor": "F", "cords": [500.0 if out else 250.0, 50.0], "zone_raw": "Office" if out else "Hall",
+                         "zone": "Hall", "activity": "shake" if ent == "socks" else None, "closed": ["Hall"] if i and ent != "keys" else [],
+                         "anchor": "p1" if out and ent == "keys" else None, "floors": {"F": 1.0}, "speed": 0.0, "rms_m": 0.2})
+    return layout, rows
+
+
+def test_a_replay_never_touches_the_live_engine(monkeypatch):
+    """Codex review of PR 427: the walking-pet rule read and wrote the live collar activity, floor odds and window from inside a replay."""
+    layout, rows = _door_house()
+    asked, beside, walked = [], sextant._phone_with_watch_out, sextant._pet_door_out
+    monkeypatch.setattr(sextant, "_phone_with_watch_out", lambda state, layout, entity, *a: asked.append(entity) or beside(state, layout, entity, *a))
+    monkeypatch.setattr(sextant, "_pet_door_out", lambda state, entity, *a: asked.append(entity) or walked(state, entity, *a))
+    normal = replay.run(sextant, layout, rows, habits={})
+    assert set(asked) == {"phone", "socks"}
+    rooms = {ent: [room for _t, _floor, room in series] for ent, series in normal.items()}
+    assert rooms["phone"] == rooms["watch"] == ["Hall"] * 41       # behind the door; no log says that the watch was worn
+    assert rooms["keys"] == ["Hall"] * 6 + ["Office"] * 35         # on the proxy
+    assert rooms["socks"][6] == "Hall" and rooms["socks"][-1] == "Office"   # let out
+    monkeypatch.setattr(sextant, "_engine", _Poisoned())
+    assert replay.run(sextant, layout, rows, habits={}) == normal
+
+
+def test_a_replay_learns_no_habit(monkeypatch):
+    layout, rows = _door_house()
+    habits = {"keys": {"wd14": {"at": 900.0, "z": {"F|Hall": 100.0}}}}
+    was = copy.deepcopy(habits)
+    learned = []
+    monkeypatch.setattr(sextant.habits_mod, "learn", lambda *a, **k: learned.append(a))
+    replay.run(sextant, layout, rows, habits=habits)
+    assert habits == was and learned == []
+
+
+def test_the_replay_clones_no_code():
+    source = pathlib.Path(replay.__file__).read_text(encoding="utf-8")
+    assert [name for name in ("FunctionType", "__code__", "__globals__") if name in source] == []
+
+
+def test_two_replays_at_once_do_not_see_each_other():
+    layout, rows = _door_house()
+    alone = replay.run(sextant, layout, rows, habits={})
+    together = threading.Barrier(2)
+
+    def paced():   # row by row, the two in step
+        for row in rows:
+            together.wait(timeout=30)
+            yield row
+
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        both = [pool.submit(replay.run, sextant, layout, paced(), None, {}) for _ in range(2)]
+        assert [run.result() for run in both] == [alone, alone]
 
 
 def test_the_phone_beside_watch_window_and_dot_are_not_saved():

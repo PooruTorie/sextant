@@ -1070,7 +1070,7 @@ def _elect(entity, x, t, vx=0.0, layout=None, sigma=10.0):
     # These tests start the clock at 0; the warm-up has its own test below.
     tuning = {"zone_lock_warmup_secs": 0.0, **(layout.get("tuning") or {})}
     layout = {**layout, "tuning": tuning}
-    zone, locked, _speed = sextant._elect_zone(
+    zone, locked, _speed = sextant._elect_zone(sextant._engine,
         entity, "F", "Kitchen" if x < 100 else "Dining", Point(x, 50.0),
         _kf(x, 50.0, vx=vx, sigma_px=sigma), _two_rooms(), 100.0, layout, now=t,
     )
@@ -1078,7 +1078,7 @@ def _elect(entity, x, t, vx=0.0, layout=None, sigma=10.0):
 
 
 def test_zone_election_ignores_a_brief_excursion_and_follows_a_sustained_one():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"stationary_secs": 600.0}}  # keep the lock out of this test
     assert _elect("e", 50, 0.0, layout=layout) == ("Kitchen", False)
     # One cycle across the line: not published.
@@ -1090,14 +1090,14 @@ def test_zone_election_ignores_a_brief_excursion_and_follows_a_sustained_one():
 
 
 def test_zone_election_off_publishes_the_instant_zone():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_hysteresis": False}}
     assert _elect("e", 50, 0.0, layout=layout) == ("Kitchen", False)
     assert _elect("e", 130, 10.0, layout=layout) == ("Dining", False)
 
 
 def test_stationary_lock_holds_the_zone_and_releases_when_clearly_away():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     assert _elect("e", 90, 0.0)[0] == "Kitchen"          # resting 10 cm from the boundary
     for t in (10.0, 20.0, 30.0):
         zone, locked = _elect("e", 90, t)
@@ -1115,7 +1115,7 @@ def test_stationary_lock_holds_the_zone_and_releases_when_clearly_away():
 
 
 def test_stationary_lock_releases_when_the_thing_keeps_moving():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     for t in (0.0, 10.0, 20.0, 30.0):
         zone, locked = _elect("e", 50, t)
     assert locked is True
@@ -1135,28 +1135,28 @@ def test_a_zone_election_survives_a_trip_through_the_restart_store():
     """
     import json
 
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     for t in (0.0, 10.0, 20.0, 30.0):
         zone, locked = _elect("e", 90, t)
     assert (zone, locked) == ("Kitchen", True)
-    since, born = sextant._zone_state["e"]["since"], sextant._zone_state["e"]["born"]
+    since, born = sextant._engine.zone_state["e"]["since"], sextant._engine.zone_state["e"]["born"]
 
     def round_trip(at, now):
-        saved = json.loads(json.dumps(sextant.runtime_mod.snapshot(at, zones=sextant._zone_state)))
+        saved = json.loads(json.dumps(sextant.runtime_mod.snapshot(at, zones=sextant._engine.zone_state)))
         back = sextant.runtime_mod.restore(saved, now)
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
         for entity, state in back["zone"].items():
-            sextant._zone_state[entity] = {**sextant._new_zone_state(state.get("floor"), now), **state}
+            sextant._engine.zone_state[entity] = {**sextant._new_zone_state(state.get("floor"), now), **state}
 
     round_trip(30.0, 40.0)
     # Back on its shelf 10 cm from the boundary, still locked, still since then.
     assert _elect("e", 90, 50.0) == ("Kitchen", True)
-    assert sextant._zone_state["e"]["since"] == since and sextant._zone_state["e"]["born"] == born
+    assert sextant._engine.zone_state["e"]["since"] == since and sextant._engine.zone_state["e"]["born"] == born
 
     # And the other way round: carried through the door when the snapshot was
     # taken, put down after the restart. That is the case that actually broke -
     # a thing on the move has no still_since to write.
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     _elect("e", 50, 100.0, vx=100.0)
     _elect("e", 50, 110.0, vx=100.0)
     round_trip(110.0, 120.0)
@@ -1176,19 +1176,19 @@ def _three_rooms():
 def _elect3(entity, x, t, layout=None):
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, **((layout or {}).get("tuning") or {})}}
     instant = "Kitchen" if x < 100 else "Hall" if x < 400 else "Office"
-    return sextant._elect_zone(entity, "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0, layout, now=t)[0]
+    return sextant._elect_zone(sextant._engine, entity, "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0, layout, now=t)[0]
 
 
 def test_a_floor_challenge_holds_the_room_but_not_its_clock():
     """On the way from the bedroom to the office below, the room election on
     the old floor switched to the landing 16 s before the floor flipped: a
     room the thing was about to lose anyway."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
 
     def elect(x, t, hold):
         instant = "Kitchen" if x < 100 else "Hall"
-        return sextant._elect_zone("e", "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0,
+        return sextant._elect_zone(sextant._engine, "e", "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0,
                                    layout, now=t, hold=hold)[0]
 
     assert elect(50, 0.0, False) == "Kitchen"
@@ -1206,14 +1206,14 @@ def test_far_move_detection_uses_the_kpi_reach():
 
 
 def test_a_far_move_waits_longer_than_a_move_next_door():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     assert _elect3("e", 50, 0.0) == "Kitchen"
     # Next door: the ordinary 20 s dwell.
     for t in (1.0, 10.0, 19.0):
         assert _elect3("e", 250, t) == "Kitchen"
     assert _elect3("e", 250, 21.0) == "Hall"
     # Back to the Kitchen, settled.
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     assert _elect3("e", 50, 100.0) == "Kitchen"
     # Straight to the Office, three metres off: held through 20 s, switches at 45.
     for t in (101.0, 121.0, 140.0):
@@ -1228,13 +1228,13 @@ def test_a_far_challenger_with_an_ordinary_lead_never_wins(monkeypatch):
     real = sextant._zone_membership
     pinned = {}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(pinned) or real(polys, samples))
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     assert _elect3("e", 50, 0.0) == "Kitchen"
     pinned.update({"Kitchen": 0.4, "Office": 0.6})
     for t in (1.0, 30.0, 60.0, 300.0):
         assert _elect3("e", 450, t) == "Kitchen"
     pinned.clear()
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     assert _elect3("e", 50, 0.0) == "Kitchen"
     pinned.update({"Kitchen": 0.4, "Hall": 0.6})
     _elect3("e", 250, 1.0)
@@ -1242,7 +1242,7 @@ def test_a_far_challenger_with_an_ordinary_lead_never_wins(monkeypatch):
 
 
 def test_far_move_penalty_off_at_zero():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"far_move_secs": 0.0, "far_move_margin": 0.0}}
     assert _elect3("e", 50, 0.0, layout) == "Kitchen"
     _elect3("e", 450, 1.0, layout)
@@ -1250,11 +1250,11 @@ def test_far_move_penalty_off_at_zero():
 
 
 def test_zone_election_resets_on_floor_change_and_prune():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     _elect("e", 50, 0.0)
-    assert sextant._zone_state["e"]["floor"] == "F"
-    zone, _, _ = sextant._elect_zone("e", "G", "Dining", Point(150, 50), _kf(150, 50, floor="G"), _two_rooms(), 100.0, {}, now=10.0)
-    assert zone == "Dining" and sextant._zone_state["e"]["floor"] == "G"
+    assert sextant._engine.zone_state["e"]["floor"] == "F"
+    zone, _, _ = sextant._elect_zone(sextant._engine, "e", "G", "Dining", Point(150, 50), _kf(150, 50, floor="G"), _two_rooms(), 100.0, {}, now=10.0)
+    assert zone == "Dining" and sextant._engine.zone_state["e"]["floor"] == "G"
 
 
 # ---------------------------------------------------------------------------
@@ -1313,7 +1313,7 @@ def _cycle(hass, layout, x_m, y_m):
 
 def _reset_thing_state():
     sextant._engine.clear()
-    for d in (sextant._zone_state, sextant._engine.subzone_state, sextant._last_seen):
+    for d in (sextant._engine.zone_state, sextant._engine.subzone_state, sextant._last_seen):
         d.clear()
     sextant.apitricords = []
 
@@ -2236,7 +2236,7 @@ def test_a_fix_resting_on_the_unlock_margin_still_releases():
     sensor read foyer for as long as the bag sat there, and the map drew the
     bag in the laundry room the whole time.
     """
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     for t in (0.0, 10.0, 20.0, 30.0):
         zone, locked = _elect("e", 90, t)
     assert (zone, locked) == ("Kitchen", True)
@@ -2258,7 +2258,7 @@ def test_a_wrong_first_guess_is_not_locked_in():
     so the lock froze that guess 20 s later, and the fix sitting half a metre
     into the right room could never release it (inside the 1 m margin).
     """
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     assert _elect("e", 60, 0.0)[0] == "Kitchen"        # one noisy first fit
     seen = [_elect("e", 150, t) for t in (10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0)]   # really 0.5 m into Dining, still
     assert ("Kitchen", True) not in seen, f"a guess the evidence contradicts must not lock: {seen}"
@@ -2272,7 +2272,7 @@ def test_a_lock_yields_when_the_evidence_has_left_it_even_inside_the_margin():
     """Parked 0.7 m into the next room - inside the 1 m unlock margin, so the
     distance rule never fires - with the locked room holding almost none of
     the evidence. That is a thing that moved, not a thing jittering."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     for t in (0.0, 10.0, 20.0, 30.0):
         zone, locked = _elect("e", 50, t)
     assert (zone, locked) == ("Kitchen", True)
@@ -2285,7 +2285,7 @@ def test_a_lock_yields_when_the_evidence_has_left_it_even_inside_the_margin():
 
 def test_boundary_jitter_well_inside_the_margin_still_holds_the_lock():
     """The hysteresis must not cost the protection it was added around."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     for t in (0.0, 10.0, 20.0, 30.0):
         zone, locked = _elect("e", 90, t)
     assert locked is True
@@ -2568,7 +2568,7 @@ def test_two_proxies_on_one_spot_are_not_each_others_runner_up():
 def test_no_lock_in_the_first_minutes_after_a_start():
     # A phone on a kitchen counter against the foyer wall was locked into the
     # foyer by the wandering first fixes after a restart.
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     warm = {"tuning": {"zone_lock_warmup_secs": 120.0}}
     for t in (0.0, 10.0, 20.0, 30.0, 60.0, 110.0):
         assert _elect("e", 90, t, layout=warm) == ("Kitchen", False)
@@ -2800,25 +2800,25 @@ def test_a_habit_tips_a_close_room_switch_but_a_clear_one_needs_nothing():
                          "zone_switch_margin": 0.6, "zone_switch_secs": 5.0, "habit_margin_gain": 0.3}}
 
     def run(entity, x_end):
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
         zone = None
         for i in range(30):
             x = 50.0 if i < 5 else x_end
             instant = "Kitchen" if x < 100 else "Dining"
-            zone = sextant._elect_zone(entity, "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=10.0), _two_rooms(), 100.0,
+            zone = sextant._elect_zone(sextant._engine, entity, "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=10.0), _two_rooms(), 100.0,
                                        layout, now=base + i * 2.0)[0]
         return zone
 
-    sextant._habits.clear()
+    sextant._engine.habits.clear()
     assert run("p", 103.0) == "Kitchen"                      # a close call, no routine: the incumbent holds
     for i in range(80):                                      # this hour is usually spent in the Dining room
-        habits.learn(sextant._habits, "p", sextant._habit_zone("F", "Dining"), base + 30 * (i + 1), base + 30 * i, sextant._local_tz)
+        habits.learn(sextant._engine.habits, "p", sextant._habit_zone("F", "Dining"), base + 30 * (i + 1), base + 30 * i, sextant._local_tz)
     assert run("p", 103.0) == "Dining"
-    sextant._habits.clear()
+    sextant._engine.habits.clear()
     for i in range(80):
-        habits.learn(sextant._habits, "p", sextant._habit_zone("F", "Kitchen"), base + 30 * (i + 1), base + 30 * i, sextant._local_tz)
+        habits.learn(sextant._engine.habits, "p", sextant._habit_zone("F", "Kitchen"), base + 30 * (i + 1), base + 30 * i, sextant._local_tz)
     assert run("p", 140.0) == "Dining"                       # clear evidence beats the routine
-    sextant._habits.clear()
+    sextant._engine.habits.clear()
 
 
 def test_a_habit_never_makes_a_unanimous_challenger_unable_to_win():
@@ -2826,15 +2826,15 @@ def test_a_habit_never_makes_a_unanimous_challenger_unable_to_win():
     base = 1_800_000_000.0
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 600.0,
                          "zone_switch_margin": 0.8, "zone_switch_secs": 5.0, "habit_margin_gain": 0.3}}
-    sextant._zone_state.clear(); sextant._habits.clear()
+    sextant._engine.zone_state.clear(); sextant._engine.habits.clear()
     for i in range(80):
-        habits.learn(sextant._habits, "p", sextant._habit_zone("F", "Kitchen"), base + 30 * (i + 1), base + 30 * i, sextant._local_tz)
+        habits.learn(sextant._engine.habits, "p", sextant._habit_zone("F", "Kitchen"), base + 30 * (i + 1), base + 30 * i, sextant._local_tz)
     zone = None
     for i in range(30):
         x = 50.0 if i < 5 else 300.0
-        zone = sextant._elect_zone("p", "F", "Kitchen" if x < 100 else "Dining", Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0),
+        zone = sextant._elect_zone(sextant._engine, "p", "F", "Kitchen" if x < 100 else "Dining", Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0),
                                    _two_rooms(), 100.0, layout, now=base + i * 2.0)[0]
-    sextant._habits.clear()
+    sextant._engine.habits.clear()
     assert zone == "Dining"
 
 
@@ -2851,7 +2851,7 @@ def test_a_stale_smoothed_lead_does_not_win_the_floor_when_this_cycles_scores_di
 
 def test_an_anchor_moves_the_room_at_once_even_through_a_lock():
     """On a proxy, the room is that proxy's room: no smoothing lag, dwell or lock."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0}}
 
     def elect(x, t, anchored=False, hold=False, tuning=None, filtered=None):
@@ -2860,7 +2860,7 @@ def test_an_anchor_moves_the_room_at_once_even_through_a_lock():
         instant = "Kitchen" if fx < 100 else "Hall" if fx < 400 else "Office"
         lay = {"tuning": {**layout["tuning"], **(tuning or {})}}
         kf = None if anchored else _kf(fx, 50.0, sigma_px=5.0)
-        return sextant._elect_zone("e", "F", instant, Point(fx, 50.0), kf, _three_rooms(), 100.0, lay,
+        return sextant._elect_zone(sextant._engine, "e", "F", instant, Point(fx, 50.0), kf, _three_rooms(), 100.0, lay,
                                    now=t, hold=hold, anchor_point=Point(x, 50.0) if anchored else None)
 
     for t in range(0, 60, 5):
@@ -2879,11 +2879,11 @@ def test_a_fix_and_the_nearest_proxy_agreeing_move_the_room_without_waiting_out_
              ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
 
     def run(x, near_x, hold=False, **tuning):
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
         lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_clear_secs": 0.0, **tuning}}
 
         def elect(px, t, near=None, hold=False):
-            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=250.0),
+            return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=250.0),
                                        rooms, 100.0, lay, now=float(t), hold=hold,
                                        near_point=None if near is None else Point(near, 200.0))
         for t in range(0, 65, 5):
@@ -2910,11 +2910,11 @@ def test_a_thing_that_just_arrived_is_not_held_on_its_floor():
 def test_time_away_before_an_unlock_counts_toward_a_lead_that_comes_later():
     rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
              ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_clear_secs": 0.0, "zone_switch_secs": 20.0, "zone_prob_smoothing": 0.7}}
 
     def elect(px, t):
-        return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
+        return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
                                    rooms, 100.0, lay, now=float(t))
     for t in range(0, 65, 5):
         elect(200, t)
@@ -2933,11 +2933,11 @@ def test_a_fix_clearly_in_another_room_moves_the_room_without_waiting_out_the_lo
              ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
 
     def run(x, hold=False, **tuning):
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
         lay = {"tuning": {"zone_lock_warmup_secs": 0.0, **tuning}}
 
         def elect(px, t, hold=False):
-            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
+            return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
                                        rooms, 100.0, lay, now=float(t), hold=hold)
         for t in range(0, 65, 5):
             assert elect(200, t)[0] == "Kitchen"
@@ -2950,13 +2950,13 @@ def test_a_fix_clearly_in_another_room_moves_the_room_without_waiting_out_the_lo
     assert run(600, hold=True)[-1][0] == "Kitchen"                               # a floor challenge holds the room
     assert run(900, zone_clear_inset_m=0)[-1][0] == "Kitchen"                    # past the Den's far wall: in no room, so not clearly in one
     # A switch by another path ends the timer: one clear fix afterwards is a first sighting, not the end of the old wait.
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_switch_secs": 600}}
     rooms3 = rooms + [("Hall", Polygon([(0, 400), (800, 400), (800, 800), (0, 800)]), 5.0, False)]
 
     def at(x, y, t, anchor=None):
         zone = "Hall" if y > 400 else "Kitchen" if x < 400 else "Den"
-        return sextant._elect_zone("e", "F", zone, Point(x, y), None if anchor else _kf(x, y, sigma_px=5.0), rooms3, 100.0, lay,
+        return sextant._elect_zone(sextant._engine, "e", "F", zone, Point(x, y), None if anchor else _kf(x, y, sigma_px=5.0), rooms3, 100.0, lay,
                                    now=float(t), anchor_point=Point(*anchor) if anchor else None)[0]
     for t in range(0, 30, 5):
         at(200, 200, t)
@@ -3068,12 +3068,12 @@ def test_cross_floor_shadow_borrows_the_floor_below():
 def test_a_room_with_its_door_shut_is_never_entered_but_its_occupant_stays():
     """01:04: Socks read through the wall into Eilee's Room, whose door had been
     shut since 22:22. A closed room holds what is in it and takes nothing new."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
 
     def elect(entity, x, t, closed):
         instant = "Kitchen" if x < 100 else "Hall"
-        return sextant._elect_zone(entity, "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0,
+        return sextant._elect_zone(sextant._engine, entity, "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0,
                                    layout, now=t, closed=closed)[0]
 
     assert elect("cat", 50, 0.0, set()) == "Kitchen"
@@ -3099,10 +3099,10 @@ def test_closed_rooms_wait_out_the_entry_grace():
     polys.doors = {"Hall": "binary_sensor.eilee_door", "Office": "binary_sensor.office_door", "Kitchen": "binary_sensor.gone"}
     def at(state, changed, now):
         states["binary_sensor.eilee_door"] = NS(state=state, last_changed=datetime.fromtimestamp(changed, timezone.utc))
-        return "Hall" in sextant._closed_rooms(hass, polys, {}, now)
-    sextant._door_seen.clear()
+        return "Hall" in sextant._closed_rooms(sextant._engine, hass, polys, {}, now)
+    sextant._engine.door_seen.clear()
     assert at("off", 1000.0, 1061.0)                      # closed when Sextant starts: closed at once
-    sextant._door_seen.clear()
+    sextant._engine.door_seen.clear()
     assert not at("on", 900.0, 990.0)
     assert not at("off", 1000.0, 1061.0)                  # seen open, then shut: the grace runs
     assert not at("off", 1000.0, 1179.0)
@@ -3110,12 +3110,12 @@ def test_closed_rooms_wait_out_the_entry_grace():
     assert not at("off", 2000.0, 2010.0)                  # opened and shut between cycles: a real close
     assert at("unavailable", 2100.0, 2100.0) is False
     assert at("off", 2110.0, 2111.0)                      # back from unavailable: closed at once
-    sextant._door_seen.clear()
+    sextant._engine.door_seen.clear()
     assert not at("open", 3000.0, 3001.0)
     assert not at("closing", 3002.0, 3003.0)
     assert not at("closed", 3010.0, 3011.0)               # a cover seen closing: a real close
-    sextant._door_seen.clear()
-    assert sextant._closed_rooms(hass, _three_rooms(), {}, 99999.0) == set()   # no doors known
+    sextant._engine.door_seen.clear()
+    assert sextant._closed_rooms(sextant._engine, hass, _three_rooms(), {}, 99999.0) == set()   # no doors known
 
 
 def test_a_phone_may_follow_its_owners_watch_into_a_closed_room(monkeypatch):
@@ -3132,9 +3132,9 @@ def test_a_phone_may_follow_its_owners_watch_into_a_closed_room(monkeypatch):
               "thing_classes": {"phone": "phone", "watch": "watch", "bag": "tag", "cat_tag": "cat", "cat_tag2": "cat",
                                 "other": "phone"},
               "thing_charging_entity": {"watch": "sensor.watch_battery_state"}}
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     for ent, zone in (("watch", "Bedroom"), ("bag", "Closet"), ("cat_tag2", "Bedroom"), ("other", "Office")):
-        sextant._zone_state[ent] = {**sextant._new_zone_state("2F", 0.0), "zone": zone, "probs_at": 100.0}
+        sextant._engine.zone_state[ent] = {**sextant._new_zone_state("2F", 0.0), "zone": zone, "probs_at": 100.0}
 
     def rooms(ent="phone", floor="2F", now=110.0):
         return sextant._companion_rooms(sextant._engine, hass, layout, ent, floor, now)
@@ -3156,48 +3156,48 @@ def test_a_phone_may_follow_its_owners_watch_into_a_closed_room(monkeypatch):
     sextant._engine.outside_state["watch"] = {"outside": True}
     assert rooms() == set()                              # a watch out in the garden vouches for no room
     sextant._engine.outside_state.pop("watch")
-    sextant._zone_state["watch"]["entering"] = True
+    sextant._engine.zone_state["watch"]["entering"] = True
     assert rooms() == set()                              # a watch just up the stairs has no room yet
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
 
 
 def test_an_open_room_challenges_when_a_shut_one_has_more_evidence(monkeypatch):
     """Codex review: 55% in a shut room, 45% in an open one, 0% where the thing was."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
-    sextant._elect_zone("c", "F", "Kitchen", Point(50, 50), None, _three_rooms(), 100.0, layout, now=0.0)
+    sextant._elect_zone(sextant._engine, "c", "F", "Kitchen", Point(50, 50), None, _three_rooms(), 100.0, layout, now=0.0)
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Office": 0.55, "Hall": 0.45})
-    got = [sextant._elect_zone("c", "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout, now=t,
+    got = [sextant._elect_zone(sextant._engine, "c", "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout, now=t,
                                closed={"Office"})[0] for t in (1.0, 200.0)]
     assert got == ["Kitchen", "Hall"]
 
 
 def test_after_a_floor_change_a_shut_room_is_not_the_first_pick(monkeypatch):
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
-    sextant._elect_zone("c", "G", "Kitchen", Point(50, 50), None, _three_rooms(), 100.0, layout, now=0.0)
+    sextant._elect_zone(sextant._engine, "c", "G", "Kitchen", Point(50, 50), None, _three_rooms(), 100.0, layout, now=0.0)
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Office": 0.7, "Hall": 0.3})
-    assert sextant._elect_zone("c", "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout, now=5.0,
+    assert sextant._elect_zone(sextant._engine, "c", "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout, now=5.0,
                                closed={"Office"})[0] == "Hall"
 
 
 def test_the_caller_says_when_the_floor_changed(monkeypatch):
     """Codex review: the live path drops the old floor's state before electing, so it passes new_floor."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Office": 0.7, "Hall": 0.3})
-    elect = lambda e, **kw: sextant._elect_zone(e, "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout,
+    elect = lambda e, **kw: sextant._elect_zone(sextant._engine, e, "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout,
                                                 now=5.0, closed={"Office"}, **kw)[0]
     assert elect("stairs", new_floor=True) == "Hall"
     assert elect("restart") == "Office"
 
 
 def test_after_a_floor_change_only_shut_rooms_leave_the_room_unknown(monkeypatch):
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
     shares = {"Office": 1.0}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(shares))
-    elect = lambda t, **kw: sextant._elect_zone("c", "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout,
+    elect = lambda t, **kw: sextant._elect_zone(sextant._engine, "c", "F", "Office", Point(450, 50), None, _three_rooms(), 100.0, layout,
                                                 now=t, closed={"Office"}, **kw)[0]
     assert elect(0.0, new_floor=True) == "unknown"
     assert elect(5.0) == "unknown"          # still filtered on the next cycle
@@ -3206,11 +3206,11 @@ def test_after_a_floor_change_only_shut_rooms_leave_the_room_unknown(monkeypatch
 
 
 def test_the_floor_arrival_guard_outlives_a_cycle_without_evidence(monkeypatch):
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
     shares = {}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(shares))
-    elect = lambda t, **kw: sextant._elect_zone("c", "F", "unknown", Point(450, 50), None, _three_rooms(), 100.0, layout,
+    elect = lambda t, **kw: sextant._elect_zone(sextant._engine, "c", "F", "unknown", Point(450, 50), None, _three_rooms(), 100.0, layout,
                                                 now=t, closed={"Office"}, **kw)[0]
     assert elect(0.0, new_floor=True) == "unknown"
     shares.update(Office=1.0)
@@ -3219,14 +3219,14 @@ def test_the_floor_arrival_guard_outlives_a_cycle_without_evidence(monkeypatch):
 
 def _shut_room_walk(monkeypatch, plan, layout=None):
     """Elect a thing through ``plan``: (time, membership, closed rooms) per cycle; returns the rooms."""
-    sextant._zone_state.clear()
-    sextant._shut_in.clear()
-    sextant._away_since.clear()
+    sextant._engine.zone_state.clear()
+    sextant._engine.shut_in.clear()
+    sextant._engine.away_since.clear()
     layout = layout or {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     out = []
     for t, shares, closed in plan:
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
-        out.append(sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
+        out.append(sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
                                        now=t, closed=closed)[0])
     return out
 
@@ -3255,12 +3255,12 @@ def test_a_thing_shut_in_that_stayed_away_is_shut_out_like_any_other(monkeypatch
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, office, {"Hall"}), (310.0, office, {"Hall"}),
                                         (915.0, hall, {"Hall"}), (1000.0, hall, {"Hall"})])   # no reading between: the clock runs from 310
     assert got[2] == "Office" and "Hall" not in got[3:]   # away DOOR_BACK_S: no way back in
-    assert "meg" not in sextant._shut_in
-    sextant._shut_in["meg"] = ("Up", "Hall", 0.0)                       # shut in on another floor, long away
-    sextant._away_since["meg"] = 0.0
-    sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, {"tuning": {}}, now=2000.0, closed=set())
-    assert "meg" not in sextant._shut_in
-    sextant._zone_state.clear(), sextant._away_since.clear()
+    assert "meg" not in sextant._engine.shut_in
+    sextant._engine.shut_in["meg"] = ("Up", "Hall", 0.0)                       # shut in on another floor, long away
+    sextant._engine.away_since["meg"] = 0.0
+    sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, {"tuning": {}}, now=2000.0, closed=set())
+    assert "meg" not in sextant._engine.shut_in
+    sextant._engine.zone_state.clear(), sextant._engine.away_since.clear()
 
 
 def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch):
@@ -3277,8 +3277,8 @@ def test_a_thing_shut_in_leaves_when_the_room_outside_keeps_changing(monkeypatch
 def _cat_shut_in_walking(monkeypatch, activity, tuning=None):
     """A cat shut in the Hall at t=10 whose fix is in the Office, back in the Hall one cycle in
     every 25 (so door_leave_secs never runs out); its collar says ``activity`` throughout."""
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear(), sextant._let_out.clear()
-    sextant._door_out.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear(), sextant._engine.let_out.clear()
+    sextant._engine.door_out.clear()
     monkeypatch.setitem(sextant._engine.tag_activity, "socks", activity)
     layout = {"thing_classes": {"socks": "cat"},
               "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0, **(tuning or {})}}
@@ -3287,7 +3287,7 @@ def _cat_shut_in_walking(monkeypatch, activity, tuning=None):
         t = 10.0 * i
         here = "Hall" if i < 2 or i % 25 == 0 else "Office"
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, z=here: {z: 1.0})
-        out.append((t, sextant._elect_zone("socks", "F", here, Point(250, 50), None, _three_rooms(), 100.0, layout,
+        out.append((t, sextant._elect_zone(sextant._engine, "socks", "F", here, Point(250, 50), None, _three_rooms(), 100.0, layout,
                                            now=t, closed={"Hall"} if i else set())[0]))
     sextant._engine.tag_activity.pop("socks", None)
     return out
@@ -3301,65 +3301,65 @@ def test_a_cat_shut_in_that_walks_about_outside_its_room_is_let_out(monkeypatch)
     door_leave_secs. A cat walking about is not shut in a room the evidence keeps leaving."""
     got = _cat_shut_in_walking(monkeypatch, "shake")
     assert all(z == "Hall" for t, z in got if t < 600.0)              # not before door_pet_out_secs
-    assert "socks" not in sextant._shut_in
+    assert "socks" not in sextant._engine.shut_in
     assert all(z == "Office" for t, z in got if t >= 700.0 and t % 250.0)   # let out: the Office, except its Hall cycles
     # A still collar is a cat on Eilee's bed read through the floor: it stays shut in.
     assert all(z == "Hall" for _t, z in _cat_shut_in_walking(monkeypatch, "still"))
     assert all(z == "Hall" for _t, z in _cat_shut_in_walking(monkeypatch, None))    # no collar: no evidence
     assert all(z == "Hall" for _t, z in _cat_shut_in_walking(monkeypatch, "shake", {"door_pet_out_secs": 0.0}))   # 0 is off
     # Or read inside the room while another floor outvotes the room's floor by the floor margin.
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._let_out.clear(), sextant._door_out.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.let_out.clear(), sextant._engine.door_out.clear()
     monkeypatch.setitem(sextant._engine.floor_probability, "socks", {"F": 0.35, "G": 0.5})
     monkeypatch.setitem(sextant._engine.tag_activity, "socks", "shake")
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
     layout = {"thing_classes": {"socks": "cat"}, "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
     for i in range(70):
-        sextant._elect_zone("socks", "F", "Hall", Point(250, 50), None, _three_rooms(), 100.0, layout, now=10.0 * i, closed={"Hall"} if i else set())
-        assert ("socks" in sextant._shut_in) == (0 < i < 62)   # first counted on the cycle after the shutting
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._let_out.clear(), sextant._door_out.clear()
+        sextant._elect_zone(sextant._engine, "socks", "F", "Hall", Point(250, 50), None, _three_rooms(), 100.0, layout, now=10.0 * i, closed={"Hall"} if i else set())
+        assert ("socks" in sextant._engine.shut_in) == (0 < i < 62)   # first counted on the cycle after the shutting
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.let_out.clear(), sextant._engine.door_out.clear()
 
 
 def test_the_walking_pet_window_must_be_covered_and_belongs_to_one_shutting():
     """Codex review of PR 427: a window old enough is not a window covered, and a later unseen
     shutting has the same key as an earlier one."""
-    sextant._door_out.clear()
+    sextant._engine.door_out.clear()
     shut = ("F", "Hall", None)
-    out = lambda t, o=True, m=True, secs=600.0, key=shut: sextant._pet_door_out("socks", key, t, o, m, secs)
+    out = lambda t, o=True, m=True, secs=600.0, key=shut: sextant._pet_door_out(sextant._engine, "socks", key, t, o, m, secs)
     assert not out(0.0, False, False) and not out(10.0, False, False)
     assert not out(620.0)          # the readings stopped for ten minutes: one outside reading is not ten
     for t in range(630, 1220, 10):
         assert not out(float(t))   # covered again only from 620
     assert out(1220.0)
-    sextant._door_out.clear()
+    sextant._engine.door_out.clear()
     for t in range(0, 600, 10):    # 79% outside: not enough
         out(float(t), o=(t % 50 != 0))
     assert not out(600.0, o=False)
-    sextant._door_out.clear()
+    sextant._engine.door_out.clear()
     for t in range(0, 600, 10):    # outside throughout, but the collar moved only before the window
         out(float(t), m=(t == 0))
     assert out(600.0, m=False)     # the move at 0 is still in the window [0, 600]
     assert not out(610.0, m=False)  # and gone from it now
-    assert not out(620.0, secs=0.0) and "socks" not in sextant._door_out   # 0 is off
-    sextant._door_out.clear()
+    assert not out(620.0, secs=0.0) and "socks" not in sextant._engine.door_out   # 0 is off
+    sextant._engine.door_out.clear()
 
 
 def test_a_pet_in_no_room_or_tied_floors_is_not_outside(monkeypatch):
     """Codex review of PR 427: a dot in no room ("unknown", a cat by an outside wall) and floors tied
     under a zero margin are no evidence the pet left; nor is a window kept from a shutting that ended."""
     for here, probs, tuning in (("unknown", {}, {}), ("Hall", {"F": 0.5, "G": 0.5}, {"floor_switch_margin": 0.0})):
-        sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._let_out.clear(), sextant._door_out.clear()
+        sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.let_out.clear(), sextant._engine.door_out.clear()
         monkeypatch.setitem(sextant._engine.floor_probability, "socks", probs)
         monkeypatch.setitem(sextant._engine.tag_activity, "socks", "shake")
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
         layout = {"thing_classes": {"socks": "cat"}, "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, **tuning}}
         for i in range(80):
-            sextant._elect_zone("socks", "F", here, Point(250, 50), None, _three_rooms(), 100.0, layout, now=10.0 * i,
+            sextant._elect_zone(sextant._engine, "socks", "F", here, Point(250, 50), None, _three_rooms(), 100.0, layout, now=10.0 * i,
                                 closed={"Hall"} if i else set())
-        assert "socks" in sextant._shut_in
-    sextant._shut_in.clear()   # the door opened: its window goes with it
-    sextant._elect_zone("socks", "F", "Hall", Point(250, 50), None, _three_rooms(), 100.0, layout, now=900.0, closed=set())
-    assert "socks" not in sextant._door_out
-    sextant._zone_state.clear(), sextant._door_out.clear()
+        assert "socks" in sextant._engine.shut_in
+    sextant._engine.shut_in.clear()   # the door opened: its window goes with it
+    sextant._elect_zone(sextant._engine, "socks", "F", "Hall", Point(250, 50), None, _three_rooms(), 100.0, layout, now=900.0, closed=set())
+    assert "socks" not in sextant._engine.door_out
+    sextant._engine.zone_state.clear(), sextant._engine.door_out.clear()
 
 
 def _phone_shut_in_watch_out(monkeypatch, worn=True, read_age=0.0, phone_x=200.0, watch_x=220.0, speed=50.0,
@@ -3368,9 +3368,9 @@ def _phone_shut_in_watch_out(monkeypatch, worn=True, read_age=0.0, phone_x=200.0
     ``watch_x``, scale 100 px/m; the phone's filter says ``speed`` px/s. The person stage read the watch
     ``worn`` ``read_age`` s before each cycle. The door's shutting is unseen. Returns the phone's rooms [(t, room)]."""
     import numpy as np
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear(), sextant._let_out.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear(), sextant._engine.let_out.clear()
     worn_read = {}
-    monkeypatch.setattr(sextant, "_worn_read", worn_read)
+    monkeypatch.setattr(sextant._engine, "worn_read", worn_read)
     layout = {"thing_classes": {"dphone": "phone", "dwatch": "watch"},
               "thing_owners": {"dphone": "person.d", "dwatch": "person.d"},
               "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0,
@@ -3384,11 +3384,11 @@ def _phone_shut_in_watch_out(monkeypatch, worn=True, read_age=0.0, phone_x=200.0
             worn_read["dwatch"] = (worn, t - read_age)
         closed = {"Office"} if i else set()
         x = 450.0 if i == 0 else phone_x
-        watch = lambda: sextant._elect_zone("dwatch", "F", room(watch_x), Point(watch_x, 50), kf(watch_x, 50.0), _three_rooms(), 100.0,
+        watch = lambda: sextant._elect_zone(sextant._engine, "dwatch", "F", room(watch_x), Point(watch_x, 50), kf(watch_x, 50.0), _three_rooms(), 100.0,
                                             layout, now=t, closed=closed)
         if not phone_first:
             watch()
-        out.append((t, sextant._elect_zone("dphone", "F", room(x), Point(x, 50), kf(x, speed), _three_rooms(), 100.0, layout,
+        out.append((t, sextant._elect_zone(sextant._engine, "dphone", "F", room(x), Point(x, 50), kf(x, speed), _three_rooms(), 100.0, layout,
                                            now=t, closed=closed)[0]))
         if phone_first:
             watch()
@@ -3405,7 +3405,7 @@ def test_a_phone_shut_in_a_room_its_worn_watch_walked_out_of_beside_it_is_let_ou
     got = _phone_shut_in_watch_out(monkeypatch)
     # Shut in from the second cycle (10 s), beside the watch from the third: let out 30 s later, into the Hall at once.
     assert [z for _t, z in got[:5]] == ["Office"] * 5 and all(z == "Hall" for t, z in got if t >= 50.0)
-    assert "dphone" not in sextant._shut_in and ("F", "Office", None) == sextant._let_out.get("dphone")
+    assert "dphone" not in sextant._engine.shut_in and ("F", "Office", None) == sextant._engine.let_out.get("dphone")
     # At the default 15 s cycle, with its overhead, whichever of the two is placed first.
     for first in (False, True):
         got = _phone_shut_in_watch_out(monkeypatch, step=15.1, phone_first=first)
@@ -3423,7 +3423,7 @@ def test_a_phone_shut_in_a_room_its_worn_watch_walked_out_of_beside_it_is_let_ou
     # Apart by more than together_m: not beside it. together_m 0 is off.
     assert all(z == "Office" for _t, z in _phone_shut_in_watch_out(monkeypatch, watch_x=20.0, tuning={"together_m": 1.0}))
     assert all(z == "Office" for _t, z in _phone_shut_in_watch_out(monkeypatch, tuning={"together_m": 0.0}))
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._let_out.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.let_out.clear()
 
 
 def test_a_thing_shut_in_leaves_when_the_room_outside_alternates_with_a_far_one(monkeypatch):
@@ -3443,13 +3443,13 @@ def test_a_thing_shut_in_leaves_when_the_room_outside_alternates_with_a_far_one(
 
 def test_a_shut_in_lead_does_not_carry_into_a_room_shut_unseen(monkeypatch):
     """Codex review: Kitchen led 299 s, then an unseen-shut Office took the lead; it must earn its own."""
-    sextant._zone_state.clear()
-    sextant._shut_in.clear()
+    sextant._engine.zone_state.clear()
+    sextant._engine.shut_in.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     got = []
     for t, shares in [(0.0, {"Hall": 1.0}), (10.0, {"Kitchen": 1.0}), (305.0, {"Office": 1.0}), (310.0, {"Office": 1.0})]:
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
-        got.append(sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout, now=t,
+        got.append(sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout, now=t,
                                        closed={"Hall", "Office"}, doors_shut={"Hall": 1.0, "Office": False})[0])
     assert got == ["Hall"] * 4
 
@@ -3474,15 +3474,15 @@ def test_a_thing_outside_stays_out_and_the_door_opening_forgets_who_was_in(monke
     got = _shut_room_walk(monkeypatch, [(0.0, hall, {"Hall"}), (10.0, hall, set()), (20.0, office, set()),
                                         (60.0, office, set()), (70.0, hall, {"Hall"})])
     assert got == ["Hall", "Hall", "Hall", "Office", "Office"]   # let out while open: kept out once shut
-    assert "meg" not in sextant._shut_in
+    assert "meg" not in sextant._engine.shut_in
 
 
 def test_being_shut_in_outlives_a_floor_blip(monkeypatch):
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
     _shut_room_walk(monkeypatch, [(0.0, hall, set()), (10.0, hall, {"Hall"})])
-    sextant._zone_state.pop("meg")   # the caller drops the election on a floor change
+    sextant._engine.zone_state.pop("meg")   # the caller drops the election on a floor change
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Office": 0.7, "Hall": 0.3})
-    got = sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
+    got = sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
                               {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}},
                               now=50.0, closed={"Hall"}, new_floor=True)[0]
     assert got == "Hall"
@@ -3490,13 +3490,13 @@ def test_being_shut_in_outlives_a_floor_blip(monkeypatch):
 
 def _door_cat(monkeypatch, plan):
     """Elect a cat through ``plan``: (time, membership, closed rooms, doors_shut) per cycle; returns the rooms."""
-    for table in (sextant._zone_state, sextant._shut_in, sextant._away_since, sextant._held_out):
+    for table in (sextant._engine.zone_state, sextant._engine.shut_in, sextant._engine.away_since, sextant._engine.held_out):
         table.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     out = []
     for t, shares, closed, shut in plan:
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
-        out.append(sextant._elect_zone("leela", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
+        out.append(sextant._elect_zone(sextant._engine, "leela", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
                                        now=t, closed=closed, doors_shut=shut)[0])
     return out
 
@@ -3510,7 +3510,7 @@ def test_a_thing_held_at_a_shut_door_gets_no_entry_grace(monkeypatch):
     plan += [(140.0, hall, set(), {}), (148.0, hall, set(), {"Hall": 147.0}), (160.0, hall, set(), {"Hall": 147.0}),
              (200.0, hall, set(), {"Hall": 147.0}), (400.0, hall, {"Hall"}, {"Hall": 147.0})]   # shut again at 147
     assert "Hall" not in _door_cat(monkeypatch, plan)
-    sextant._held_out.clear()
+    sextant._engine.held_out.clear()
 
 
 def test_the_entry_grace_still_lets_in_one_that_walked_in(monkeypatch):
@@ -3521,18 +3521,18 @@ def test_the_entry_grace_still_lets_in_one_that_walked_in(monkeypatch):
     # Read inside the shut room only briefly (under DOOR_HELD_MIN_S): someone at the door who opens it.
     brief[10:13] = [(t, hall, {"Hall"}, {"Hall": 5.0}) for t in (100, 110, 120)]
     assert _door_cat(monkeypatch, brief)[-1] == "Hall"
-    sextant._held_out.clear()
+    sextant._engine.held_out.clear()
 
 
 
 def _phone_by_shut_hall(monkeypatch, layout, shut_at=lambda t: 5.0, x_at=lambda t: 250):
     """A phone published in the Office, then read (or not) in the Hall behind its shut door for 610 s."""
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
     got = []
     for t in [0.0] + [10.0 * i for i in range(1, 62)]:
         x = 450 if t == 0.0 else x_at(t)
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, x=x: {"Office" if x >= 400 else "Hall": 1.0})
-        got.append(sextant._elect_zone("meg", "F", None, Point(x, 50), None, _three_rooms(), 100.0, layout, now=t,
+        got.append(sextant._elect_zone(sextant._engine, "meg", "F", None, Point(x, 50), None, _three_rooms(), 100.0, layout, now=t,
                                        closed={"Hall"} if t else set(), doors_shut={"Hall": shut_at(t)} if t else {})[0])
     return got
 
@@ -3551,29 +3551,29 @@ def test_a_phone_long_inside_a_shut_room_is_let_in(monkeypatch):
     off = {**phone, "tuning": {**phone["tuning"], "door_let_in_secs": 0.0}}
     assert set(_phone_by_shut_hall(monkeypatch, off)) == {"Office"}
     # Not back into a room this shutting already let it out of (Codex review), nor across a new shutting.
-    sextant._let_out["meg"] = ("F", "Hall", 5.0)
+    sextant._engine.let_out["meg"] = ("F", "Hall", 5.0)
     assert set(_phone_by_shut_hall(monkeypatch, phone)) == {"Office"}
-    sextant._let_out.clear()
+    sextant._engine.let_out.clear()
     assert set(_phone_by_shut_hall(monkeypatch, phone, shut_at=lambda t: 5.0 if t < 300 else 300.0)) == {"Office"}
     # Opened meanwhile, even with no new shutting time to show for it (one nobody saw): the clock starts over (Codex review).
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
     got = []
     for t in [0.0] + [10.0 * i for i in range(1, 62)]:
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, t=t: {"Office" if t in (0.0, 300.0) else "Hall": 1.0})
         shut = t and t != 300.0   # opened for a cycle at 300 while it stood outside
-        got.append(sextant._elect_zone("meg", "F", None, Point(450 if not shut else 250, 50), None, _three_rooms(), 100.0, phone,
+        got.append(sextant._elect_zone(sextant._engine, "meg", "F", None, Point(450 if not shut else 250, 50), None, _three_rooms(), 100.0, phone,
                                        now=t, closed={"Hall"} if shut else set(), doors_shut={"Hall": 5.0} if shut else {})[0])
     assert got == ["Office"] * 62   # the same shutting time either side: only the opening between tells
     # Just up from another floor with only the shut room's evidence: let in too, not "unknown" for good.
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
-    got = [sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, phone, now=10.0 * i,
+    got = [sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, phone, now=10.0 * i,
                                closed={"Hall"}, doors_shut={"Hall": 5.0}, new_floor=(i == 0))[0] for i in range(62)]
     assert got[0] == "unknown" and got[-1] == "Hall"
 
 def _elect_meg(monkeypatch, t, shares, **kw):
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: dict(shares))
-    return sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
+    return sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0,
                                {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}, now=t, **kw)[0]
 
 
@@ -3581,42 +3581,42 @@ def test_a_thing_shut_in_comes_back_inside_after_a_silence(monkeypatch):
     """David's phone, 2026-12-04 05:08: quiet 7 min by the bed behind the shut door, the stale prune
     forgot its room, and its first fix back (4 proxies, none in the room) put it outside for 37 min."""
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
     _elect_meg(monkeypatch, 0.0, hall, closed=set())
     _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": 5.0})
-    sextant._zone_state.pop("meg")   # the stale prune forgets the room, not the shutting
+    sextant._engine.zone_state.pop("meg")   # the stale prune forgets the room, not the shutting
     assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": 5.0}) == "Hall"
     assert _elect_meg(monkeypatch, 510.0, office, closed={"Hall"}, doors_shut={"Hall": 5.0}) == "Hall"   # leaves only on door_leave_secs
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
 
 
 def test_a_thing_shut_in_unseen_is_not_put_back_after_a_silence(monkeypatch):
     """A door found shut at start (False) cannot say whether it opened while the thing was quiet."""
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
     _elect_meg(monkeypatch, 0.0, hall, closed=set())
     _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": False})
-    sextant._zone_state.pop("meg")
+    sextant._engine.zone_state.pop("meg")
     assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": False}) == "Office"
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
 
 
 def test_a_thing_shut_in_is_not_put_back_after_the_door_shut_again(monkeypatch):
     hall, office = {"Hall": 1.0}, {"Office": 1.0}
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
     _elect_meg(monkeypatch, 0.0, hall, closed=set())
     _elect_meg(monkeypatch, 10.0, hall, closed={"Hall"}, doors_shut={"Hall": 5.0})
-    assert sextant._shut_in["meg"] == ("F", "Hall", 5.0)
-    sextant._zone_state.pop("meg")
+    assert sextant._engine.shut_in["meg"] == ("F", "Hall", 5.0)
+    sextant._engine.zone_state.pop("meg")
     # Opened and shut while it was quiet: it may have walked out, and the opening forgets the shutting.
     assert _elect_meg(monkeypatch, 500.0, office, closed={"Hall"}, doors_shut={"Hall": 400.0}) == "Office"
-    assert "meg" not in sextant._shut_in
+    assert "meg" not in sextant._engine.shut_in
     # Nor back from another floor with a trace of the room's evidence (the entering path).
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
-    sextant._shut_in["meg"] = ("F", "Hall", 5.0)
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
+    sextant._engine.shut_in["meg"] = ("F", "Hall", 5.0)
     got = _elect_meg(monkeypatch, 600.0, {"Office": 0.99, "Hall": 0.01}, closed={"Hall"}, doors_shut={"Hall": 400.0}, new_floor=True)
     assert got == "Office"
-    sextant._zone_state.clear(), sextant._shut_in.clear(), sextant._away_since.clear()
+    sextant._engine.zone_state.clear(), sextant._engine.shut_in.clear(), sextant._engine.away_since.clear()
 
 
 def test_the_stale_prune_keeps_a_thing_shut_in(monkeypatch):
@@ -3630,23 +3630,23 @@ def test_the_stale_prune_keeps_a_thing_shut_in(monkeypatch):
     monkeypatch.setattr(sextant._engine, "last_floor", {})
     for zone, kept in (("Hall", True), ("Office", False)):   # quiet inside: kept; already placed outside: not
         monkeypatch.setattr(sextant, "apitricords", [{"ent": "meg", "updated": 0.0}])
-        sextant._shut_in["meg"] = ("F", "Hall", 5.0)
-        sextant._zone_state["meg"] = {**sextant._new_zone_state("F", 0.0), "zone": zone}
+        sextant._engine.shut_in["meg"] = ("F", "Hall", 5.0)
+        sextant._engine.zone_state["meg"] = {**sextant._new_zone_state("F", 0.0), "zone": zone}
         sextant._engine.last_floor["meg"] = "F"
         asyncio.run(sextant.prune_stale_positions(sextant._engine, object()))
-        assert "meg" not in sextant._zone_state and (sextant._shut_in.pop("meg", None) is not None) == kept
+        assert "meg" not in sextant._engine.zone_state and (sextant._engine.shut_in.pop("meg", None) is not None) == kept
 
 
 def test_being_shut_in_starts_when_the_door_shuts_not_after_the_entry_grace(monkeypatch):
     """Codex review: a blip in the 3 minutes before the room counts as closed must not let a thing out."""
-    sextant._zone_state.clear()
-    sextant._shut_in.clear()
+    sextant._engine.zone_state.clear()
+    sextant._engine.shut_in.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     got = []
     for t, shares, closed in [(0.0, {"Hall": 1.0}, set()), (10.0, {"Office": 1.0}, set()), (100.0, {"Office": 1.0}, set()),
                               (190.0, {"Hall": 1.0}, {"Hall"})]:
         monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
-        got.append(sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
+        got.append(sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
                                        now=t, closed=closed, doors_shut={"Hall"} if t else set())[0])
     assert got == ["Hall"] * 4
 
@@ -3656,15 +3656,15 @@ def test_a_room_shut_unseen_lets_a_thing_in_on_a_long_clear_lead(monkeypatch):
     minutes of clear readings put him back in. A shutting seen live keeps him out."""
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     for seen, want in ((False, ["Office", "Office", "Office", "Hall"]), (True, ["Office"] * 4)):
-        sextant._zone_state.clear()
-        sextant._shut_in.clear()
+        sextant._engine.zone_state.clear()
+        sextant._engine.shut_in.clear()
         got = []
         for t, shares in [(0.0, {"Office": 1.0}), (10.0, {"Hall": 1.0}), (309.0, {"Hall": 1.0}), (310.0, {"Hall": 1.0})]:
             monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples, s=shares: dict(s))
-            got.append(sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
+            got.append(sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,
                                            now=t, closed={"Hall"}, doors_shut={"Hall": seen})[0])
         assert got == want, seen
-    assert sextant._shut_in.get("meg") is None
+    assert sextant._engine.shut_in.get("meg") is None
 
 
 def test_doors_shut_says_whether_the_shutting_was_seen():
@@ -3675,24 +3675,24 @@ def test_doors_shut_says_whether_the_shutting_was_seen():
     hass = NS(states=NS(get=states.get))
     polys = sextant._FloorZones(_three_rooms())
     polys.doors = {"Hall": "binary_sensor.a", "Office": "binary_sensor.b"}
-    sextant._door_seen.clear()
-    sextant._closed_rooms(hass, polys, {}, 1001.0)
-    assert sextant._doors_shut(hass, polys) == {"Hall": False}   # closed at start: unseen
+    sextant._engine.door_seen.clear()
+    sextant._closed_rooms(sextant._engine, hass, polys, {}, 1001.0)
+    assert sextant._doors_shut(sextant._engine, hass, polys) == {"Hall": False}   # closed at start: unseen
     states["binary_sensor.a"] = NS(state="on", last_changed=datetime.fromtimestamp(1100.0, timezone.utc))
-    sextant._closed_rooms(hass, polys, {}, 1101.0)
+    sextant._closed_rooms(sextant._engine, hass, polys, {}, 1101.0)
     states["binary_sensor.a"] = NS(state="off", last_changed=datetime.fromtimestamp(1200.0, timezone.utc))
-    sextant._closed_rooms(hass, polys, {}, 1201.0)
-    assert sextant._doors_shut(hass, polys) == {"Hall": 1200.0}   # seen: when it shut
-    sextant._door_seen.clear()
+    sextant._closed_rooms(sextant._engine, hass, polys, {}, 1201.0)
+    assert sextant._doors_shut(sextant._engine, hass, polys) == {"Hall": 1200.0}   # seen: when it shut
+    sextant._engine.door_seen.clear()
 
 
 def test_arriving_on_a_floor_into_a_room_shut_unseen_waits_out_the_long_lead(monkeypatch):
     """Codex review: only an unseen-shut room has evidence after a floor change."""
-    sextant._zone_state.clear()
-    sextant._shut_in.clear()
+    sextant._engine.zone_state.clear()
+    sextant._engine.shut_in.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
-    got = [sextant._elect_zone("meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout, now=t,
+    got = [sextant._elect_zone(sextant._engine, "meg", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout, now=t,
                                closed={"Hall"}, doors_shut={"Hall": seen}, new_floor=(t == 0.0))[0]
            for t, seen in ((0.0, False), (150.0, False), (300.0, False), (301.0, True))]
     assert got == ["unknown", "unknown", "Hall", "Hall"]
@@ -3726,23 +3726,23 @@ def test_a_thing_on_its_way_out_as_the_door_shut_is_let_out():
     """David's phone, 2026-11-29 05:23: the door shut behind him and the floor below led every
     cycle from 10 s after. Things that stayed inside saw the other floor lead 23 s at most."""
     def cycles(shut_at, behind_from, until, step=6.0, behind_until=None):
-        sextant._shut_in.clear(), sextant._let_out.clear(), sextant._behind_since.clear()
-        sextant._shut_in["p"] = ("Second", "Master", shut_at)
-        sextant._zone_state["p"] = {"zone": "Master"}
+        sextant._engine.shut_in.clear(), sextant._engine.let_out.clear(), sextant._engine.behind_since.clear()
+        sextant._engine.shut_in["p"] = ("Second", "Master", shut_at)
+        sextant._engine.zone_state["p"] = {"zone": "Master"}
         t = shut_at - 12.0
         while t <= until:
             behind = behind_from <= t <= (behind_until if behind_until is not None else until)
-            sextant._door_let_out("p", "Second", {"Second": 0.4, "Ground": 0.6 if behind else 0.2}, t)
+            sextant._door_let_out(sextant._engine, "p", "Second", {"Second": 0.4, "Ground": 0.6 if behind else 0.2}, t)
             t += step
-        return sextant._floor_held_by_door("p", "Second")
+        return sextant._floor_held_by_door(sextant._engine, "p", "Second")
     assert cycles(1000.0, 1010.0, 1046.0)                   # 36 s behind: still in
     assert not cycles(1000.0, 1010.0, 1058.0)               # 42 s: let out
-    assert sextant._let_out["p"] == ("Second", "Master", 1000.0)
+    assert sextant._engine.let_out["p"] == ("Second", "Master", 1000.0)
     assert cycles(1000.0, 976.0, 2000.0)                    # behind before the shutting: a cat on the bed
     assert cycles(1000.0, 1080.0, 2000.0)                   # began after DOOR_OUT_START_S: no
     assert cycles(1000.0, 1010.0, 1100.0, behind_until=1034.0)   # a 24 s run, then its floor led again
     assert cycles(1000.0, 1010.0, 1100.0) is False
-    for table in (sextant._shut_in, sextant._let_out, sextant._behind_since, sextant._zone_state):
+    for table in (sextant._engine.shut_in, sextant._engine.let_out, sextant._engine.behind_since, sextant._engine.zone_state):
         table.clear()
 
 
@@ -3751,19 +3751,19 @@ def test_the_same_shutting_does_not_shut_it_in_again_but_a_new_one_does(monkeypa
     cycles (Willow, 4 s) is a new shutting, judged afresh."""
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
-    for table in (sextant._shut_in, sextant._let_out, sextant._zone_state):
+    for table in (sextant._engine.shut_in, sextant._engine.let_out, sextant._engine.zone_state):
         table.clear()
-    elect = lambda t, at: sextant._elect_zone("p", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
+    elect = lambda t, at: sextant._elect_zone(sextant._engine, "p", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
                                               now=t, closed=set(), doors_shut={"Hall": at})
     elect(0.0, False)
     elect(10.0, 5.0)
-    assert sextant._shut_in["p"] == ("F", "Hall", 5.0)
-    sextant._let_out["p"] = sextant._shut_in.pop("p")
+    assert sextant._engine.shut_in["p"] == ("F", "Hall", 5.0)
+    sextant._engine.let_out["p"] = sextant._engine.shut_in.pop("p")
     elect(20.0, 5.0)
-    assert "p" not in sextant._shut_in
+    assert "p" not in sextant._engine.shut_in
     elect(30.0, 25.0)
-    assert sextant._shut_in["p"] == ("F", "Hall", 25.0)
-    for table in (sextant._shut_in, sextant._let_out, sextant._zone_state):
+    assert sextant._engine.shut_in["p"] == ("F", "Hall", 25.0)
+    for table in (sextant._engine.shut_in, sextant._engine.let_out, sextant._engine.zone_state):
         table.clear()
 
 
@@ -3772,7 +3772,7 @@ def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(mon
     proxy for five minutes, published in the bedroom all the while (a false shut-in alert)."""
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
     monkeypatch.setattr(sextant, "_zone_membership", lambda polys, samples: {"Hall": 1.0})
-    tables = (sextant._shut_in, sextant._let_out, sextant._zone_state)
+    tables = (sextant._engine.shut_in, sextant._engine.let_out, sextant._engine.zone_state)
 
     def walk(anchor_at, letting_go=False):
         for table in tables:
@@ -3780,14 +3780,14 @@ def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(mon
         sextant._engine.anchor_state.pop("w", None)
         if letting_go:
             sextant._engine.anchor_state["w"] = {"away_since": anchor_at - 5.0}
-        elect = lambda t, **kw: sextant._elect_zone("w", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
+        elect = lambda t, **kw: sextant._elect_zone(sextant._engine, "w", "F", None, Point(250, 50), None, _three_rooms(), 100.0, layout,  # noqa: E731
                                                     now=t, closed=set(), doors_shut={"Hall": 5.0}, **kw)[0]
         elect(0.0)
-        assert elect(10.0) == "Hall" and "w" in sextant._shut_in
+        assert elect(10.0) == "Hall" and "w" in sextant._engine.shut_in
         return elect(anchor_at, anchor_point=Point(450, 50)), elect(anchor_at + 10.0)
 
     assert walk(60.0) == ("Office", "Office")        # inside door_settle_secs: let out, and not shut in again
-    assert sextant._let_out["w"] == ("F", "Hall", 5.0)
+    assert sextant._engine.let_out["w"] == ("F", "Hall", 5.0)
     assert walk(200.0) == ("Hall", "Hall")           # later, an outside proxy is a read through the wall
     assert walk(60.0, letting_go=True) == ("Hall", "Hall")   # the proxy no longer reads it close
     sextant._engine.anchor_state.pop("w", None)
@@ -3797,16 +3797,16 @@ def test_a_thing_on_a_proxy_outside_just_after_the_door_shut_was_not_shut_in(mon
 
 def test_the_floor_is_held_only_while_still_in_the_shut_room():
     """Codex review: one let out into the hall may take the stairs."""
-    sextant._shut_in.clear()
-    sextant._zone_state.clear()
-    sextant._shut_in["meg"] = ("Second", "Eilee")
-    sextant._zone_state["meg"] = {"zone": "Eilee"}
-    assert sextant._floor_held_by_door("meg", "Second")
-    assert not sextant._floor_held_by_door("meg", "Ground")
-    sextant._zone_state["meg"] = {"zone": "Hall"}
-    assert not sextant._floor_held_by_door("meg", "Second")
-    sextant._shut_in.clear()
-    sextant._zone_state.clear()
+    sextant._engine.shut_in.clear()
+    sextant._engine.zone_state.clear()
+    sextant._engine.shut_in["meg"] = ("Second", "Eilee")
+    sextant._engine.zone_state["meg"] = {"zone": "Eilee"}
+    assert sextant._floor_held_by_door(sextant._engine, "meg", "Second")
+    assert not sextant._floor_held_by_door(sextant._engine, "meg", "Ground")
+    sextant._engine.zone_state["meg"] = {"zone": "Hall"}
+    assert not sextant._floor_held_by_door(sextant._engine, "meg", "Second")
+    sextant._engine.shut_in.clear()
+    sextant._engine.zone_state.clear()
 
 
 def test_a_still_collar_keeps_its_room_until_another_leads_for_motion_hold_secs():
@@ -3814,12 +3814,12 @@ def test_a_still_collar_keeps_its_room_until_another_leads_for_motion_hold_secs(
     Kitchen for a minute; her collar's resting minor said she never moved. But
     the collar says still whenever it is not shaken hard, so she also walked to
     the Great Room 'still' and was held in the Sun Room for 20 min (2026-11-28)."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
 
     def elect(x, t, still):
         instant = "Kitchen" if x < 100 else "Hall"
-        return sextant._elect_zone("e", "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0,
+        return sextant._elect_zone(sextant._engine, "e", "F", instant, Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0), _three_rooms(), 100.0,
                                    layout, now=t, still=still)[0]
 
     assert elect(50, 0.0, False) == "Kitchen"
@@ -3984,27 +3984,27 @@ def test_the_still_hold_waits_for_the_walk_to_settle():
 
 
 def test_the_still_hold_drops_the_locks_unlock_clocks():
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
-    sextant._elect_zone("e", "F", "Kitchen", Point(50, 50.0), _kf(50, 50.0, sigma_px=5.0), _three_rooms(), 100.0, layout, now=0.0)
-    sextant._zone_state["e"].update(away_since=1.0, outvoted_since=1.0)
-    sextant._elect_zone("e", "F", "Hall", Point(250, 50.0), _kf(250, 50.0, sigma_px=5.0), _three_rooms(), 100.0, layout,
+    sextant._elect_zone(sextant._engine, "e", "F", "Kitchen", Point(50, 50.0), _kf(50, 50.0, sigma_px=5.0), _three_rooms(), 100.0, layout, now=0.0)
+    sextant._engine.zone_state["e"].update(away_since=1.0, outvoted_since=1.0)
+    sextant._elect_zone(sextant._engine, "e", "F", "Hall", Point(250, 50.0), _kf(250, 50.0, sigma_px=5.0), _three_rooms(), 100.0, layout,
                         now=2.0, still=True)
-    assert sextant._zone_state["e"]["away_since"] is None and sextant._zone_state["e"]["outvoted_since"] is None
+    assert sextant._engine.zone_state["e"]["away_since"] is None and sextant._engine.zone_state["e"]["outvoted_since"] is None
 
 
 def test_a_still_locked_room_stays_locked_and_its_still_lead_survives_the_next_motion():
     """The subzone guard needs the lock while still; and a lead held while still goes on when the
     collar says moving, not back to the unlock clocks the still hold kept at zero."""
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     layout = {"tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0}}
 
     def elect(x, t, still):
-        return sextant._elect_zone("e", "F", "Kitchen" if x < 100 else "Hall", Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0),
+        return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if x < 100 else "Hall", Point(x, 50.0), _kf(x, 50.0, sigma_px=5.0),
                                    _three_rooms(), 100.0, layout, now=t, still=still)[:2]
 
     elect(50, 0.0, False)
-    sextant._zone_state["e"]["locked"] = True
+    sextant._engine.zone_state["e"]["locked"] = True
     assert elect(60, 1.0, True) == ("Kitchen", True)
     for t in (2.0, 100.0, 170.0):          # in the Hall, inside the unlock margin, held by the still hold
         assert elect(150, t, True) == ("Kitchen", True)
@@ -4022,11 +4022,11 @@ def test_a_restart_is_not_a_new_shutting():
     polys = sextant._FloorZones(_three_rooms())
     polys.doors = {"Hall": "binary_sensor.a"}
     def restored():
-        sextant._door_seen.clear(), sextant._door_kept.clear()
-        sextant._door_seen["binary_sensor.a"] = ("off", 1000.0, True)
-        sextant._door_kept["binary_sensor.a"] = ["off", 1000.0, 5000.0 + sextant.DOOR_KEPT_WAIT_S, None]
+        sextant._engine.door_seen.clear(), sextant._engine.door_kept.clear()
+        sextant._engine.door_seen["binary_sensor.a"] = ("off", 1000.0, True)
+        sextant._engine.door_kept["binary_sensor.a"] = ["off", 1000.0, 5000.0 + sextant.DOOR_KEPT_WAIT_S, None]
     def read(now):
-        return sextant._closed_rooms(hass, polys, {}, now), sextant._doors_shut(hass, polys, now)
+        return sextant._closed_rooms(sextant._engine, hass, polys, {}, now), sextant._doors_shut(sextant._engine, hass, polys, now)
     restored()
     assert read(5001.0) == ({"Hall"}, {"Hall": 1000.0})               # no state yet
     states["binary_sensor.a"] = door("unavailable", 5002.0)
@@ -4046,7 +4046,7 @@ def test_a_restart_is_not_a_new_shutting():
     restored()
     states["binary_sensor.a"] = door("off", 1000.0)                   # a code reload: the state never changed
     assert read(5001.0) == ({"Hall"}, {"Hall": 1000.0})
-    sextant._door_seen.clear(), sextant._door_kept.clear()
+    sextant._engine.door_seen.clear(), sextant._engine.door_kept.clear()
 
 
 def test_a_put_down_thing_moves_only_on_an_unbroken_lead(monkeypatch):
@@ -4055,10 +4055,10 @@ def test_a_put_down_thing_moves_only_on_an_unbroken_lead(monkeypatch):
     rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
              ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
     lay = {"tuning": {"zone_lock_warmup_secs": 0.0}}
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
 
     def elect(px, t, unattended=True):
-        return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
+        return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), _kf(px, 200.0, sigma_px=5.0),
                                    rooms, 100.0, lay, now=float(t), unattended=unattended)[0]
     for t in range(0, 65, 5):
         assert elect(200, t) == "Kitchen"
@@ -4079,10 +4079,10 @@ def test_a_parked_thing_leaves_only_when_its_point_moves_well_away():
 
     def run_night(parks, **tuning):
         lay = {"tuning": {"zone_lock_warmup_secs": 0.0, **tuning}}
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
 
         def elect(px, t, sigma=5.0):
-            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
+            return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
                                        _kf(px, 200.0, sigma_px=sigma), rooms, 100.0, lay, now=float(t), parks=parks)
         assert all(elect(380, t)[0] == "Kitchen" for t in range(0, 60, 5))
         assert elect(380, 60)[1]                                          # locked (and parked) at the kitchen's edge
@@ -4113,10 +4113,10 @@ def test_a_tags_own_motion_ends_parking_and_its_stillness_keeps_it():
     lay = {"tuning": {"zone_lock_warmup_secs": 0.0}}
 
     def parked_bag():
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
 
         def elect(px, t, sigma=5.0, **tag):
-            return sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
+            return sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Foyer", Point(px, 200.0),
                                        _kf(px, 200.0, sigma_px=sigma), rooms, 100.0, lay, now=float(t), parks=True, **tag)
         for t in range(0, 65, 5):
             zone, locked, _speed = elect(300, t)
@@ -4183,9 +4183,9 @@ def test_park_move_m_zero_turns_the_motion_unpark_off_too():
     """Codex review of PR 435: a shake unlocked the room whatever park_move_m was."""
     rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False)]
     for park_m, locked in ((0.0, True), (3.0, False)):
-        sextant._zone_state.clear()
+        sextant._engine.zone_state.clear()
         lay = {"tuning": {"zone_lock_warmup_secs": 0.0, "park_move_m": park_m}}
-        elect = lambda t, **tag: sextant._elect_zone("e", "F", "Kitchen", Point(300, 200), _kf(300, 200, sigma_px=5.0), rooms, 100.0, lay,
+        elect = lambda t, **tag: sextant._elect_zone(sextant._engine, "e", "F", "Kitchen", Point(300, 200), _kf(300, 200, sigma_px=5.0), rooms, 100.0, lay,
                                                      now=float(t), parks=True, **tag)[1]
         assert [elect(t) for t in range(0, 65, 5)][-1]
         assert elect(65, slot="shake") is locked
@@ -4205,9 +4205,9 @@ def test_a_thing_is_unattended_with_no_person_on_its_floor():
     from types import SimpleNamespace as NS
     hass = NS(states=NS(get={}.get))
     layout = {"thing_classes": {"bag": "backpack", "phone": "phone", "cat": "cat", "case": "headphones"}}
-    sextant._zone_state.clear()
-    sextant._zone_state["phone"] = {**sextant._new_zone_state("2F", 0.0), "zone": "Bedroom", "probs_at": 100.0}
-    sextant._zone_state["cat"] = {**sextant._new_zone_state("1F", 0.0), "zone": "Kitchen", "probs_at": 100.0}
+    sextant._engine.zone_state.clear()
+    sextant._engine.zone_state["phone"] = {**sextant._new_zone_state("2F", 0.0), "zone": "Bedroom", "probs_at": 100.0}
+    sextant._engine.zone_state["cat"] = {**sextant._new_zone_state("1F", 0.0), "zone": "Kitchen", "probs_at": 100.0}
 
     def alone(ent="bag", floor="1F", now=110.0, **tuning):
         return sextant._unattended(sextant._engine, hass, {**layout, "tuning": tuning}, ent, floor, now)
@@ -4228,18 +4228,18 @@ def test_elect_zone_takes_no_claim():
     import inspect
     assert not {"claim", "proxied"} & set(inspect.signature(sextant._elect_zone).parameters)
     assert not [n for n in ("_cross_over", "_cross_still_hold", "_anchor_carry", "_cross_state", "_anchor_heard") if hasattr(sextant, n)]
-    sextant._zone_state.clear()
+    sextant._engine.zone_state.clear()
     # Shut in the Kitchen with its dot in the Den, under a stored old setting: the walk-out clock (unheard) used to run here.
     rooms = [("Kitchen", Polygon([(0, 0), (400, 0), (400, 400), (0, 400)]), 5.0, False),
              ("Den", Polygon([(400, 0), (800, 0), (800, 400), (400, 400)]), 5.0, False)]
     lay = {"tuning": {"zone_cross_secs": 4, "zone_circle_exit_secs": 45.0}, "thing_classes": {"e": "phone"}}
-    sextant._shut_in.clear(), sextant._let_out.clear()
+    sextant._engine.shut_in.clear(), sextant._engine.let_out.clear()
     for t in range(0, 120, 5):
         px = 200.0 if t < 20 else 650.0
-        assert sextant._elect_zone("e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), None, rooms, 100.0, lay, now=float(t),
+        assert sextant._elect_zone(sextant._engine, "e", "F", "Kitchen" if px < 400 else "Den", Point(px, 200.0), None, rooms, 100.0, lay, now=float(t),
                                    doors_shut={"Kitchen": 1.0})[0] == "Kitchen"
-    assert sextant._shut_in.pop("e") == ("F", "Kitchen", 1.0)
-    assert not {"stay_out", "stay_left", "unheard", "circle_left", "circle_out"} & set(sextant._zone_state.pop("e"))
+    assert sextant._engine.shut_in.pop("e") == ("F", "Kitchen", 1.0)
+    assert not {"stay_out", "stay_left", "unheard", "circle_left", "circle_out"} & set(sextant._engine.zone_state.pop("e"))
 
 
 def test_slot_share_is_the_last_two_minutes_of_framed_cycles():
@@ -4266,7 +4266,7 @@ def test_a_still_watch_keeps_the_floor_its_owners_phone_is_on(monkeypatch):
     # Michelle's watch on the couch, 2026-12-02: a 0.02 Basement lead for two minutes took her downstairs.
     layout = {"thing_classes": {"watch": "watch", "phone": "phone"}, "thing_owners": {"watch": "person.m", "phone": "person.m"},
               "tuning": {"floor_companion_secs": 60.0}}
-    monkeypatch.setattr(sextant, "_zone_state", {"watch": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0},
+    monkeypatch.setattr(sextant._engine, "zone_state", {"watch": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0},
                                                  "phone": {"floor": "Ground", "still_since": 0.0, "probs_at": 100.0}})
     monkeypatch.setattr(sextant._engine, "floor_challenge", {})
     monkeypatch.setattr(sextant._engine, "outside_state", {})
@@ -4288,12 +4288,12 @@ def test_a_still_watch_keeps_the_floor_its_owners_phone_is_on(monkeypatch):
     sextant._engine.floor_challenge["phone"] = {"floor": "B", "led": 90.0}
     assert not holds()
     sextant._engine.floor_challenge.clear()
-    sextant._zone_state["watch"]["still_since"] = 80.0
+    sextant._engine.zone_state["watch"]["still_since"] = 80.0
     assert not holds()
-    sextant._zone_state["watch"]["still_since"] = 0.0
-    sextant._zone_state["phone"]["floor"] = "B"
+    sextant._engine.zone_state["watch"]["still_since"] = 0.0
+    sextant._engine.zone_state["phone"]["floor"] = "B"
     assert not holds()
-    sextant._zone_state["phone"]["floor"] = "Ground"
+    sextant._engine.zone_state["phone"]["floor"] = "Ground"
     layout["thing_owners"]["phone"] = "person.d"
     assert not holds()
     layout["thing_owners"]["phone"] = "person.m"
@@ -4349,12 +4349,12 @@ def test_a_door_shut_just_before_a_floor_arrival_does_not_keep_the_thing_out(mon
         assert sextant._arrived_through(sextant._engine, "e", "Up", shut, {"tuning": {}, "thing_classes": {"e": cls}}, 1100.0) == set()
     assert sextant._arrived_through(sextant._engine, "e", "Up", shut, {"tuning": {}, "thing_classes": {"e": "phone"}}, 1100.0) == {"Bed"}
     # Let out of it as that door shut: not back in through the same shutting.
-    monkeypatch.setitem(sextant._let_out, "e", ("Up", "Bed", 1000.0 - 242))
+    monkeypatch.setitem(sextant._engine.let_out, "e", ("Up", "Bed", 1000.0 - 242))
     assert sextant._arrived_through(sextant._engine, "e", "Up", shut, {"tuning": {}}, 1100.0) == set()
-    monkeypatch.setitem(sextant._let_out, "e", ("Up", "Bed", 1000.0 - 900))   # an older shutting
+    monkeypatch.setitem(sextant._engine.let_out, "e", ("Up", "Bed", 1000.0 - 900))   # an older shutting
     assert sextant._arrived_through(sextant._engine, "e", "Up", shut, {"tuning": {}}, 1100.0) == {"Bed"}
     # Held at that door until just before it shut: not through it.
-    monkeypatch.setitem(sextant._held_out, "e", ["Up", "Bed", 1000.0 - 400, 1000.0 - 300])
+    monkeypatch.setitem(sextant._engine.held_out, "e", ["Up", "Bed", 1000.0 - 400, 1000.0 - 300])
     assert sextant._arrived_through(sextant._engine, "e", "Up", shut, {"tuning": {}}, 1100.0) == set()
     assert sextant._arrived_through(sextant._engine, "e", "Down", {"Bed": 1000.0 - 242}, {"tuning": {}}, 1100.0) == {"Bed"}
     # A first sighting (or a restart) sets no arrival.

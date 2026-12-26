@@ -4,7 +4,7 @@ The log has no Kalman covariance, so the filter's uncertainty is stood in for by
 sigma_k * rms_m; the first run checks how well that reproduces the published rooms at the live settings.
 usage: replay_rooms.py <sextant __init__.py> <layout.json> <log dir>
 """
-import ast, glob, gzip, json, math, sys, types, statistics
+import ast, glob, gzip, json, math, runpy, sys, types, statistics
 import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
@@ -18,7 +18,8 @@ WANT_CONST = {"SMOOTHING_REF_S", "SMOOTHING_MAX_STEP_S", "ZONE_SAMPLE_CENTER_WEI
 ns = {"np": np, "math": math, "Point": Point, "shapely": shapely, "time": __import__("time"),
       "_FloorZones": type("_FZ", (), {}), "kpi": types.SimpleNamespace(NEIGHBOUR_REACH_M=1.5),
       "habits_mod": types.SimpleNamespace(learn=lambda *a, **k: None, gain_for=lambda *a, **k: 0.0),
-      "runtime_mod": types.SimpleNamespace(DEFAULT_MAX_AGE_SECS=60.0), "_habits": {}, "_habits_last": {}, "_local_tz": None, "_zone_state": {}}
+      "runtime_mod": types.SimpleNamespace(DEFAULT_MAX_AGE_SECS=60.0), "_local_tz": None}
+EngineState = runpy.run_path(src_path.replace("__init__.py", "engine_state.py"))["EngineState"]
 for node in tree.body:
     if isinstance(node, ast.FunctionDef) and node.name in WANT_FN:
         exec(compile(ast.Module([node], []), src_path, "exec"), ns)
@@ -67,7 +68,7 @@ rows.sort(key=lambda r: r["t"])
 
 
 def run(tuning, sigma_k=0.5, anchor_fast=False):
-    ns["_zone_state"].clear()
+    state = EngineState()
     layout = {"tuning": {**LIVE, **tuning}}
     ns["_tuning"] = lambda lay_, k: (lay_.get("tuning") or {}).get(k, SPEC[k][0]) if k in SPEC else (lay_.get("tuning") or {}).get(k, True)
     out = {}
@@ -82,7 +83,7 @@ def run(tuning, sigma_k=0.5, anchor_fast=False):
             kf = {"floor": r["floor"], "P": np.diag([sig * sig, sig * sig, 1.0, 1.0]), "x": np.array([x, y, sp, 0.0])}
         # shortcut: hold (a floor challenge) is not in the log, so switches it would defer are allowed here.
         kw = {"anchor_point": PROXY.get(r["anchor"])} if anchor_fast and anchored else {}
-        z, locked, _ = ns["_elect_zone"](r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, layout, now=r["t"], closed=set(r.get("closed") or ()), **kw)
+        z, locked, _ = ns["_elect_zone"](state, r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, layout, now=r["t"], closed=set(r.get("closed") or ()), **kw)
         out.setdefault(r["ent"], []).append((r["t"], r["floor"], z))
     return out
 

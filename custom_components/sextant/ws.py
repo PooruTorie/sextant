@@ -1458,7 +1458,7 @@ async def ws_replay(hass, connection, msg):
     global _replay_running
     if _replay_running:
         return _error(connection, msg, "A replay is already running")
-    habits = copy.deepcopy(core._habits)   # here on the loop, where they are learned
+    habits = copy.deepcopy(core._engine.habits)   # here on the loop, where they are learned
 
     def work():
         global _replay_running

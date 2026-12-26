@@ -3,7 +3,7 @@
 # The tables forget() empties of a thing.
 RELEASE = ("last_floor", "floor_since", "floor_probability", "floor_probability_at", "floor_challenge", "floor_dark_cycles", "floor_arrived",
            "last_r_values", "kf_position_state", "subzone_state", "anchor_state", "outside_state", "nearest_proxy", "nearest_proxy_challenge",
-           "arrivals")
+           "arrivals", "zone_state", "shut_in", "let_out", "away_since", "held_out", "behind_since", "door_out", "worn_read")
 # The tables forget_identity() empties: what a tag's own collar has said, which must not pass to a new tag under the same name.
 IDENTITY = ("minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run", "slot_runs")
 
@@ -12,7 +12,9 @@ class EngineState:
     __slots__ = ("last_floor", "floor_since", "floor_probability", "floor_probability_at", "floor_challenge", "floor_dark_cycles",
                  "floor_arrived", "last_r_values", "kf_position_state", "subzone_state", "anchor_state", "outside_state", "nearest_proxy",
                  "nearest_proxy_challenge", "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity",
-                 "activity_at", "still_since", "collar_run", "slot_runs", "tag_beacons", "tag_activity")
+                 "activity_at", "still_since", "collar_run", "slot_runs", "tag_beacons", "tag_activity",
+                 "zone_state", "shut_in", "let_out", "away_since", "held_out", "behind_since", "door_out", "worn_read", "door_seen",
+                 "door_kept", "habits_last", "habits_step", "habits", "learn_habits")
 
     def __init__(self) -> None:
         # Per-thing election state, all reset when the thing is pruned:
@@ -59,6 +61,27 @@ class EngineState:
         # Both emptied at the start of every cycle, so in neither RELEASE nor IDENTITY.
         self.tag_beacons = {}      # slug -> its latest advert's iBeacon minors (tag_battery.beacons_now), for the election log
         self.tag_activity = {}     # slug -> this cycle's _activity of that advert, read once at the start of the cycle
+        # Per-thing zone election state (see _elect_zone). Reset on floor change and
+        # on prune, like the Kalman state.
+        self.zone_state = {}
+        self.shut_in = {}   # entity -> (floor, room, door's last_changed or None) it was in when that room's door shut
+        self.let_out = {}   # entity -> the shut_in entry _door_let_out ended: that shutting does not shut it in again
+        self.away_since = {}   # entity -> when a thing shut in a room was first placed out of it (see DOOR_BACK_S)
+        self.held_out = {}   # entity -> [floor, room, since, last]: read inside that shut room while kept out of it (DOOR_HELD_MIN_S)
+        self.behind_since = {}   # entity -> (floor, since): another floor's raw score has led this one every cycle since
+        self.door_out = {}   # pet -> (its shut_in entry, when first seen shut in, [(t, outside, collar moving)] over door_pet_out_secs)
+        self.worn_read = {}   # watch -> (worn: True, False or None, when the person stage last read it), for _phone_with_watch_out
+        # Kept by door or for good, so in neither RELEASE nor IDENTITY from here on.
+        self.door_seen = {}   # door entity -> (state last cycle, last_changed then, close earns grace)
+        # Doors the saved state had closed (a code reload or a restart): door -> [state, last_changed then,
+        # wait until, last_changed it came back closed with]. See _door_read.
+        self.door_kept = {}
+        self.habits_last = {}   # entity -> when it was last counted into habits
+        self.habits_step = {}   # entity -> (when, since, room key): the step just counted into its room
+        # Where each thing usually is, by day type and hour (habits.py). Another dict once the stored ones are
+        # loaded, so read it at each use: one held over an await would take what is learned out of sight.
+        self.habits = {}
+        self.learn_habits = True   # off in a replay
 
     def forget(self, ent: str) -> None:
         for name in RELEASE:
@@ -71,4 +94,5 @@ class EngineState:
     def clear(self) -> None:
         """Empty every table in place."""
         for name in self.__slots__:
-            getattr(self, name).clear()
+            if name != "learn_habits":
+                getattr(self, name).clear()

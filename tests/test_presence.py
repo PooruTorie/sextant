@@ -284,7 +284,7 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
     hass = _hass_with_sensors(ent)
     loc = hass.data["sextant_sensors"][f"sensor.{ent}_sextant_location"]
     loc._attrs["shut_in"] = True   # restored over a restart, or the door opened while it was quiet
-    sextant._last_seen.clear(); sextant._presence_published.clear(); sextant._shut_in.clear(); sextant._zone_state.clear()
+    sextant._last_seen.clear(); sextant._presence_published.clear(); sextant._engine.shut_in.clear(); sextant._engine.zone_state.clear()
     sextant._last_seen[ent] = {"updated": time.time() - 300}
     import datetime, types
     door = {"state": "off", "at": 1000.0}
@@ -298,20 +298,20 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
         sextant._publish_presence(sextant._engine, hass, layout)
         assert "shut_in" not in loc._attrs, "no hold: the flag goes"
         lf[ent] = "Ground"
-        sextant._zone_state[ent] = {"zone": "Office"}
-        sextant._shut_in[ent] = ("Ground", "Office", 1000.0)
+        sextant._engine.zone_state[ent] = {"zone": "Office"}
+        sextant._engine.shut_in[ent] = ("Ground", "Office", 1000.0)
         sextant._publish_presence(sextant._engine, hass, layout)
         assert loc._attrs["shut_in"] is True, "held while quiet: the flag stays"
         door["state"] = "unavailable"   # a brief outage: the chip hides, the hold stays for the election
         sextant._publish_presence(sextant._engine, hass, layout)
-        assert "shut_in" not in loc._attrs and ent in sextant._shut_in
+        assert "shut_in" not in loc._attrs and ent in sextant._engine.shut_in
         door["state"] = "off"
         sextant._publish_presence(sextant._engine, hass, layout)
         assert loc._attrs["shut_in"] is True
         door.update(state="off", at=2000.0)   # opened and shut again between two looks
         sextant._publish_presence(sextant._engine, hass, layout)
-        assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "not the shutting that held it: the hold ends too"
-        sextant._shut_in[ent] = ("Ground", "Office", None)   # a shutting no cycle saw: only the opening tells
+        assert "shut_in" not in loc._attrs and ent not in sextant._engine.shut_in, "not the shutting that held it: the hold ends too"
+        sextant._engine.shut_in[ent] = ("Ground", "Office", None)   # a shutting no cycle saw: only the opening tells
         sextant._publish_presence(sextant._engine, hass, layout)
         assert loc._attrs["shut_in"] is True
         door["state"] = "on"
@@ -319,9 +319,9 @@ def test_shut_in_follows_the_hold_while_the_thing_is_quiet():
         assert "shut_in" not in loc._attrs, "the door opened while it was quiet: no election saw it, the flag goes"
         door["state"] = "off"
         sextant._publish_presence(sextant._engine, hass, layout)
-        assert "shut_in" not in loc._attrs and ent not in sextant._shut_in, "closing again does not bring the old hold back"
+        assert "shut_in" not in loc._attrs and ent not in sextant._engine.shut_in, "closing again does not bring the old hold back"
         loc._attrs["kind"] = "outside"
         sextant._publish_presence(sextant._engine, hass, layout)
         assert "shut_in" not in loc._attrs, "not outside"
     finally:
-        lf.pop(ent, None); sextant._shut_in.clear(); sextant._zone_state.clear()
+        lf.pop(ent, None); sextant._engine.shut_in.clear(); sextant._engine.zone_state.clear()

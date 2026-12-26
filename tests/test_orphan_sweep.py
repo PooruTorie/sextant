@@ -39,7 +39,7 @@ def _hass(tmp_path, monkeypatch):
     monkeypatch.setattr(bermuda_source, "async_get_findmy_accessories", lambda h: [])
     monkeypatch.setattr(bermuda_source, "async_get_tracked_devices", lambda h: {})
     for table, ents in ((sextant._last_seen, ("old_irk", "phone", "vacuum_rocky")),
-                        (sextant._zone_state, ("old_irk",))):
+                        (sextant._engine.zone_state, ("old_irk",))):
         for ent in ents:
             table[ent] = {"zone": "Office", "updated": 1.0}
     return hass
@@ -69,7 +69,7 @@ def test_an_orphan_past_its_grace_is_forgotten(tmp_path, monkeypatch):
     assert "old_irk" not in lay["thing_names"] and "old_irk" not in lay["thing_classes"]
     assert "old_irk" not in lay["thing_owners"], "a ghost pinned to its owner goes from owners too"
     assert lay["thing_names"]["phone"] == "Alex", "the live slug keeps its settings"
-    assert "old_irk" not in sextant._last_seen and "old_irk" not in sextant._zone_state
+    assert "old_irk" not in sextant._last_seen and "old_irk" not in sextant._engine.zone_state
     assert "old_irk" not in hass.data[sextant.DOMAIN]["orphan_since"]
 
 
