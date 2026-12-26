@@ -405,6 +405,33 @@ def fritzmesh_client_aps(clients) -> dict:
     return out
 
 
+def fritzmesh_sensor_aps(sensor_states, nodes) -> dict:
+    """{thing: mesh-node MAC} from selected Mesh Node sensor states.
+
+    Sensor states are node names, so duplicate names are deliberately
+    unresolved rather than risking a connection to the wrong access point.
+    """
+    by_name, ambiguous = {}, set()
+    for node in nodes or ():
+        name = getattr(node, "name", None)
+        mac = norm_mac(getattr(node, "mac", None))
+        if not isinstance(name, str) or not name or not mac or not getattr(node, "is_meshed", False):
+            continue
+        if name in by_name:
+            ambiguous.add(name)
+        else:
+            by_name[name] = mac
+    if not isinstance(sensor_states, dict):
+        return {}
+    return {
+        thing: by_name[state]
+        for thing, state in sensor_states.items()
+        if isinstance(thing, str) and isinstance(state, str)
+        and state not in ("", "unknown", "unavailable")
+        and state in by_name and state not in ambiguous
+    }
+
+
 def placed_access_points(layout) -> dict:
     """{mac: {"floor", "x", "y"}} for the access points placed on the plan.
 

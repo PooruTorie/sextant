@@ -296,6 +296,8 @@ where Sextant knows the client is:
 supply the access-point list and client-to-node associations, but it does not
 report signal strength. The signal map needs UniFi's dBm readings; placing
 FRITZ! Mesh access points alone cannot create samples or an estimate.
+For an individual thing's current AP link on the plan, select its client's
+`*_mesh_node` sensor under **More options** in the thing editor.
 
 - **The proxies on the Wi-Fi**, where they are placed. An ESP32's Bluetooth
   address is its Wi-Fi address plus two, which is how each proxy is matched

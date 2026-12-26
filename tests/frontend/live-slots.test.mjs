@@ -60,6 +60,18 @@ function live({ row = {}, states = {}, layout = {}, selected = null, admin = tru
 const rowOf = (el) => flat(el._renderRow(el.positions.positions[0]));
 const battery = (v) => ({ "sensor.phone_sextant_battery": { state: String(v) } });
 
+test("a thing's selected mesh-node sensor draws its current placed AP link", () => {
+  const entity = "sensor.phone_mesh_node", mac = "aa:bb:cc:00:01:01";
+  const el = live({ layout: { thing_mesh_node_entity: { phone: entity } }, selected: "phone" });
+  el.positions.wifi_aps = { [entity]: mac };
+  el.data.access_points = [{ mac, name: "Hall FRITZ!Box" }];
+  el._floorObj = () => ({ access_points: [{ mac, cords: { x: 12, y: 34 } }] });
+  let link;
+  el._map = { setFocusWifi: (value) => { link = value; } };
+  el._pushFocusWifi();
+  assert.deepEqual(link, { ent: "phone", x: 12, y: 34, name: "Hall FRITZ!Box" });
+});
+
 test("the battery badge comes out the same", () => {
   const low = rowOf(live({ states: battery(8) }));
   assert.match(low, /<span class="avslot" title=>.*<ha-icon class="batterybadge crit" icon=mdi:battery-alert-variant-outline title=Battery 8% - replace it soon; a dead tag reads exactly like one that has left><\/ha-icon><\/span><span class="name">/);

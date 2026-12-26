@@ -123,7 +123,7 @@ test("read() gets every per-thing setting by the name Save sends", () => {
   const stores = { ref_offset_db: "thing_ref_offsets", height: "thing_heights", color: "thing_colors", icon: "thing_icons", fp_weight: "thing_fp_weights",
     estimator: "thing_estimators", name: "thing_names", thing_class: "thing_classes", pronouns: "thing_pronouns", owner: "thing_owners",
     locates_owner: "thing_locates_owner", always_home: "thing_always_home", home_entity: "thing_home_entity", charging_entity: "thing_charging_entity",
-    battery_entity: "thing_battery_entity", };
+    battery_entity: "thing_battery_entity", mesh_node_entity: "thing_mesh_node_entity", };
   const byClass = names.filter((n) => n.startsWith("class_"));
   assert.deepEqual([...Object.keys(stores), ...byClass].sort(), [...names].sort());   // no option sets a class's
   const layout = Object.fromEntries(names.map((n) => [stores[n] ?? n, { tag: `the ${n}` }]));

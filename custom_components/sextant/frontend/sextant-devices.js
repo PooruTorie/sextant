@@ -305,7 +305,7 @@ class SextantDevices extends LitElement {
   _startTrack(c) {
     this._wizard = {
       new: true, config_value: c.config_value, address: c.address, slug: null,
-      name: "", placeholder: c.name || c.address, thing_class: c.kind === "tile" ? "tag" : "", height: "", ref: "", icon: "", file: null,
+      name: "", placeholder: c.name || c.address, thing_class: c.kind === "tile" ? "tag" : "", height: "", ref: "", icon: "", meshNode: "", file: null,
       extra: thingDraft(this.data?.layout, null, this._isAdmin()),
     };
   }
@@ -363,6 +363,15 @@ class SextantDevices extends LitElement {
     return ids.sort((a, b) => mine(a) - mine(b) || a.localeCompare(b));
   }
 
+  /** FRITZ! Mesh node sensors to offer for a thing's connected AP. */
+  _meshNodeSensors(current) {
+    const ids = Object.keys(this.hass?.states || {}).filter((e) =>
+      e.startsWith("sensor.") && this.hass.entities?.[e]?.platform === "fritzmesh" &&
+      (this.hass.entities[e].unique_id?.endsWith("_mesh_node") || /_mesh_node$/.test(e)));
+    if (current && !ids.includes(current)) ids.push(current);
+    return ids.sort();
+  }
+
   /** Whether this class is always home: the dialog's unsaved switch, the layout's setting, else pets. */
   _classHome(w) {
     return w.classHome ?? this.data?.layout?.class_always_home?.[w.thing_class] ?? PET_CLASSES.includes(w.thing_class);
@@ -380,6 +389,7 @@ class SextantDevices extends LitElement {
       locates: typeof layout.thing_locates_owner?.[slug] === "boolean" ? (layout.thing_locates_owner[slug] ? "yes" : "no") : "",
       alwaysHome: typeof layout.thing_always_home?.[slug] === "boolean" ? (layout.thing_always_home[slug] ? "yes" : "no") : "",
       charging: layout.thing_charging_entity?.[slug] || "",
+      meshNode: layout.thing_mesh_node_entity?.[slug] || "",
       extra: thingDraft(layout, slug, this._isAdmin()),   // the thing options' values
       home: layout.thing_home_entity?.[slug] || "",
       height: toDisplayLen(layout.thing_heights?.[slug], this.hass),
@@ -487,6 +497,7 @@ class SextantDevices extends LitElement {
       locates_owner: w.locates === "yes" ? true : w.locates === "no" ? false : null,
       always_home: w.alwaysHome === "yes" ? true : w.alwaysHome === "no" ? false : null,
       charging_entity: w.charging || null,
+      mesh_node_entity: w.meshNode || null,
       home_entity: w.home || null,
       // Only when the switch was touched, and only for a thing that has a class.
       ...(typeof w.classHome === "boolean" && w.thing_class ? { class_always_home: w.classHome } : {}),
@@ -566,7 +577,7 @@ class SextantDevices extends LitElement {
           ${uiSelect({ label: "Icon", value: w.preview ? "none" : (w.icon || "none"), options: [{ value: "none", label: w.preview ? "the cropped photo" : "class icon" }, ...(this.data?.icons || []).map((i) => ({ value: i.value, label: i.label }))], onChange: (v) => { w.icon = v === "none" ? "" : v; if (w.icon) { w.file = null; if (w.preview) URL.revokeObjectURL(w.preview); w.preview = null; } this.requestUpdate(); }, style: "min-width: 180px" })}
           ${(w.preview || w.icon) ? uiButton({ label: "Remove", kind: "text", onClick: () => { w.icon = ""; w.file = null; if (w.preview) URL.revokeObjectURL(w.preview); w.preview = null; this.requestUpdate(); } }) : nothing}
         </div>`}
-        <details class="more"><summary>More options: pronouns, charger, battery, home, height, positioning</summary>
+        <details class="more"><summary>More options: pronouns, charger, battery, home, mesh node, height, positioning</summary>
         <div class="row">
           ${uiSelect({ label: "Pronouns", value: w.pronouns || "", options: [
             { value: "", label: `From its class (${pronounKey({ thing_classes: { [w.slug]: w.thing_class || undefined } }, w.slug)})` },
@@ -590,6 +601,13 @@ class SextantDevices extends LitElement {
           <span class="small muted">While it says Charging, Charged or Full (or on), ${w.name || w.placeholder || "this thing"} does not place its owner until it moves again.</span>
         </div>` : nothing}
         ${optionRows(w.extra, this._optionThing(w), this._isAdmin(), { lit, ui, hass: this.hass, data: this.data }, () => this.requestUpdate())}
+        <div class="row">
+          ${uiSelect({ label: "FRITZ! Mesh node sensor", value: w.meshNode || "", options: [
+            { value: "", label: "None" },
+            ...this._meshNodeSensors(w.meshNode).map((e) => ({ value: e, label: `${this.hass?.states?.[e]?.attributes?.friendly_name || e} (${this.hass?.states?.[e]?.state ?? "?"})` })),
+          ], onChange: (v) => { w.meshNode = v; this.requestUpdate(); }, style: "width: 320px" })}
+          <span class="small muted">Its state identifies this thing's connected FRITZ! Mesh access point.</span>
+        </div>
         <div class="row">
           ${uiSelect({ label: "Home tracker", value: w.home || "", options: [
             { value: "", label: "None" },

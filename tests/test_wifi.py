@@ -194,6 +194,19 @@ def test_fritzmesh_nodes_are_access_points_and_only_connected_wifi_clients_map_t
     assert wifi.fritzmesh_access_points(None) == [] and wifi.fritzmesh_client_aps(None) == {}
 
 
+def test_fritzmesh_mesh_node_sensor_state_maps_to_a_unique_access_point():
+    from types import SimpleNamespace
+
+    nodes = [
+        SimpleNamespace(mac="aa:bb:cc:00:01:01", name="Hall", is_meshed=True),
+        SimpleNamespace(mac="aa:bb:cc:00:01:02", name="Bedroom", is_meshed=True),
+        SimpleNamespace(mac="aa:bb:cc:00:01:03", name="Hall", is_meshed=True),
+    ]
+    assert wifi.fritzmesh_sensor_aps({
+        "phone": "Hall", "watch": "Bedroom", "away": "unknown", "bad": "Missing",
+    }, nodes) == {"watch": "aa:bb:cc:00:01:02"}
+
+
 def test_network_access_point_inventory_merges_sources_and_keeps_unifi_details(monkeypatch):
     import sextant as core
 
@@ -318,7 +331,7 @@ def test_wifi_cycle_candidates_match_a_second_pass_with_the_access_points_ruled_
     assert group_wifi._wifi_cycle(Hass(), {**_ap_layout(), "wifi_ignored": ["device_tracker.iphone"]}, {"person.alex": []})["assigned"] == {}
 
 
-def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cycle():
+def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cycle(monkeypatch):
     import types
 
     import sextant as core
@@ -331,6 +344,7 @@ def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cy
         entity_id="device_tracker.phone", state="home",
         attributes={"source_type": "router", "mac": client.mac, "friendly_name": "Phone"},
     )
+    mesh_sensor = types.SimpleNamespace(entity_id="sensor.phone_mesh_node", state=ap.name, attributes={})
 
     class Hass:
         config_entries = types.SimpleNamespace(async_entries=lambda _domain: [])
@@ -341,15 +355,22 @@ def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cy
                 return [tracker]
 
             @staticmethod
-            def get(_entity):
-                return None
+            def get(entity):
+                return mesh_sensor if entity == mesh_sensor.entity_id else None
 
     hass = Hass()
     hass.data = {"fritzmesh": {"entry": types.SimpleNamespace(data=data)}}
     core._wifi_store["clients"] = {}
-    view = core._wifi_cycle(hass, _ap_layout(), {})
+    view = core._wifi_cycle(hass, {**_ap_layout(), "thing_mesh_node_entity": {"phone": mesh_sensor.entity_id}}, {})
     assert view["candidates"]["device_tracker.phone"]["ap"] == ap.mac
     assert view["aps"][ap.mac]["floor"] == "Ground"
+    assert view["thing_aps"] == {"phone": ap.mac}
+    assert view["thing_mesh_entities"] == {"phone": mesh_sensor.entity_id}
+    monkeypatch.setattr(core, "_wifi_now", view)
+    monkeypatch.setattr(core, "get_layout_version", lambda _h: 1)
+    monkeypatch.setattr(core, "interval_info", lambda: {})
+    hass.data["sextant"] = {}
+    assert core._push_payload(hass)["wifi_aps"][mesh_sensor.entity_id] == ap.mac
     assert [entry["mac"] for entry in core._network_access_points(hass)] == [ap.mac]
 
 
@@ -431,3 +452,19 @@ def test_the_signal_map_is_loaded_and_saved_as_it_lies_on_disk(tmp_path, monkeyp
     assert hass._store_backing[storage.STORAGE_KEY_WIFI_HEAT] == stored
     asyncio.run(sextant._start_engine(make_hass(tmp_path / "new")))
     assert group_wifi._wifi_heat == heat.new_store()
+
+
+def test_a_things_selected_mesh_sensor_takes_precedence_for_its_floor_hint(monkeypatch):
+    layout = {
+        "tuning": {"wifi_floor_weight": 0.5},
+        "thing_owners": {"phone": "person.m"},
+        "thing_classes": {"phone": "phone"},
+    }
+    monkeypatch.setattr(group_wifi, "_wifi_now", {
+        "thing_aps": {"phone": "mesh"},
+        "aps": {"mesh": {"floor": "Ground"}},
+        "by_person": {"person.m": {"entity": "device_tracker.iphone", "odds": {"Upstairs": 1.0}}},
+        "candidates": {"device_tracker.iphone": {"name": "iPhone"}},
+    })
+    assert group_wifi._wifi_floor_factor("phone", layout, "Ground") == 1.0
+    assert group_wifi._wifi_floor_factor("phone", layout, "Upstairs") == 0.5

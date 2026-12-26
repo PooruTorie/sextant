@@ -132,8 +132,10 @@ A few more things it does:
   on the plan too. UniFi Network or
   [FRITZ! Mesh](https://github.com/werthdavid/homeassistant-fritzmesh) can
   supply access points and client associations so Wi-Fi can help keep an
-  owner home when paired with a router device tracker. The Live signal map
-  needs UniFi's signal-strength readings; FRITZ! Mesh does not provide them.
+  owner home when paired with a router device tracker. Select a client's
+  `*_mesh_node` sensor in a thing's More options to show its current AP.
+  The Live signal map needs UniFi's signal-strength readings; FRITZ! Mesh does
+  not provide them.
 
 ## How it compares
 

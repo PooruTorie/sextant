@@ -6092,11 +6092,18 @@ def _unifi_trackers(asked):
 
 
 def _wifi_cycle(hass, layout, by_person):
-    """This cycle's Wi-Fi view (see _wifi_now): the client trackers, the
-    access points, and which tracker is whose - the People card's table
-    first, Sextant's own suggestion where it has none."""
+    """This cycle's Wi-Fi view (see _wifi_now): client trackers and per-thing
+    mesh sensors, the access points, and which tracker is whose."""
     states = world.device_trackers(hass)
     fritz_nodes, fritz_clients, _ = _fritzmesh_snapshot(hass)
+    mesh_entities = layout.get("thing_mesh_node_entity") if isinstance(layout.get("thing_mesh_node_entity"), dict) else {}
+    mesh_entities = {thing: entity for thing, entity in mesh_entities.items()
+                     if isinstance(thing, str) and isinstance(entity, str)}
+    mesh_states = {}
+    for thing, entity in mesh_entities.items():
+        state = world.state(hass, entity)
+        mesh_states[thing] = getattr(state, "state", None)
+    thing_aps = wifi_mod.fritzmesh_sensor_aps(mesh_states, fritz_nodes.values())
     # UniFi tracks its own APs and switches as router trackers; FRITZ! Mesh
     # lists its mesh nodes directly. Neither is a phone.
     known = _wifi_store.setdefault("clients", {})
@@ -6120,6 +6127,7 @@ def _wifi_cycle(hass, layout, by_person):
         mac = wifi_mod.norm_mac(getattr(node, "mac", None))
         if mac and getattr(node, "is_meshed", False):
             infra.add(mac)
+    infra.update(thing_aps.values())
     enriched = []
     for entity_id, state, attrs in states:
         if isinstance(attrs, dict) and attrs.get("source_type") == wifi_mod.ROUTER:
@@ -6163,7 +6171,8 @@ def _wifi_cycle(hass, layout, by_person):
         person, conf, why = wifi_mod.suggest(_wifi_store, tracker, names)
         if person is not None:
             assigned.setdefault(person, []).append({"entity": tracker, "how": why, "confidence": conf})
-    return {"candidates": cands, "aps": aps, "assigned": assigned, "names": names, "people": set(people)}
+    return {"candidates": cands, "aps": aps, "assigned": assigned, "names": names, "people": set(people),
+            "thing_aps": thing_aps, "thing_mesh_entities": mesh_entities}
 
 
 def _wifi_for(person, view, skip=()):
@@ -9418,7 +9427,13 @@ def _push_payload(hass):
         # Which access point each Wi-Fi tracker at home is on now, for the
         # panel's signal lines: the layout snapshot's copy goes stale as a
         # phone roams.
-        "wifi_aps": {e: c["ap"] for e, c in (group_wifi._wifi_now.get("candidates") or {}).items() if c.get("home") and c.get("ap")},
+        # Current AP for home Wi-Fi trackers and selected per-thing mesh sensors.
+        "wifi_aps": {
+            **{e: c["ap"] for e, c in (group_wifi._wifi_now.get("candidates") or {}).items() if c.get("home") and c.get("ap")},
+            **{sensor: (group_wifi._wifi_now.get("thing_aps") or {}).get(thing)
+               for thing, sensor in (group_wifi._wifi_now.get("thing_mesh_entities") or {}).items()
+               if sensor and (group_wifi._wifi_now.get("thing_aps") or {}).get(thing)},
+        },
     }
 
 

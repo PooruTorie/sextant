@@ -900,6 +900,19 @@ def test_thing_tune_sets_and_clears_an_on_charger_sensor(tmp_path):
     assert st.get_layout(hass)["thing_charging_entity"] == {}
 
 
+def test_thing_tune_sets_and_clears_a_fritzmesh_node_sensor(tmp_path):
+    hass = _hass_with_layout(tmp_path, _layout())
+    conn = _Conn()
+    run(ws.ws_thing_tune(hass, conn, {"id": 1, "type": "sextant/thing/tune", "entity": "watch",
+                                        "mesh_node_entity": "sensor.deans_iphone_mesh_node"}))
+    assert st.get_layout(hass)["thing_mesh_node_entity"] == {"watch": "sensor.deans_iphone_mesh_node"}
+    run(ws.ws_thing_tune(hass, conn, {"id": 2, "type": "sextant/thing/tune", "entity": "watch",
+                                        "mesh_node_entity": "binary_sensor.bad"}))
+    assert conn.errors and st.get_layout(hass)["thing_mesh_node_entity"] == {"watch": "sensor.deans_iphone_mesh_node"}
+    run(ws.ws_thing_tune(hass, conn, {"id": 3, "type": "sextant/thing/tune", "entity": "watch", "mesh_node_entity": None}))
+    assert st.get_layout(hass)["thing_mesh_node_entity"] == {}
+
+
 def test_thing_tune_sets_and_clears_a_battery_sensor(tmp_path):
     """Socks's tag sat at 1% and nothing on the Live page said so: he just
     went quiet, which reads exactly like a cat that has left the house."""

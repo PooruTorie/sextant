@@ -106,7 +106,7 @@ function valueOf(option, draft) {
 const THING_STORES = {
   name: "thing_names", thing_class: "thing_classes", pronouns: "thing_pronouns", owner: "thing_owners",
   locates_owner: "thing_locates_owner", always_home: "thing_always_home", charging_entity: "thing_charging_entity",
-  battery_entity: "thing_battery_entity", home_entity: "thing_home_entity", height: "thing_heights",
+  battery_entity: "thing_battery_entity", home_entity: "thing_home_entity", mesh_node_entity: "thing_mesh_node_entity", height: "thing_heights",
   ref_offset_db: "thing_ref_offsets", icon: "thing_icons", estimator: "thing_estimators", fp_weight: "thing_fp_weights",
   color: "thing_colors",
 };

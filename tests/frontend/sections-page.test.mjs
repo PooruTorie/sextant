@@ -29,17 +29,31 @@ const said = (t) => (Array.isArray(t) ? t.map(said).join(" ") : t?.strings ? t.s
 const find = (t, label) => (Array.isArray(t) ? t.map((v) => find(v, label)).find(Boolean) : t?.strings ? find(t.values, label) : t?.label === label ? t : undefined);
 
 test("a new thing opens, draws the option rows and Save sends the keys it always did", async () => {
-  const page = Object.assign(new Page(), { hass: { user: { is_admin: true }, states: {} }, data: { layout: {} }, requestUpdate() {} });
+  const meshEntity = "sensor.deans_iphone_mesh_node";
+  const page = Object.assign(new Page(), {
+    hass: {
+      user: { is_admin: true },
+      states: { [meshEntity]: { entity_id: meshEntity, state: "Hall", attributes: { friendly_name: "Dean's iPhone Mesh Node" } } },
+      entities: { [meshEntity]: { platform: "fritzmesh", unique_id: "client_mesh_node" } },
+    },
+    data: { layout: {} }, requestUpdate() {},
+  });
   let sent;
   page._track = async () => true;
   page._startTrack({ config_value: "AA", address: "AA", kind: "tile", name: "T" });
-  assert.match(said(page._renderWizard()), /Battery sensor/);
+  const rendered = page._renderWizard();
+  assert.match(said(rendered), /Battery sensor/);
+  assert.match(said(rendered), /FRITZ! Mesh node sensor/);
+  const meshPicker = find(rendered, "FRITZ! Mesh node sensor");
+  assert.ok(meshPicker.options.some((option) => option.value === meshEntity));
+  meshPicker.onChange(meshEntity);
   const wizard = page._wizard;
   await page._saveWizard();
   sent = page._pendingTrack.settings;
   assert.ok(wizard.new);
-  assert.deepEqual(Object.keys(sent).sort().join(), "always_home,battery_entity,charging_entity,color,estimator,height,home_entity,icon,locates_owner,name,owner,pronouns,ref_offset_db,thing_class");
+  assert.deepEqual(Object.keys(sent).sort().join(), "always_home,battery_entity,charging_entity,color,estimator,height,home_entity,icon,locates_owner,mesh_node_entity,name,owner,pronouns,ref_offset_db,thing_class");
   assert.equal(sent.battery_entity, null);
+  assert.equal(sent.mesh_node_entity, meshEntity);
 });
 
 /** The page's robot section, with a robot list and a Line up that answers when told to. */

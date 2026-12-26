@@ -437,6 +437,8 @@ async def ws_tuning_set(hass, connection, msg):
     vol.Optional("home_entity"): vol.Any(None, str),
     # A battery sensor whose "Charging" takes the thing out of its owner's location.
     vol.Optional("charging_entity"): vol.Any(None, str),
+    # This thing's FRITZ! Mesh Mesh Node sensor, whose state names its connected AP.
+    vol.Optional("mesh_node_entity"): vol.Any(None, str),
     # The thing's own battery level, as a percentage sensor: shown on the Live
     # page, and as a badge on the thing once it runs low. A pet's tag that goes
     # quiet reads exactly like a pet that has left, unless the battery says why.
@@ -462,6 +464,9 @@ async def ws_thing_tune(hass, connection, msg):
     charging = msg.get("charging_entity")
     if charging and not re.fullmatch(r"(sensor|binary_sensor)\.[a-z0-9_]+", charging):
         return _error(connection, msg, "the on-charger sensor must be a sensor or binary_sensor")
+    mesh_node = msg.get("mesh_node_entity")
+    if mesh_node and not re.fullmatch(r"sensor\.[a-z0-9_]+", mesh_node):
+        return _error(connection, msg, "the mesh-node entity must be a sensor")
     home = msg.get("home_entity")
     if home and not re.fullmatch(r"device_tracker\.[a-z0-9_]+", home):
         return _error(connection, msg, "the home tracker must be a device_tracker")
@@ -587,7 +592,7 @@ async def ws_thing_tune(hass, connection, msg):
                 values[cls] = msg[key]
             data[key] = values
             changes[key] = msg[key]
-        for key in ("charging_entity", "battery_entity", "home_entity"):
+        for key in ("charging_entity", "battery_entity", "home_entity", "mesh_node_entity"):
             if key not in msg:
                 continue
             values = data.get(f"thing_{key}")
