@@ -24,7 +24,7 @@ function create({ lit: { html, nothing }, ui: { uiButton, uiSelect }, editor }) 
       return { search: finds.get(item) || "", onSearch: (q) => { finds.set(item, q); editor.refresh(); } };
     },
 
-    /** The access point's name: what UniFi (or the HA device) calls it now, else
+    /** The access point's name: what its integration (or HA device) calls it now, else
      * the name kept when it was placed, else its MAC. */
     name(item) {
       const info = (editor.data?.access_points || []).find((a) => a.mac === item?.mac);
@@ -42,8 +42,8 @@ function create({ lit: { html, nothing }, ui: { uiButton, uiSelect }, editor }) 
       const aps = editor.data?.access_points || [];
       const placed = this.placed();
       if (!aps.length) return html`<div class="hint">${Array.isArray(editor.data?.access_points)
-        ? "The UniFi controller lists no access points."
-        : "No access points to place yet. They come from Home Assistant's UniFi Network integration: add it (or wait for it to finish starting), then reload this page."}</div>`;
+        ? "The configured network integration lists no access points."
+        : "No access points to place yet. They come from Home Assistant's UniFi Network or FRITZ! Mesh integration: add one (or wait for it to finish starting), then reload this page."}</div>`;
       const left = aps.filter((a) => !placed.has(a.mac)).length;
       const hit = optionMatcher(this.filter);
       return html`<div class="hint">
@@ -82,12 +82,12 @@ function create({ lit: { html, nothing }, ui: { uiButton, uiSelect }, editor }) 
       return html`<div class="card">
         <h4>Wi-Fi access point</h4>
         <div class="row">${uiSelect({ label: "Access point", value: item.mac || "", style: "flex: 1",
-          options: [...(info || !item.mac ? [] : [{ value: item.mac, label: `${item.name || item.mac} (not found in UniFi)` }]),
+          options: [...(info || !item.mac ? [] : [{ value: item.mac, label: `${item.name || item.mac} (not found by a configured network integration)` }]),
             ...aps.map((a) => ({ value: a.mac, find: a.mac, label: `${a.name}${others.has(a.mac) ? " (placed elsewhere)" : ""}` }))], ...this.find(item),
           onChange: (v) => { const a = aps.find((x) => x.mac === v); if (!a || others.has(v)) return editor.message("That access point is already on the plan"); editor.change(() => { item.mac = a.mac; item.name = a.name; }); } })}</div>
         <div class="small">${info
           ? html`${info.online ? "Online" : html`<span class="warn">Offline</span>`}${info.clients != null ? html` · ${info.clients} client${info.clients === 1 ? "" : "s"} on it now` : nothing}${area ? html` · Home Assistant area ${area.name}` : nothing}`
-          : html`<span class="warn">UniFi does not list this access point any more.</span> Replaced or removed? Pick its replacement above, or delete it.`}</div>
+          : html`<span class="warn">No configured network integration lists this access point any more.</span> Replaced or removed? Pick its replacement above, or delete it.`}</div>
         <div class="muted small">${item.mac}</div>
         ${clients.length ? html`<div class="small">Phones and watches on it now: ${clients.join(", ")}</div>` : nothing}
         ${floors.length && total ? html`<div class="small">Where people are when their phone is on it: ${floors.slice(0, 3).map(([n, c]) => `${n} ${Math.round((100 * c) / total)} %`).join(", ")}${floors[0][0] !== f.name && floors[0][1] / total >= 0.6 ? html` <span class="warn">- mostly ${floors[0][0]}, not ${f.name}: is it on the right floor?</span>` : nothing}</div>` : nothing}
@@ -100,6 +100,6 @@ function create({ lit: { html, nothing }, ui: { uiButton, uiSelect }, editor }) 
 
 builtin("tools", {
   id: "ap", order: 90, label: "Wi-Fi", icon: "mdi:wifi", kind: "ap", noun: "access point",
-  tip: "Place a Wi-Fi access point: pick one UniFi knows, then click the map. Nothing positions by it - it shows where the access points are, and tells the Wi-Fi floor hint exactly which floor and room each is on",
+  tip: "Place a Wi-Fi access point: pick one UniFi Network or FRITZ! Mesh knows, then click the map. Nothing positions by it - it shows where the access points are, and tells the Wi-Fi floor hint exactly which floor and room each is on",
   create,
 });
