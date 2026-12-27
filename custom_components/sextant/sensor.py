@@ -778,7 +778,8 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     restore_toybox_entity_ids(hass)
     migrate_renamed_sensor_kinds(hass)
 
-    entities = sorted(set(get_filtered_entities(hass)) | {t for t, vac in group_vacuums.robot_vacuums(get_layout(hass)) if world.in_registry(er.async_get(hass), vac)})
+    known = set(get_filtered_entities(hass))
+    entities = sorted(known | {t for t, vac in group_vacuums.robot_vacuums(get_layout(hass)) if world.in_registry(er.async_get(hass), vac)})
     _LOGGER.info(f"Creating sensors for entities: {entities}")
     normalize_sextant_registry_entity_ids(hass, entities)
 
@@ -799,7 +800,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     # The things' Release buttons (button.py), renamed or not; an untracked thing's goes in prune_sensors_for_untracked.
     release_prefix = "sextant_release_"
     entity_registry = er.async_get(hass)
-    if expected_entity_ids:
+    if known:   # not the robots': Bermuda reports nothing for a moment while it reloads
         stale_sextant_ids = [
             entry.entity_id
             for entry in entity_registry.entities.values()

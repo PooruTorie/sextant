@@ -345,6 +345,19 @@ def test_a_robot_has_sensors_while_home_assistant_has_the_vacuum_and_a_replay_do
     assert setup() is replayed
 
 
+@pytest.mark.parametrize("bermuda, kept", [(set(), True), ({"cat"}, False)])
+def test_a_vacuum_does_not_let_setup_delete_sensors_while_bermuda_reports_nothing(tmp_path, monkeypatch, bermuda, kept):
+    hass = _hass(tmp_path, tracked=bermuda)
+    _patch_bermuda(monkeypatch, hass)
+    run(st.save_layout(hass, {"robots": {"vacuum.robo": {"floor": "G", "fit": {"transform": {"scale": 1}}}}}))
+    reg = er.async_get(hass)
+    reg.add("vacuum.robo", platform="roborock")
+    reg.add("sensor.dog_sextant_room", unique_id="sextant_room_dog")
+    run(sn.async_setup_entry(hass, None, _added()[1]))
+    assert "sensor.vacuum_robo_sextant_room" in hass.data["sextant_sensors"]
+    assert (reg.async_get("sensor.dog_sextant_room") is not None) is kept
+
+
 def test_a_list_layout_and_a_deleted_vacuum_do_not_break_robot_sensors(tmp_path, monkeypatch):
     hass = _hass(tmp_path, tracked={"cat"})
     _patch_bermuda(monkeypatch, hass)

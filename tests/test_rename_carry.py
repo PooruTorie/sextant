@@ -11,6 +11,8 @@ the old name's settings after its grace, finds nothing left to take.
 """
 import asyncio
 
+import pytest
+
 import sextant
 from sextant import storage as st
 from conftest import make_hass
@@ -237,3 +239,28 @@ def test_a_slug_bermuda_reports_now_is_tracked_for_the_sensor_prune(tmp_path, mo
     except asyncio.CancelledError:
         pass
     assert pruned_with == [{"old_name", "new_name"}]
+
+
+@pytest.mark.parametrize("bermuda, cleaned", [(set(), []), ({"cat"}, [{"cat", "vacuum_robo"}] * 2)])
+def test_a_vacuum_does_not_let_the_cycle_clean_up_while_bermuda_reports_nothing(tmp_path, monkeypatch, bermuda, cleaned):
+    from sextant import bermuda_source, sensor
+    hass = _hass(tmp_path)
+    run(st.save_layout(hass, {**st.get_layout(hass), "robots": {"vacuum.robo": {"floor": "F", "fit": {"transform": {"scale": 1}}}}}))
+    asked = []
+    async def nothing(*args, **kwargs):
+        return None
+    async def sweep(h, tracked):
+        asked.append(set(tracked))
+    def stop(*args):
+        raise asyncio.CancelledError   # what follows the clean-up is not looked at
+    for clock in ("last_liveness", "last_selftest", "last_history_flush"):
+        monkeypatch.setattr(sextant.update_tracked_entities, clock, sextant.time.time(), raising=False)
+    monkeypatch.setattr(sextant, "prune_stale_positions", nothing)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_device_prefixes", lambda h: bermuda)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {})
+    monkeypatch.setattr(sensor, "prune_sensors_for_untracked", lambda h, tracked: asked.append(set(tracked)))
+    monkeypatch.setattr(sextant, "sweep_untracked_things", sweep)
+    monkeypatch.setattr(bermuda_source, "hold", stop)
+    with pytest.raises(asyncio.CancelledError):
+        run(sextant._cycle_once(hass))
+    assert asked == cleaned
