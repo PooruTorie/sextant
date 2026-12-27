@@ -366,7 +366,13 @@ class SextantEdit extends LitElement {
     const msg = this._dirty
       ? `${what} without saving? The changes to this floor plan will be lost.`
       : `${what}? The shape you are drawing is not finished and will be lost.`;
-    return confirmAsync(msg, { ok: "Leave", danger: true });
+    this._leaving = true;   // auto-save waits for the answer
+    const leave = await confirmAsync(msg, { ok: "Leave", danger: true }).finally(() => { this._leaving = false; });
+    if (!leave) return false;
+    await this._saving?.catch(() => {});   // one already on its way: what it stores is not lost
+    // One draft holds every floor, so it would come along to the next one.
+    if (this._dirty) this._syncDraft(true);
+    return true;
   }
 
   // Before the render, which starts what the new selection needs (a radar's live targets).
@@ -922,7 +928,7 @@ class SextantEdit extends LitElement {
    * is mid-drag or mid-draw. A save that would break a shape is never made
    * quietly: it waits for the Save button, which asks. */
   _autosaveTick() {
-    if (!this._autosave || !this._dirty || this._busy || this._map?.dragging || this._drawing()) return;
+    if (!this._autosave || !this._dirty || this._busy || this._leaving || this._map?.dragging || this._drawing()) return;
     if (performance.now() - this._editedAt < AUTOSAVE_DELAY_MS) return;
     const draft = this._cleanDraft();
     const key = layoutKey(draft);
@@ -1155,7 +1161,9 @@ class SextantEdit extends LitElement {
     return !!fresh && planKey(fresh.layout) !== this._base;
   }
 
-  async _save(removeMap = null, auto = false) {
+  _save(...args) { return this._saving = this._saveNow(...args); }
+
+  async _saveNow(removeMap = null, auto = false) {
     const draft = this._cleanDraft();
     // Asked before anything is sent. The server keeps a copy of the plan it
     // replaces, but a spot that draws as nothing is still a spot you have to

@@ -10,7 +10,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import ACCURACY_ENTITY_ID, FIT_ATTRIBUTES, GLOBAL_ENTITY_IDS, HABIT_PAUSES_ENTITY_ID, HOUSEHOLD_FLOOR_ENTITY_ID, PEOPLE_HOME_ENTITY_ID, TOYBOX_ENTITY_IDS, UNTRACKED_ENTITY_ID  # single source of truth (shared with __init__)
-from . import bermuda_source, world
+from . import bermuda_source, group_vacuums, world
 from .storage import get_layout
 
 _LOGGER = logging.getLogger(__name__)
@@ -114,8 +114,7 @@ def ensure_sensors_for_entity(hass, entity, sensors_cache, new_sensors):
                if f"sensor.{entity}_{suffix}" not in sensors_cache]
     if not missing:
         return
-    from . import _robots, robot_thing  # noqa: PLC0415 - sensor.py imports this package
-    vacuum = next((vac for vac in _robots(get_layout(hass)) if robot_thing(vac) == entity), None)
+    vacuum = next((vac for vac in group_vacuums._robots(get_layout(hass)) if group_vacuums.robot_thing(vac) == entity), None)
     entry = er.async_get(hass).async_get(vacuum) if vacuum else None
     via_device = entry.device_id if entry and entry.device_id and dr.async_get(hass).async_get(entry.device_id) else None
     if not via_device and not vacuum:
@@ -337,7 +336,7 @@ class CustomDistanceSensor(SensorEntity, RestoreEntity):
         # a tracked device share the same identifier, so they land together, and
         # via_device nests that device under its source device.
         if device_key:
-            info = DeviceInfo(
+            self._attr_device_info = DeviceInfo(
                 identifiers={("sextant", device_key)},
                 # A person is only Sextant's: just their name, so HA shows "David Coulson Room".
                 name=device_name or device_key,
@@ -345,10 +344,9 @@ class CustomDistanceSensor(SensorEntity, RestoreEntity):
                 model=model or "Tracked thing",
                 # "Visit" on the device page opens the Sextant panel.
                 configuration_url="homeassistant://sextant",
+                # Left out when unknown: None would undo a link made on an earlier run.
+                **({"via_device_id": via_device} if via_device else {}),
             )
-            if via_device:
-                info["via_device_id"] = via_device
-            self._attr_device_info = info
 
     async def async_added_to_hass(self):
         """Keep the last known state over a restart instead of reading
@@ -780,8 +778,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     restore_toybox_entity_ids(hass)
     migrate_renamed_sensor_kinds(hass)
 
-    from . import robot_vacuums  # noqa: PLC0415 - sensor.py imports this package
-    entities = sorted(set(get_filtered_entities(hass)) | {t for t, vac in robot_vacuums(get_layout(hass)) if world.in_registry(er.async_get(hass), vac)})
+    entities = sorted(set(get_filtered_entities(hass)) | {t for t, vac in group_vacuums.robot_vacuums(get_layout(hass)) if world.in_registry(er.async_get(hass), vac)})
     _LOGGER.info(f"Creating sensors for entities: {entities}")
     normalize_sextant_registry_entity_ids(hass, entities)
 
