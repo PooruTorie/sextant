@@ -8910,7 +8910,7 @@ def _arrived_through(state, entity, floor, doors_shut, layout, now):
         if state.let_out.get(entity) == (floor, z, shut):
             continue
         if (held and held[0] == floor and held[1] == z and held[3] - held[2] >= DOOR_HELD_MIN_S
-                and 0 <= shut - held[3] <= DOOR_HELD_OUT_S):   # as _elect_zone's held-out veto
+                and 0 <= shut - held[3] <= DOOR_HELD_OUT_S):   # as _room_barred's held-out veto
             continue
         rooms.add(z)
     return rooms
@@ -8987,7 +8987,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         zone_polys=zone_polys, scale=scale, layout=layout, now=now, hold=hold, anchor_point=anchor_point, closed=closed,
         # doors_shut, not closed: the entry grace must not leave a thing just shut in free to blip out.
         doors_shut=closed if doors_shut is None else doors_shut,
-        still=still, unattended=unattended, parks=parks, slot=slot, near_point=near_point, st=st, valid=valid)
+        still=still, unattended=unattended, parks=parks, slot=slot, near_point=near_point, st=st, valid=valid, challenge_since=None)
     return _run_steps(ROOM_STEPS, c)
 
 
@@ -9237,12 +9237,19 @@ def _room_first_pick(c):
     return best, False, c.speed
 
 
-def _room_rest(c):
-    """The rest of the election, still to be split."""
-    state, entity, floor_name, point, zone_polys, scale, layout, now = c.state, c.entity, c.floor_name, c.point, c.zone_polys, c.scale, c.layout, c.now
-    hold, anchor_point, still, unattended, parks, slot, near_point = c.hold, c.anchor_point, c.still, c.unattended, c.parks, c.slot, c.near_point
-    st, incumbent, center, speed, shares, probs = c.st, c.incumbent, c.center, c.speed, c.shares, c.probs
-    home, closed, fresh, best, contends = c.home, c.barred, c.fresh, c.best, c.contends
+def _room_put_down(c):
+    """What a put-down thing is held to: a lone dwell, and whether it is parked."""
+    c.lone_secs = _tuning(c.layout, "unattended_move_secs") if c.unattended else 0.0
+    c.park_px = _tuning(c.layout, "park_move_m") * (c.scale if isinstance(c.scale, (int, float)) and c.scale > 0 else 1.0)
+    if c.parks and c.park_px > 0 and c.slot in TAG_MOVED:   # its own motion sensor felt it: not put down. The usual rules now say where it is.
+        c.st.update(locked=False, still_since=None, outvoted_since=None, park=None, park_away=None)
+    if c.parks and c.st["locked"] and not c.st.get("park"):   # locked before parking existed (a reload)
+        c.st["park"], c.st["park_away"] = [c.center[0], c.center[1]], None
+    c.parked = bool(c.parks and c.park_px > 0 and c.st["locked"])   # no clear-move shortcut for it either (a proxy anchor still moves it)
+
+
+def _room_anchor(c):
+    """Anchored on a proxy in another room. May decide."""
     # Anchored: the thing sits on a proxy (one reads it within anchor_max_m,
     # every other at least anchor_ratio farther, for anchor_secs), so its room
     # is that proxy's room - no smoothing lag, dwell or lock to wait out. Only
@@ -9252,121 +9259,128 @@ def _room_rest(c):
     # extra switch or bounce; 0.1 m added 33 bounces.
     # The proxy's own position, not the filtered point: the filter lags it and
     # a snap can move it. Before habit learning, so the room left gains nothing.
-    inset = _tuning(layout, "zone_anchor_inset_m")
-    lone_secs = _tuning(layout, "unattended_move_secs") if unattended else 0.0
-    park_px = _tuning(layout, "park_move_m") * (scale if isinstance(scale, (int, float)) and scale > 0 else 1.0)
-    if parks and park_px > 0 and slot in TAG_MOVED:   # its own motion sensor felt it: not put down. The usual rules now say where it is.
-        st.update(locked=False, still_since=None, outvoted_since=None, park=None, park_away=None)
-    if parks and st["locked"] and not st.get("park"):   # locked before parking existed (a reload)
-        st["park"], st["park_away"] = [center[0], center[1]], None
-    parked = bool(parks and park_px > 0 and st["locked"])   # no clear-move shortcut for it either (a proxy anchor still moves it)
-    if anchor_point is not None and inset > 0 and not hold and not still and not lone_secs and (incumbent != home or fresh) and not _point_in_no_go(anchor_point, zone_polys):
-        az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
-        if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
-            if incumbent == home:
-                _release_shut_in(state, entity)   # it left as the door shut: this shutting does not hold it again
-            st["probs"] = {az: 1.0}
-            st.update(zone=az, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
-                      still_since=None, away_since=None, outvoted_since=None)
-            state.habits_last[entity] = now
-            return az, False, speed
+    inset = _tuning(c.layout, "zone_anchor_inset_m")
+    if c.anchor_point is not None and inset > 0 and not c.hold and not c.still and not c.lone_secs and (c.incumbent != c.home or c.fresh) and not _point_in_no_go(c.anchor_point, c.zone_polys):
+        az = next((zid for zid, p, _b, no_go in c.zone_polys if not no_go and p.covers(c.anchor_point)), None)
+        if az is not None and az != c.incumbent and az not in c.barred and _inset_m(c.zone_polys, az, c.anchor_point, c.scale) >= inset:
+            if c.incumbent == c.home:
+                _release_shut_in(c.state, c.entity)   # it left as the door shut: this shutting does not hold it again
+            return _take_room(c, az)
+
+
+def _room_clear(c):
+    """The fix clearly in another room. May decide."""
     # Clearly in another room: the fix's whole uncertainty inside it and the
     # point well in from its walls, for zone_clear_secs. The anchor rule from
     # the fix instead of a proxy: no smoothing lag, dwell or lock to wait out.
     # A thing resting by a wall splits its evidence and never gets here.
-    clear_secs = _tuning(layout, "zone_clear_secs")
+    clear_secs = _tuning(c.layout, "zone_clear_secs")
     cz = None
-    if clear_secs > 0 and shares and not hold and not still and not lone_secs and not parked and incumbent != home:
-        top = max(shares, key=shares.get)
-        depth = _inset_m(zone_polys, top, center, scale)   # 0 outside the room: samples out of every room vote for the nearest
-        if (top != incumbent and top not in closed and shares[top] >= ZONE_CLEAR_SHARE
-                and depth > 0 and depth >= _tuning(layout, "zone_clear_inset_m")):
+    if clear_secs > 0 and c.shares and not c.hold and not c.still and not c.lone_secs and not c.parked and c.incumbent != c.home:
+        top = max(c.shares, key=c.shares.get)
+        depth = _inset_m(c.zone_polys, top, c.center, c.scale)   # 0 outside the room: samples out of every room vote for the nearest
+        if (top != c.incumbent and top not in c.barred and c.shares[top] >= ZONE_CLEAR_SHARE
+                and depth > 0 and depth >= _tuning(c.layout, "zone_clear_inset_m")):
             cz = top
-    clear = st["clear"]
-    st["clear"] = clear = None if cz is None else clear if clear and clear[0] == cz else (cz, now)
-    if clear and now - clear[1] >= clear_secs:
-        st["probs"] = {cz: 1.0}
-        st.update(zone=cz, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
-                  still_since=None, away_since=None, outvoted_since=None)
-        state.habits_last[entity] = now
-        return cz, False, speed
+    clear = c.st["clear"]
+    c.st["clear"] = clear = None if cz is None else clear if clear and clear[0] == cz else (cz, c.now)
+    if clear and c.now - clear[1] >= clear_secs:
+        return _take_room(c, cz)
+
+
+def _room_agree(c):
+    """The fix and the nearest proxy agree on another room. May decide."""
     # Agreed: the fix is in another room and the nearest proxy heard is in that room
     # too, for zone_agree_secs. Two readings that fail differently (the fix wanders
     # 2-3 m, the nearest proxy flips between neighbours), so together they need no
     # lock, smoothing or dwell. The caller passes near_point for phones and watches
     # only: replayed over 14 h, their median lag behind Bermuda went from 34 s to 17 s
     # for 28 bounces instead of 18, while pets' bounces more than doubled.
-    agree_secs = _tuning(layout, "zone_agree_secs")
+    agree_secs = _tuning(c.layout, "zone_agree_secs")
     gz = None
-    if agree_secs > 0 and near_point is not None and not hold and not still and not lone_secs and not parked and incumbent != home \
-            and not _point_in_no_go(center, zone_polys) and not _point_in_no_go(near_point, zone_polys):
-        here = Point(center[0], center[1])
-        rooms = [(zid, p) for zid, p, _b, no_go in zone_polys if not no_go]
+    if agree_secs > 0 and c.near_point is not None and not c.hold and not c.still and not c.lone_secs and not c.parked and c.incumbent != c.home \
+            and not _point_in_no_go(c.center, c.zone_polys) and not _point_in_no_go(c.near_point, c.zone_polys):
+        here = Point(c.center[0], c.center[1])
+        rooms = [(zid, p) for zid, p, _b, no_go in c.zone_polys if not no_go]
         fz = next((zid for zid, p in rooms if p.covers(here)), None)
-        if fz is not None and fz != incumbent and fz not in closed and fz == next((zid for zid, p in rooms if p.covers(near_point)), None):
+        if fz is not None and fz != c.incumbent and fz not in c.barred and fz == next((zid for zid, p in rooms if p.covers(c.near_point)), None):
             gz = fz
-    agree = st.get("agree")
-    st["agree"] = agree = None if gz is None else agree if agree and agree[0] == gz else (gz, now)
-    if agree and now - agree[1] >= agree_secs:
-        st["probs"] = {gz: 1.0}
-        st.update(zone=gz, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
-                  still_since=None, away_since=None, outvoted_since=None)
-        state.habits_last[entity] = now
-        return gz, False, speed
-    if best == incumbent and probs[best] >= HABIT_CONFIDENT_SHARE and not habits_mod.paused(layout, entity, now):
-        if state.learn_habits:
-            habits_mod.learn(state.habits, entity, _habit_zone(floor_name, incumbent), now, state.habits_last.get(entity), _local_tz)
-        state.habits_step[entity] = (now, state.habits_last.get(entity), _habit_zone(floor_name, incumbent))
-    state.habits_last[entity] = now
+    agree = c.st.get("agree")
+    c.st["agree"] = agree = None if gz is None else agree if agree and agree[0] == gz else (gz, c.now)
+    if agree and c.now - agree[1] >= agree_secs:
+        return _take_room(c, gz)
+
+
+def _room_habits(c):
+    """Learn where it is now, when sure."""
+    if c.best == c.incumbent and c.probs[c.best] >= HABIT_CONFIDENT_SHARE and not habits_mod.paused(c.layout, c.entity, c.now):
+        if c.state.learn_habits:
+            habits_mod.learn(c.state.habits, c.entity, _habit_zone(c.floor_name, c.incumbent), c.now, c.state.habits_last.get(c.entity), _local_tz)
+        c.state.habits_step[c.entity] = (c.now, c.state.habits_last.get(c.entity), _habit_zone(c.floor_name, c.incumbent))
+    c.state.habits_last[c.entity] = c.now
+
+
+def _room_still(c):
+    """Its own sensor says still: the unlock clocks are dropped."""
     # The tag's own accelerometer says it has not moved (_still_hold): it keeps
     # its room unless another leads for motion_hold_secs, since a collar that
     # only reports a hard shake says still through a gentle walk. The lock's
     # unlock clocks are dropped, so a long sit's noise does not unlock it. Not a
     # parked thing's: its PARK_OUTVOTED_SECS is what ends a wrong first lock.
-    if still:
-        st.update(away_since=None, outvoted_since=st["outvoted_since"] if parked else None)
+    if c.still:
+        c.st.update(away_since=None, outvoted_since=c.st["outvoted_since"] if c.parked else None)
 
+
+def _room_lock(c):
+    """Lock a thing that has sat still in its room."""
     # 3b. Lock and unlock.
-    stationary_secs = _tuning(layout, "stationary_secs")
+    stationary_secs = _tuning(c.layout, "stationary_secs")
     if (
-        not st["locked"]
-        and st["still_since"] is not None
-        and now - st["still_since"] >= stationary_secs
-        and now - st["since"] >= stationary_secs   # held long enough to mean something
-        and best == incumbent                      # and the evidence still says so
-        and now - st.get("born", now) >= _tuning(layout, "zone_lock_warmup_secs")  # not in the settling first minutes
+        not c.st["locked"]
+        and c.st["still_since"] is not None
+        and c.now - c.st["still_since"] >= stationary_secs
+        and c.now - c.st["since"] >= stationary_secs   # held long enough to mean something
+        and c.best == c.incumbent                      # and the evidence still says so
+        and c.now - c.st.get("born", c.now) >= _tuning(c.layout, "zone_lock_warmup_secs")  # not in the settling first minutes
     ):
-        st["locked"] = True
-        st["left_at"] = None
-        st["away_since"] = None
-        st["outvoted_since"] = None
-        st["park"], st["park_away"] = [center[0], center[1]], None
-    challenge_since = None
-    if parked:
+        c.st["locked"] = True
+        c.st["left_at"] = None
+        c.st["away_since"] = None
+        c.st["outvoted_since"] = None
+        c.st["park"], c.st["park_away"] = [c.center[0], c.center[1]], None
+
+
+def _room_parked(c):
+    """A parked thing stays until it has moved well away. May decide."""
+    if c.parked:
         # Parked (see park_move_m): the point moving well away from where it was
         # parked lets it go, never a split vote or a creep over the room line. Every
         # reading must be away: one far fix does not start a clock the creep keeps.
-        gap = math.hypot(center[0] - st["park"][0], center[1] - st["park"][1])
-        st["park_away"] = (st.get("park_away") or now) if gap > park_px else None
+        gap = math.hypot(c.center[0] - c.st["park"][0], c.center[1] - c.st["park"][1])
+        c.st["park_away"] = (c.st.get("park_away") or c.now) if gap > c.park_px else None
         # Its motion slot says still: not carried off (_still_hold ends past motion_hold_release_m).
-        moved = not (still and slot == "still") and st["park_away"] is not None and now - st["park_away"] >= _tuning(layout, "park_move_secs")
+        moved = not (c.still and c.slot == "still") and c.st["park_away"] is not None and c.now - c.st["park_away"] >= _tuning(c.layout, "park_move_secs")
         # A wrong room, or a real move under park_move_m, still ends: the room with
         # all but no evidence for PARK_OUTVOTED_SECS (overnight blips lasted 1-3 min).
-        st["outvoted_since"] = (st["outvoted_since"] or now) if probs.get(incumbent, 0.0) < ZONE_OUTVOTED_SHARE else None
-        outvoted = st["outvoted_since"] is not None and now - st["outvoted_since"] >= PARK_OUTVOTED_SECS
+        c.st["outvoted_since"] = (c.st["outvoted_since"] or c.now) if c.probs.get(c.incumbent, 0.0) < ZONE_OUTVOTED_SHARE else None
+        outvoted = c.st["outvoted_since"] is not None and c.now - c.st["outvoted_since"] >= PARK_OUTVOTED_SECS
         if not moved and not outvoted:
-            st["challenge"] = None
-            return incumbent, True, speed
+            c.st["challenge"] = None
+            return c.incumbent, True, c.speed
         # The time away counts toward the dwell so the switch follows at once; not under the collar's still hold.
-        challenge_since = None if still else st["park_away"] or st["outvoted_since"]
-        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, park=None, park_away=None,
-                  left_at=challenge_since)
+        c.challenge_since = None if c.still else c.st["park_away"] or c.st["outvoted_since"]
+        c.st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, park=None, park_away=None,
+                  left_at=c.challenge_since)
+
+
+def _room_unlock(c):
+    """A locked thing stays until it has left. May decide."""
     # A lead held while still (motion_hold_secs) goes on to its dwell when the collar next says moving,
     # rather than waiting on the lock's unlock clocks, which the still hold kept at zero.
-    if st["locked"] and not still and not (st.get("challenge") or {}).get("still"):
-        incumbent_poly = next((p for zid, p, _b, _n in zone_polys if zid == incumbent), None)
-        margin_px = _tuning(layout, "zone_unlock_margin") * (scale if isinstance(scale, (int, float)) and scale > 0 else 1.0)
-        pt = point if isinstance(point, Point) else Point(center)
+    if c.st["locked"] and not c.still and not (c.st.get("challenge") or {}).get("still"):
+        incumbent_poly = next((p for zid, p, _b, _n in c.zone_polys if zid == c.incumbent), None)
+        margin_px = _tuning(c.layout, "zone_unlock_margin") * (c.scale if isinstance(c.scale, (int, float)) and c.scale > 0 else 1.0)
+        pt = c.point if isinstance(c.point, Point) else Point(c.center)
         gap = None if incumbent_poly is None else incumbent_poly.distance(pt)
         away = gap is None or gap > margin_px
 
@@ -9379,70 +9393,75 @@ def _room_rest(c):
         # was. So coming back has to mean coming properly back, not merely
         # dipping under the line the clock started on.
         if away:
-            st["away_since"] = st["away_since"] or now
+            c.st["away_since"] = c.st["away_since"] or c.now
         elif gap is not None and gap <= margin_px * ZONE_AWAY_RESET_FRACTION:
-            st["away_since"] = None
-        unlock_secs = _tuning(layout, "zone_unlock_secs")
-        left_for_long = st["away_since"] is not None and now - st["away_since"] >= unlock_secs
-        moving_for_long = st["moving_since"] is not None and now - st["moving_since"] >= stationary_secs
+            c.st["away_since"] = None
+        unlock_secs, stationary_secs = _tuning(c.layout, "zone_unlock_secs"), _tuning(c.layout, "stationary_secs")
+        left_for_long = c.st["away_since"] is not None and c.now - c.st["away_since"] >= unlock_secs
+        moving_for_long = c.st["moving_since"] is not None and c.now - c.st["moving_since"] >= stationary_secs
         # The evidence has all but abandoned the locked zone. Deliberately a
         # near-zero share rather than "another zone leads": a thing resting on
         # a boundary splits its evidence about evenly, and holding through
         # exactly that is what the lock is for.
-        if probs.get(incumbent, 0.0) < ZONE_OUTVOTED_SHARE:
-            st["outvoted_since"] = st["outvoted_since"] or now
+        if c.probs.get(c.incumbent, 0.0) < ZONE_OUTVOTED_SHARE:
+            c.st["outvoted_since"] = c.st["outvoted_since"] or c.now
         else:
-            st["outvoted_since"] = None
-        outvoted_for_long = st["outvoted_since"] is not None and now - st["outvoted_since"] >= 2 * unlock_secs
+            c.st["outvoted_since"] = None
+        outvoted_for_long = c.st["outvoted_since"] is not None and c.now - c.st["outvoted_since"] >= 2 * unlock_secs
         if not left_for_long and not moving_for_long and not outvoted_for_long:
-            st["challenge"] = None
-            return incumbent, True, speed
+            c.st["challenge"] = None
+            return c.incumbent, True, c.speed
         # Unlocked. Time already spent outside counts toward the dwell below.
-        challenge_since = st["away_since"] or st["outvoted_since"]
-        st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, left_at=challenge_since)
+        c.challenge_since = c.st["away_since"] or c.st["outvoted_since"]
+        c.st.update(locked=False, still_since=None, away_since=None, outvoted_since=None, left_at=c.challenge_since)
 
     # The time away that unlocked a room counts toward the dwell even when no room had
     # the margin yet at the unlock (David's phone, Office to Kitchen: published 21 s
     # sooner). Until it switches, locks again, or the old room leads again.
-    if challenge_since is None and not st["locked"] and not still:
-        left = st.get("left_at")
-        challenge_since = left if left is not None and now - left <= LEFT_CREDIT_S else None
+    if c.challenge_since is None and not c.st["locked"] and not c.still:
+        left = c.st.get("left_at")
+        c.challenge_since = left if left is not None and c.now - left <= LEFT_CREDIT_S else None
+
+
+def _room_challenge(c):
+    """Another room's lead: its margin, its dwell and the clock. Always ends."""
+    challenge_since = c.challenge_since
     # 2. Margin and dwell. A far move (see far_move_margin) is held to more.
     # A shut room is no challenger, so the strongest open one challenges instead (after the lock
     # check above, so a thing kept out of a room does not earn a lock where it is kept).
     # A shut room challenges only as contends (above) allows, on a long clear lead (below).
-    best = max(filter(contends, probs), key=probs.get, default=incumbent)
-    margin, dwell = _tuning(layout, "zone_switch_margin"), _tuning(layout, "zone_switch_secs")
-    if still:
-        dwell = max(dwell, _tuning(layout, "motion_hold_secs"))
-    if best != incumbent and _far_move(zone_polys, incumbent, best, scale):
-        margin = max(margin, _tuning(layout, "far_move_margin"))
-        dwell = max(dwell, _tuning(layout, "far_move_secs"))
-    if best != incumbent and (incumbent == home or best in closed):
-        dwell = max(dwell, _tuning(layout, "door_leave_secs"))
+    best = max(filter(c.contends, c.probs), key=c.probs.get, default=c.incumbent)
+    margin, dwell = _tuning(c.layout, "zone_switch_margin"), _tuning(c.layout, "zone_switch_secs")
+    if c.still:
+        dwell = max(dwell, _tuning(c.layout, "motion_hold_secs"))
+    if best != c.incumbent and _far_move(c.zone_polys, c.incumbent, best, c.scale):
+        margin = max(margin, _tuning(c.layout, "far_move_margin"))
+        dwell = max(dwell, _tuning(c.layout, "far_move_secs"))
+    if best != c.incumbent and (c.incumbent == c.home or best in c.barred):
+        dwell = max(dwell, _tuning(c.layout, "door_leave_secs"))
         challenge_since = None   # time away from the room is not a lead held
-    if best != incumbent and lone_secs:
-        dwell = max(dwell, lone_secs)
+    if best != c.incumbent and c.lone_secs:
+        dwell = max(dwell, c.lone_secs)
         challenge_since = None   # time away from the room is not a lead held
-    if best != incumbent:
+    if best != c.incumbent:
         # Where this thing usually is at this hour tips a close call, never a clear one.
-        gain = habits_mod.gain_for(layout, entity, _tuning(layout, "habit_margin_gain"))
-        if gain > 0 and not habits_mod.paused(layout, entity, now):
+        gain = habits_mod.gain_for(c.layout, c.entity, _tuning(c.layout, "habit_margin_gain"))
+        if gain > 0 and not habits_mod.paused(c.layout, c.entity, c.now):
             shifted = max(0.05, margin + habits_mod.prior_shift(
-                state.habits, entity, _habit_zone(floor_name, incumbent), _habit_zone(floor_name, best), now, gain, _local_tz))
+                c.state.habits, c.entity, _habit_zone(c.floor_name, c.incumbent), _habit_zone(c.floor_name, best), c.now, gain, _local_tz))
             margin = min(shifted, max(margin, 0.9))   # a habit never makes a unanimous challenger unable to win
-    if best == incumbent or probs[best] - probs.get(incumbent, 0.0) < margin:
-        st["challenge"] = None
-        if best == incumbent:
-            st["left_at"] = None
-        return incumbent, bool(st["locked"]), speed   # locked only while still: the subzone guard keeps its spot
-    ch = st["challenge"]
+    if best == c.incumbent or c.probs[best] - c.probs.get(c.incumbent, 0.0) < margin:
+        c.st["challenge"] = None
+        if best == c.incumbent:
+            c.st["left_at"] = None
+        return c.incumbent, bool(c.st["locked"]), c.speed   # locked only while still: the subzone guard keeps its spot
+    ch = c.st["challenge"]
     # Out of the room it was shut in, the clock runs while any other room leads: Leela, carried out
     # as the door shut, read Kitchen, Foyer and Great Room by turns and was held inside 22 minutes.
     # A far room too (it still needs its far margin every cycle): Socks, 2026-12-09 18:50, out of the
     # shut Office, read Foyer and Kitchen by turns and was held 6+ minutes. Not into another shut room.
-    shutting = list(state.shut_in.get(entity) or ()) if incumbent == home else None
-    carry = shutting is not None and best not in closed
+    shutting = list(c.state.shut_in.get(c.entity) or ()) if c.incumbent == c.home else None
+    carry = shutting is not None and best not in c.barred
     same = bool(ch) and ch.get("zone") == best
     own_since = ch.get("own_since", ch["since"]) if same else None   # this room's own lead
     if ch and carry and ch.get("home") == shutting:
@@ -9451,23 +9470,25 @@ def _room_rest(c):
         # A room no longer carried onto (its door shut meanwhile) keeps only its own time.
         since = own_since if ch.get("home") else ch["since"]
     else:
-        since = challenge_since if challenge_since is not None else now
+        since = challenge_since if challenge_since is not None else c.now
     if own_since is None:
-        own_since = now if ch and carry and ch.get("home") == shutting else since
-    far = carry and _far_move(zone_polys, incumbent, best, scale)
-    if now - since >= dwell and not hold and not (far and now - own_since < _tuning(layout, "far_move_secs")):
-        st.update(zone=best, since=now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
-        return best, False, speed
+        own_since = c.now if ch and carry and ch.get("home") == shutting else since
+    far = carry and _far_move(c.zone_polys, c.incumbent, best, c.scale)
+    if c.now - since >= dwell and not c.hold and not (far and c.now - own_since < _tuning(c.layout, "far_move_secs")):
+        c.st.update(zone=best, since=c.now, challenge=None, locked=False, clear=None, left_at=None, agree=None)
+        return best, False, c.speed
     # hold: a floor challenge is running, so a switch here can only name a
     # room on a floor the thing is about to lose (the 16 s of "Catwalk" seen
     # on the way from the bedroom to the office below). The challenge keeps
     # its clock, so a challenge that lapses costs the room switch nothing.
-    st["challenge"] = {"zone": best, "since": since, "own_since": own_since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
-    return incumbent, bool(st["locked"]), speed
+    c.st["challenge"] = {"zone": best, "since": since, "own_since": own_since, **({"still": True} if c.still else {}), **({"home": shutting} if carry else {})}
+    return c.incumbent, bool(c.st["locked"]), c.speed
 
 
 ROOM_STEPS = (_room_evidence, _room_shut_in_ends, _room_pet_out, _room_phone_out, _room_shut_in,
-              _room_barred, _room_let_in, _room_best, _room_first_pick, _room_rest)
+              _room_barred, _room_let_in, _room_best, _room_first_pick, _room_put_down,
+              _room_anchor, _room_clear, _room_agree, _room_habits, _room_still, _room_lock, _room_parked,
+              _room_unlock, _room_challenge)
 
 
 def _inset_m(zone_polys, zone, point, scale):

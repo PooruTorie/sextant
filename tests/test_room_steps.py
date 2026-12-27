@@ -1,4 +1,5 @@
 """The room election's named steps, and the door rules their order keeps."""
+import numpy as np
 import pytest
 import sextant
 from sextant import engine_state
@@ -17,18 +18,20 @@ def state():
     return engine_state.EngineState()
 
 
-def _elect(state, t, x, entity="x", kind=None, **given):
-    """The room published for a thing whose fix is at ``x``, with no smoothing, lock or warm-up."""
+def _elect(state, t, x, entity="x", kind=None, tuning=None, kf=None, **given):
+    """The room published for a thing whose fix is at ``x``, with no smoothing, lock or warm-up unless ``tuning`` says so."""
     layout = {"thing_classes": {entity: kind} if kind else {},
-              "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 600.0}}
+              "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 600.0, **(tuning or {})}}
     instant = "Kitchen" if x < 100 else "Hall" if x < 400 else "Office"
-    return sextant._elect_zone(state, entity, "F", instant, Point(x, 50), None, _rooms(), 100.0, layout, now=float(t), **given)[0]
+    return sextant._elect_zone(state, entity, "F", instant, Point(x, 50), kf, _rooms(), 100.0, layout, now=float(t), **given)[0]
 
 
 def test_the_room_steps_and_their_order():
     assert [step.__name__ for step in sextant.ROOM_STEPS] == [
         "_room_evidence", "_room_shut_in_ends", "_room_pet_out", "_room_phone_out", "_room_shut_in",
-        "_room_barred", "_room_let_in", "_room_best", "_room_first_pick", "_room_rest"]
+        "_room_barred", "_room_let_in", "_room_best", "_room_first_pick", "_room_put_down",
+        "_room_anchor", "_room_clear", "_room_agree", "_room_habits", "_room_still", "_room_lock", "_room_parked",
+        "_room_unlock", "_room_challenge"]
 
 
 def test_a_pet_let_out_is_not_shut_in_again_the_same_cycle(state):
@@ -91,3 +94,74 @@ def test_the_cycle_that_lets_a_phone_in_does_not_count_as_held_out(state):
     got = [_elect(state, t, HALL, kind="phone", **shut) for t in range(10, 620, 10)]
     assert got == ["Office"] * 60 + ["Hall"]
     assert state.held_out["x"] == ["F", "Hall", 10.0, 600.0]   # not 610, when it was let in
+
+
+# Rooms 1 m wide leave 0.5 m of inset; no smoothed lead switches within these tests.
+CLEAR = {"zone_clear_inset_m": 0.3, "zone_switch_secs": 9999.0}
+
+
+def _put_down(state, t, x, **given):
+    """A put-down thing's cycle: not moving (the filter's speed is 0), locked after 30 s, its share smoothed."""
+    kf = {"floor": "F", "P": np.diag([1.0] * 4), "x": np.array([x, 50.0, 0.0, 0.0])}
+    return _elect(state, t, x, kf=kf, parks=True, tuning={**CLEAR, "stationary_secs": 30.0, "zone_prob_smoothing": 0.9}, **given)
+
+
+def test_a_thing_locked_this_cycle_is_not_parked_until_the_next(state):
+    for t in (10, 20, 30):
+        _put_down(state, t, OFFICE)
+    st = state.zone_state["x"]
+    assert not st["locked"]
+    # 1.5 m out of the Office, whose smoothed share still leads: it locks, and only the unlock path sets away_since.
+    assert _put_down(state, 40, HALL) == "Office"
+    assert st["locked"] and st["away_since"] == 40.0
+    # Parked from the next cycle on: the unlock path would have cleared it back inside.
+    assert _put_down(state, 50, OFFICE) == "Office"
+    assert st["locked"] and st["away_since"] == 40.0
+
+
+def test_a_tags_own_motion_unparks_before_the_clear_move_is_read(state):
+    for t in (10, 20, 30, 40):
+        _put_down(state, t, OFFICE)
+    st = state.zone_state["x"]
+    assert st["locked"]
+    _put_down(state, 50, HALL)
+    assert st["locked"] and st["clear"] is None   # parked: no clear-move shortcut
+    _put_down(state, 60, HALL, slot="shake")
+    assert not st["locked"] and st["clear"] == ("Hall", 60.0)
+
+
+def test_an_anchor_wins_over_a_clear_fix_in_another_room(state):
+    got = {}
+    for entity, anchor in (("clear", None), ("both", Point(HALL, 50))):
+        assert _elect(state, 0, 50, entity=entity, tuning=CLEAR) == "Kitchen"
+        assert _elect(state, 10, OFFICE, entity=entity, tuning=CLEAR) == "Kitchen"
+        got[entity] = _elect(state, 20, OFFICE, entity=entity, tuning=CLEAR, anchor_point=anchor)
+    assert got == {"clear": "Office", "both": "Hall"}
+
+
+def test_the_room_left_by_an_anchor_learns_nothing(state):
+    _elect(state, 0, HALL)
+    _elect(state, 10, HALL)
+    assert state.habits_step["x"][0] == 10.0   # the Hall, sure of itself, learns
+    assert _elect(state, 20, HALL, anchor_point=Point(OFFICE, 50)) == "Office"
+    assert state.habits_step["x"][0] == 10.0 and state.habits_last["x"] == 20.0
+
+
+@pytest.mark.parametrize("rule, given", [("zone_clear_secs", {}), ("zone_agree_secs", {"near_point": Point(OFFICE, 50)})])
+def test_the_room_left_by_a_clear_or_agreed_move_learns_nothing(state, rule, given):
+    """Its smoothed share still says the Hall, for sure, on the cycle that moves it."""
+    tuning = {**CLEAR, "zone_prob_smoothing": 0.95, "zone_clear_secs": 0.0, "zone_agree_secs": 0.0, rule: 10.0}
+    for t, x in ((0, HALL), (10, HALL), (20, OFFICE)):
+        assert _elect(state, t, x, tuning=tuning, **given) == "Hall"
+    assert state.habits_step["x"][0] == 20.0
+    assert _elect(state, 30, OFFICE, tuning=tuning, **given) == "Office"
+    assert state.habits_step["x"][0] == 20.0 and state.habits_last["x"] == 30.0
+
+
+def test_a_shake_on_the_cycle_of_the_first_pick_does_not_restart_the_still_clock(state):
+    _put_down(state, 10, OFFICE, slot="shake")
+    for t in (20, 30):
+        _put_down(state, t, OFFICE)
+    assert not state.zone_state["x"]["locked"]
+    _put_down(state, 40, OFFICE)
+    assert state.zone_state["x"]["locked"]   # 30 s after the first pick
