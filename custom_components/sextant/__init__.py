@@ -10070,6 +10070,25 @@ def _restore_code(hass, dropped: list, package: str, domain: str) -> None:
         setattr(parent, domain, sys.modules[package])
 
 
+def _stop_loops(hass) -> None:
+    """Take back what a setup left running: its listeners and timers, then its two loops."""
+    # Everything setup attached to: the state listener, Bermuda's coordinator
+    # (and a retry still waiting for it), and the start event when Home
+    # Assistant had not started yet - each would otherwise outlive the unload.
+    for key in ("sextant_state_listener_unsub", "sextant_bermuda_listener_unsub",
+                "sextant_bermuda_retry_unsub", "sextant_started_unsub"):
+        unsub = hass.data.pop(key, None)
+        if unsub:
+            try:
+                unsub()
+            except Exception as e:  # noqa: BLE001 - one stale handle must not stop the unload
+                _LOGGER.debug("Unsubscribing %s on unload: %s", key, e)
+    for key in ("sextant_update_task", "sextant_radar_task"):
+        task = hass.data.pop(key, None)
+        if task:
+            task.cancel()
+
+
 async def _reset_runtime_state(hass, forget: bool = False) -> list:
     """As after a restart, nothing of the old code's may be left to reuse.
 
@@ -10079,7 +10098,8 @@ async def _reset_runtime_state(hass, forget: bool = False) -> list:
     so what it keeps under its own domain is left to it.
     """
     from .storage import LAYOUT_LOCK, LAYOUT_VERSION  # noqa: PLC0415
-    await cycle_recorder.async_close(hass)   # a setup that failed was never unloaded, and its recording is still open
+    _stop_loops(hass)   # a setup that failed was never unloaded: its loops still run, and its recording is still open
+    await cycle_recorder.async_close(hass)
     # Under the layout lock, and with no await inside: a layout save still
     # in flight finishes first, instead of landing on the new code's state.
     async with LAYOUT_LOCK:
@@ -10716,26 +10736,11 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     if stop_robots := hass.data.get("sextant_robot_tick_stop"):
         stop_robots()
 
-    # Everything setup attached to: the state listener, Bermuda's coordinator
-    # (and a retry still waiting for it), and the start event when Home
-    # Assistant had not started yet - each would otherwise outlive the unload.
-    for key in ("sextant_state_listener_unsub", "sextant_bermuda_listener_unsub",
-                "sextant_bermuda_retry_unsub", "sextant_started_unsub"):
-        unsub = hass.data.pop(key, None)
-        if unsub:
-            try:
-                unsub()
-            except Exception as e:  # noqa: BLE001 - one stale handle must not stop the unload
-                _LOGGER.debug("Unsubscribing %s on unload: %s", key, e)
-
     # Stop the loop before anything below can fail and return early (which
     # left it running against half-torn-down state), and write the runtime
     # out: setup restores it, and a reload would otherwise rewind every
     # election to the last periodic save, up to a minute back.
-    for key in ("sextant_update_task", "sextant_radar_task"):
-        task = hass.data.pop(key, None)
-        if task:
-            task.cancel()
+    _stop_loops(hass)
     await cycle_recorder.async_close(hass)   # before anything below can return early
     await _save_runtime(hass, final=True)
     # The cancelled loop flushes the election log only at the end of a cycle.
