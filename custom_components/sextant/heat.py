@@ -1,13 +1,11 @@
 """The Wi-Fi signal map: what each spot in the house actually gets.
 
-The UniFi controller reports, for every wireless client, the signal its
-access point hears from it (dBm) and which access point that is. Sextant
-knows where some of those clients are: the BLE proxies on Wi-Fi are placed
-on the plan, and a phone or a watch has a BLE fix most of the time it is
-home. Each such reading is a sample - this floor, this spot, this access
-point, this strong - and the samples are pooled in square cells a metre
-across. The map draws the cells: how strong the signal is there, and which
-access point clients are on there.
+UniFi reports the signal its access points hear from wireless clients.
+FRITZ! Mesh also exposes a client's signal sensor; when its Mesh Node sensor
+is selected for a thing, Sextant can place that reading at the thing's BLE
+fix. The BLE proxies on Wi-Fi are placed on the plan and provide reference
+samples. Each reading is pooled in a one-metre cell, showing signal strength
+and which access point the client was using.
 
 It is measured, never predicted: a cell nobody has stood in stays empty.
 And it is the signal to the access point the client is on, not to every

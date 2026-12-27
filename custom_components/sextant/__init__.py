@@ -5944,10 +5944,41 @@ def _wifi_reading(raw, now):
     return ap, float(signal), heat_mod.band_of(raw.get("radio"), raw.get("channel"))
 
 
+@world.reads("registry.fritzmesh_sensor_devices", default={})
+def _fritzmesh_sensor_devices(hass, mesh_entities):
+    """{thing: {mac, signal_entity}} for selected Mesh Node sensors whose
+    FRITZ! Mesh device has one unambiguous dBm sensor."""
+    try:
+        ent_reg, dev_reg = er.async_get(hass), dr.async_get(hass)
+    except Exception:  # noqa: BLE001 - registry unavailable during startup or replay
+        return {}
+    out = {}
+    for thing, entity_id in (mesh_entities or {}).items():
+        entry = ent_reg.async_get(entity_id)
+        device = dev_reg.async_get(entry.device_id) if entry and entry.platform == "fritzmesh" and entry.device_id else None
+        if device is None:
+            continue
+        mac = next((wifi_mod.norm_mac(value) for kind, value in getattr(device, "connections", ()) or ()
+                    if kind == "mac" and wifi_mod.norm_mac(value)), None)
+        if not mac:
+            continue
+        signals = []
+        for candidate in er.async_entries_for_device(ent_reg, device.id):
+            if candidate.platform != "fritzmesh" or candidate.domain != "sensor":
+                continue
+            state = world.state(hass, candidate.entity_id)
+            unit = str((getattr(state, "attributes", {}) or {}).get("unit_of_measurement") or "").lower()
+            if unit == "dbm":
+                signals.append(candidate.entity_id)
+        if len(signals) == 1:
+            out[thing] = {"mac": mac, "signal_entity": signals[0]}
+    return out
+
+
 def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
     """Samples for the Wi-Fi signal map (heat.py): every placed proxy on the
-    Wi-Fi, where it is (the reference), and each person's phone and watch
-    where its BLE fix puts it this cycle."""
+    Wi-Fi, where it is (the reference), each person's phone and watch, and
+    each selected FRITZ! Mesh client's signal at its current BLE fix."""
     global _wifi_heat_tick
     if 0 <= now - _wifi_heat_tick < WIFI_HEAT_EVERY_S:
         return
@@ -5955,9 +5986,7 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
     floors = {f.get("name"): f for f in layout.get("floor") or [] if isinstance(f, dict) and f.get("name")}
     proxies = {mac for floor in floors.values() for rc in floor.get("receivers") or []
                if isinstance(rc, dict) and isinstance(rc.get("cords"), dict) for mac in heat_mod.wifi_macs_of_proxy(rc.get("address"))}
-    clients = _unifi_clients(hass, proxies | _assigned_macs(view))
-    if not clients:
-        return
+    clients = _unifi_clients(hass, proxies | _assigned_macs(view)) or {}
     macs = set(clients)
     for name, floor in floors.items():
         scale = floor.get("scale")
@@ -5990,6 +6019,27 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
             got = _wifi_reading(clients[mac], now)
             if floor and got and isinstance(cords, (list, tuple)) and len(cords) >= 2:
                 heat_mod.add(_wifi_heat, row["floor"], cords[0], cords[1], floor.get("scale"), got[0], got[1], mac, now, band=got[2])
+    for thing, info in (view.get("mesh_sensor_devices") or {}).items():
+        mac, ap = info.get("mac"), (view.get("thing_aps") or {}).get(thing)
+        row = rows.get(thing) or {}
+        floor, cords = floors.get(row.get("floor")), row.get("cords")
+        updated = row.get("updated")
+        if (not mac or not ap or not floor or not isinstance(cords, (list, tuple)) or len(cords) < 2
+                or not isinstance(updated, (int, float)) or not 0 <= now - updated <= WIFI_HEAT_FIX_S
+                or updated <= _frame_moved_at.get(row.get("floor"), 0.0)
+                or not heat_mod.due(_wifi_heat, mac, now)):
+            continue
+        state = world.state(hass, info.get("signal_entity"))
+        if state is None:
+            continue
+        last_updated = getattr(state, "last_updated", None)
+        if last_updated is not None and now - last_updated.timestamp() > WIFI_HEAT_SEEN_S:
+            continue
+        try:
+            dbm = float(state.state)
+        except (TypeError, ValueError):
+            continue
+        heat_mod.add(_wifi_heat, row["floor"], cords[0], cords[1], floor.get("scale"), ap, dbm, mac, now)
 
 
 def wifi_heat_report(hass, layout, floor=None, band=None):
@@ -6104,6 +6154,7 @@ def _wifi_cycle(hass, layout, by_person):
         state = world.state(hass, entity)
         mesh_states[thing] = getattr(state, "state", None)
     thing_aps = wifi_mod.fritzmesh_sensor_aps(mesh_states, fritz_nodes.values())
+    mesh_sensor_devices = _fritzmesh_sensor_devices(hass, mesh_entities)
     # UniFi tracks its own APs and switches as router trackers; FRITZ! Mesh
     # lists its mesh nodes directly. Neither is a phone.
     known = _wifi_store.setdefault("clients", {})
@@ -6172,7 +6223,8 @@ def _wifi_cycle(hass, layout, by_person):
         if person is not None:
             assigned.setdefault(person, []).append({"entity": tracker, "how": why, "confidence": conf})
     return {"candidates": cands, "aps": aps, "assigned": assigned, "names": names, "people": set(people),
-            "thing_aps": thing_aps, "thing_mesh_entities": mesh_entities}
+            "thing_aps": thing_aps, "thing_mesh_entities": mesh_entities,
+            "mesh_sensor_devices": mesh_sensor_devices}
 
 
 def _wifi_for(person, view, skip=()):

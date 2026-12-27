@@ -374,6 +374,34 @@ def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cy
     assert [entry["mac"] for entry in core._network_access_points(hass)] == [ap.mac]
 
 
+def test_fritzmesh_selected_sensor_device_exposes_client_mac_and_unique_dbm_entity(monkeypatch):
+    import types
+
+    import sextant as core
+
+    mesh = types.SimpleNamespace(entity_id="sensor.phone_mesh_node", platform="fritzmesh",
+                                 device_id="client", domain="sensor")
+    signal = types.SimpleNamespace(entity_id="sensor.phone_signal", platform="fritzmesh",
+                                   device_id="client", domain="sensor")
+    device = types.SimpleNamespace(id="client", connections={("mac", "AA-BB-CC-00-04-91")})
+    ent_reg = types.SimpleNamespace(
+        async_get=lambda entity: mesh if entity == mesh.entity_id else None,
+    )
+    monkeypatch.setattr(core.er, "async_get", lambda _h: ent_reg)
+    monkeypatch.setattr(core.er, "async_entries_for_device", lambda _r, _id: [mesh, signal])
+    monkeypatch.setattr(core.dr, "async_get", lambda _h: types.SimpleNamespace(async_get=lambda _id: device))
+    monkeypatch.setattr(core.world, "state", lambda _h, entity:
+                        types.SimpleNamespace(attributes={"unit_of_measurement": "dBm"}) if entity == signal.entity_id else None)
+    assert core._fritzmesh_sensor_devices(None, {"phone": mesh.entity_id}) == {
+        "phone": {"mac": "aa:bb:cc:00:04:91", "signal_entity": signal.entity_id},
+    }
+    monkeypatch.setattr(core.er, "async_entries_for_device", lambda _r, _id: [mesh, signal, types.SimpleNamespace(
+        entity_id="sensor.phone_signal_2", platform="fritzmesh", device_id="client", domain="sensor")])
+    monkeypatch.setattr(core.world, "state", lambda _h, _entity:
+                        types.SimpleNamespace(attributes={"unit_of_measurement": "dBm"}))
+    assert core._fritzmesh_sensor_devices(None, {"phone": mesh.entity_id}) == {}
+
+
 def test_wifi_access_points_are_remembered_until_the_layout_version_moves(monkeypatch):
     class Hass:
         pass

@@ -293,11 +293,11 @@ client: the signal its access point hears from it, in dBm. They are placed
 where Sextant knows the client is:
 
 [FRITZ! Mesh](https://github.com/werthdavid/homeassistant-fritzmesh) can
-supply the access-point list and client-to-node associations, but it does not
-report signal strength. The signal map needs UniFi's dBm readings; placing
-FRITZ! Mesh access points alone cannot create samples or an estimate.
-For an individual thing's current AP link on the plan, select its client's
-`*_mesh_node` sensor under **More options** in the thing editor.
+supply the access-point list and client-to-node associations. Select a
+client's `*_mesh_node` sensor under **More options** in the thing editor to
+show its AP link and use its dBm sensor as a measured sample at the thing's
+BLE position. Mesh readings have no band information; UniFi proxy readings
+provide the reference samples. Placing access points alone creates no samples.
 
 - **The proxies on the Wi-Fi**, where they are placed. An ESP32's Bluetooth
   address is its Wi-Fi address plus two, which is how each proxy is matched

@@ -183,7 +183,8 @@ connected to. To use it for a specific thing, choose that client's
 `*_mesh_node` sensor under **More options → FRITZ! Mesh node sensor**; its
 current node becomes that thing's connected AP. Automatic person matching can
 also use the association by MAC with an existing router `device_tracker`.
-FRITZ! Mesh itself does not create device trackers or report signal strength.
+The sensor also lets the Wi-Fi map use that thing's dBm reading at its BLE
+position; FRITZ! Mesh does not create router `device_tracker` entities.
 
 - **Whose is it.** Every cycle a person is placed by BLE, each candidate
   tracker is scored by whether its access point's place agrees with where
