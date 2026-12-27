@@ -1,6 +1,11 @@
 """Wi-Fi association (wifi.py): candidates, footprints, matching, the floor hint."""
+import asyncio
+import json
+
 import sextant  # noqa: F401
-from sextant import persons, wifi
+from sextant import group_wifi, heat, persons, storage, wifi
+
+from conftest import make_hass
 
 
 def _states():
@@ -187,22 +192,18 @@ def _ap_layout():
 
 
 def test_a_placed_access_point_is_on_the_floor_and_in_the_room_it_was_placed_in():
-    import sextant as core
-
     class Hass:   # no registries: the plan alone places them
         pass
-    aps = core._wifi_access_points(Hass(), _ap_layout(), ["AA:BB:CC:00:01:01", "aa:bb:cc:00:01:02", "aa:bb:cc:00:07:5b"])
+    aps = group_wifi._wifi_access_points(Hass(), _ap_layout(), ["AA:BB:CC:00:01:01", "aa:bb:cc:00:01:02", "aa:bb:cc:00:07:5b"])
     assert aps["aa:bb:cc:00:01:01"] == {"name": "Kitchen E7", "floor": "Ground", "room": "Kitchen", "area_id": None, "floor_id": None, "placed": True}
     # Outside every room: the floor still counts.
     assert aps["aa:bb:cc:00:01:02"]["floor"] == "Ground" and aps["aa:bb:cc:00:01:02"]["room"] is None
     assert "aa:bb:cc:00:07:5b" not in aps   # not placed, and no registry to place it by
-    assert core._wifi_access_points(Hass(), _ap_layout(), []) == {}
+    assert group_wifi._wifi_access_points(Hass(), _ap_layout(), []) == {}
 
 
 def test_unifi_access_points_reads_every_hub_and_survives_one_not_set_up():
     import types
-
-    import sextant as core
 
     dev = lambda raw: types.SimpleNamespace(raw=raw)   # noqa: E731
     hub = types.SimpleNamespace(api=types.SimpleNamespace(devices={"a": dev({"type": "uap", "mac": "aa:bb:cc:00:01:01", "name": "Kitchen E7", "num_sta": 4, "state": 1}),
@@ -211,34 +212,30 @@ def test_unifi_access_points_reads_every_hub_and_survives_one_not_set_up():
 
     class Hass:
         config_entries = types.SimpleNamespace(async_entries=lambda domain: entries if domain == "unifi" else [])
-    aps = core._unifi_access_points(Hass())
+    aps = group_wifi._unifi_access_points(Hass())
     assert [(a["mac"], a["name"], a["clients"]) for a in aps] == [("aa:bb:cc:00:01:01", "Kitchen E7", 4)]
 
     # No hub set up (no integration, or still starting): not known, rather
     # than a controller with no access points.
     entries[:] = [types.SimpleNamespace(runtime_data=None)]
-    assert core._unifi_access_points(Hass()) is None
+    assert group_wifi._unifi_access_points(Hass()) is None
     entries[:] = [types.SimpleNamespace(runtime_data=types.SimpleNamespace(api=types.SimpleNamespace(devices={})))]
-    assert core._unifi_access_points(Hass()) == []
+    assert group_wifi._unifi_access_points(Hass()) == []
 
 
 def test_a_hyphenated_ap_mac_matches_the_access_point_placed_on_the_plan():
-    import sextant as core
-
     states = [("device_tracker.iphone", "home", {"source_type": "router", "mac": "AA-BB-CC-00-04-91", "ap_mac": "AA-BB-CC-00-01-01", "friendly_name": "iPhone"})]
     c = wifi.candidates(states, ap_macs=["aa:bb:cc:00:01:01"])
     assert c["device_tracker.iphone"]["ap"] == "aa:bb:cc:00:01:01" and c["device_tracker.iphone"]["mac"] == "aa:bb:cc:00:04:91"
 
     class Hass:
         pass
-    aps = core._wifi_access_points(Hass(), _ap_layout(), [c["device_tracker.iphone"]["ap"], "AA-BB-CC-00-01-02"])
+    aps = group_wifi._wifi_access_points(Hass(), _ap_layout(), [c["device_tracker.iphone"]["ap"], "AA-BB-CC-00-01-02"])
     assert aps["aa:bb:cc:00:01:01"]["room"] == "Kitchen" and aps["aa:bb:cc:00:01:02"]["placed"] is True
 
 
 def test_wifi_cycle_candidates_match_a_second_pass_with_the_access_points_ruled_out():
     import types
-
-    import sextant as core
 
     states = _states() + [("device_tracker.e7_switch", "home", {"source_type": "router", "mac": "aa:bb:cc:00:01:01", "ap_mac": "aa:bb:cc:00:01:02", "friendly_name": "E7"})]
     st = [types.SimpleNamespace(entity_id=e, state=s, attributes=a) for e, s, a in states]
@@ -252,9 +249,9 @@ def test_wifi_cycle_candidates_match_a_second_pass_with_the_access_points_ruled_
             @staticmethod
             def get(_entity):
                 return None
-    store = core._wifi_store
+    store = group_wifi._wifi_store
     store["clients"] = {}
-    view = core._wifi_cycle(Hass(), _ap_layout(), {})
+    view = group_wifi._wifi_cycle(Hass(), _ap_layout(), {})
     infra = {c["ap"] for c in wifi.candidates(states, known={}).values() if c.get("ap")}
     assert view["candidates"] == wifi.candidates(states, infra, {})
     assert "device_tracker.e7_switch" not in view["candidates"] and "device_tracker.iphone" in view["candidates"]
@@ -263,51 +260,85 @@ def test_wifi_cycle_candidates_match_a_second_pass_with_the_access_points_ruled_
     st.append(types.SimpleNamespace(entity_id="person.alex", state="home", attributes={"friendly_name": "Alex Smith"}))
     Hass.states.get = staticmethod(lambda e: next((x for x in st if x.entity_id == e), None))
     states[0][2]["friendly_name"] = "Alex's iPhone"
-    assert core._wifi_cycle(Hass(), _ap_layout(), {"person.alex": []})["assigned"]["person.alex"][0]["how"] == "name"
-    assert core._wifi_cycle(Hass(), {**_ap_layout(), "wifi_ignored": ["device_tracker.iphone"]}, {"person.alex": []})["assigned"] == {}
+    assert group_wifi._wifi_cycle(Hass(), _ap_layout(), {"person.alex": []})["assigned"]["person.alex"][0]["how"] == "name"
+    assert group_wifi._wifi_cycle(Hass(), {**_ap_layout(), "wifi_ignored": ["device_tracker.iphone"]}, {"person.alex": []})["assigned"] == {}
 
 
 def test_wifi_access_points_are_remembered_until_the_layout_version_moves(monkeypatch):
-    import sextant as core
-
     class Hass:
         pass
     calls = []
-    real = core._wifi_access_points_uncached
-    monkeypatch.setattr(core, "_wifi_access_points_uncached", lambda *a: calls.append(1) or real(*a))
+    real = group_wifi._wifi_access_points_uncached
+    monkeypatch.setattr(group_wifi, "_wifi_access_points_uncached", lambda *a: calls.append(1) or real(*a))
     version = [1]
-    monkeypatch.setattr(core, "get_layout_version", lambda _h: version[0])
-    core._wifi_ap_cache.update(key=None, at=0.0, out=None)
+    monkeypatch.setattr(group_wifi, "get_layout_version", lambda _h: version[0])
+    group_wifi._wifi_ap_cache.update(key=None, at=0.0, out=None)
     macs = ["aa:bb:cc:00:01:01"]
-    first = core._wifi_access_points(Hass(), _ap_layout(), macs)
+    first = group_wifi._wifi_access_points(Hass(), _ap_layout(), macs)
     first["aa:bb:cc:00:01:01"]["name"] = "mutated"
-    again = core._wifi_access_points(Hass(), _ap_layout(), macs)
+    again = group_wifi._wifi_access_points(Hass(), _ap_layout(), macs)
     assert len(calls) == 1 and again["aa:bb:cc:00:01:01"]["name"] == "Kitchen E7"
-    core._wifi_access_points(Hass(), _ap_layout(), macs + ["aa:bb:cc:00:01:02"])
+    group_wifi._wifi_access_points(Hass(), _ap_layout(), macs + ["aa:bb:cc:00:01:02"])
     version[0] = 2
-    core._wifi_access_points(Hass(), _ap_layout(), macs)
+    group_wifi._wifi_access_points(Hass(), _ap_layout(), macs)
     assert len(calls) == 3
 
 
 def test_a_watch_gives_no_floor_hint_only_a_phone_does(monkeypatch):
-    import sextant as s
     layout = {"tuning": {"wifi_floor_weight": 0.5}, "thing_owners": {"w": "person.m"}, "thing_classes": {"w": "watch"}}
     odds = {"Ground": 1.0}
     for entity, name, want in (("device_tracker.watch_2", "Watch", 1.0), ("device_tracker.iphone_3", "iPhone", 0.5)):
-        monkeypatch.setattr(s, "_wifi_now", {"by_person": {"person.m": {"entity": entity, "odds": odds}},
+        monkeypatch.setattr(group_wifi, "_wifi_now", {"by_person": {"person.m": {"entity": entity, "odds": odds}},
                                              "candidates": {entity: {"name": name}}})
-        assert s._wifi_floor_factor("w", layout, "Upstairs") == want
+        assert group_wifi._wifi_floor_factor("w", layout, "Upstairs") == want
     assert wifi.is_watch("device_tracker.x", "Michelle's Apple Watch") and not wifi.is_watch("device_tracker.iphone")
 
 
 def test_a_watch_listed_first_falls_through_to_the_phone(monkeypatch):
-    import sextant as s
     layout = {"tuning": {"wifi_floor_weight": 0.5}, "thing_owners": {"w": "person.m"}, "thing_classes": {"w": "watch"}}
     view = {"assigned": {"person.m": [{"entity": "device_tracker.watch_2"}, {"entity": "device_tracker.iphone_3"}]},
             "candidates": {"device_tracker.watch_2": {"name": "Watch", "home": True, "ap": "garage"},
                            "device_tracker.iphone_3": {"name": "iPhone", "home": True, "ap": "hall"}},
             "aps": {"garage": {"floor": "Ground"}, "hall": {"floor": "Upstairs"}},
             "by_person": {"person.m": {"entity": "device_tracker.watch_2", "odds": {"Ground": 1.0}}}}
-    monkeypatch.setattr(s, "_wifi_now", view)
-    assert s._wifi_floor_factor("w", layout, "Upstairs") == 1.0   # the phone's hall access point
-    assert s._wifi_floor_factor("w", layout, "Ground") == 0.5
+    monkeypatch.setattr(group_wifi, "_wifi_now", view)
+    assert group_wifi._wifi_floor_factor("w", layout, "Upstairs") == 1.0   # the phone's hall access point
+    assert group_wifi._wifi_floor_factor("w", layout, "Ground") == 0.5
+
+
+def test_the_runtime_file_keeps_its_wifi_key(tmp_path, monkeypatch):
+    old = {"aps": {"aa:bb:cc:00:01:01": {"floors": {"Ground": 12.0}, "rooms": {"Kitchen": 12.0}}},
+           "matches": {"device_tracker.iphone": {"person.alex": {"agree": 10.0, "cycles": 12.0}}},
+           "clients": {"device_tracker.iphone": {"mac": "aa:bb:cc:00:04:91"}}}
+    hass, store = make_hass(tmp_path), group_wifi._wifi_store
+    monkeypatch.setattr(sextant, "_wifi_heat_saved_at", 0.0)
+    before = dict(store)
+    try:
+        store.clear()
+        hass._store_backing[storage.STORAGE_KEY_RUNTIME] = {"saved_at": 1000.0, "things": {}, "wifi": json.loads(json.dumps(old))}
+        for _ in range(2):   # the file as it was, then the one just written
+            asyncio.run(sextant._restore_runtime(hass))
+            assert group_wifi._wifi_store is store and store == old
+            del hass._store_backing[storage.STORAGE_KEY_RUNTIME]   # so that what is read below was written here
+            asyncio.run(sextant._save_runtime(hass))
+            assert json.dumps(hass._store_backing[storage.STORAGE_KEY_RUNTIME]["wifi"]) == json.dumps(old)
+            store.clear()
+    finally:
+        store.clear()
+        store.update(before)
+
+
+def test_the_signal_map_is_loaded_and_saved_as_it_lies_on_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(group_wifi, "_wifi_heat", {"cells": {"gone": {}}})
+    monkeypatch.setattr(sextant, "_wifi_heat_saved_at", 0.0)
+    hass, stored = make_hass(tmp_path), heat.new_store()
+    assert heat.add(stored, "Ground", 10, 10, 100.0, "aa:bb:cc:00:01:01", -50, "proxy", 0, reference=True)
+    stored["last"] = {}   # not kept over a restart
+    hass._store_backing[storage.STORAGE_KEY_WIFI_HEAT] = json.loads(json.dumps(stored))
+    asyncio.run(sextant._start_engine(hass))
+    assert group_wifi._wifi_heat == stored
+    hass._store_backing.pop(storage.STORAGE_KEY_WIFI_HEAT)
+    asyncio.run(sextant._save_runtime(hass))
+    assert hass._store_backing[storage.STORAGE_KEY_WIFI_HEAT] == stored
+    asyncio.run(sextant._start_engine(make_hass(tmp_path / "new")))
+    assert group_wifi._wifi_heat == heat.new_store()

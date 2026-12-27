@@ -20,7 +20,7 @@ import sys
 import types
 
 import sextant
-from sextant import bermuda_source
+from sextant import bermuda_source, group_wifi
 
 from test_positioning import SCALE, run
 
@@ -739,8 +739,6 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
     """The call sites, not just the helper: both read names and areas through
     a registry whose deprecated mapping use raises. _unifi_access_points
     swallows exceptions, so the registry-derived name is what proves it."""
-    import sextant as core
-
     # The test environment's Home Assistant is a stub: give it the two
     # registry modules the call sites import.
     helpers = sys.modules.get("homeassistant.helpers") or types.ModuleType("homeassistant.helpers")
@@ -762,12 +760,12 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
     class Hass:
         config_entries = types.SimpleNamespace(async_entries=lambda domain: [types.SimpleNamespace(runtime_data=hub)] if domain == "unifi" else [])
 
-    aps = core._unifi_access_points(Hass())
+    aps = group_wifi._unifi_access_points(Hass())
     assert [(a["name"], a["area_id"]) for a in aps] == [("Kitchen E7", "kitchen")]   # from the registry
 
     layout = {"floor": [{"name": "Ground", "floor_id": "ground", "zones": [
         {"entity_id": "Kitchen", "area_id": "kitchen", "cords": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}]}]}]}
-    placed = core._wifi_access_points(Hass(), layout, ["aa:bb:cc:00:01:01"])
+    placed = group_wifi._wifi_access_points(Hass(), layout, ["aa:bb:cc:00:01:01"])
     assert placed["aa:bb:cc:00:01:01"]["room"] == "Kitchen" and placed["aa:bb:cc:00:01:01"]["name"] == "Kitchen E7"
 
 

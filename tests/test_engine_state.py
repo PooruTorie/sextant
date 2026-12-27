@@ -488,7 +488,8 @@ ENTRY_POINTS = {"_cycle_once", "_start_engine", "async_unload_entry", "_save_run
                 "_update_people", "drop_thing", "sweep_untracked_things",
                 "_elect_zone"}   # until the room election moves and it takes a state of its own
 # The same for code that runs at import: only the groups attaching their hooks.
-AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)"]
+AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)",
+             "group_wifi.attach(_engine.hooks)"]
 
 
 def _source(module):

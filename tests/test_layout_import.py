@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import sextant
-from sextant import group_radar, layout_import
+from sextant import api, group_radar, group_wifi, hooks, layout_import
 from sextant import storage as st
 
 from conftest import make_hass
@@ -461,7 +461,7 @@ def test_adopting_with_a_transform_moves_sextants_items_marks_and_wifi_map(tmp_p
     run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground Floor", "x": 100.0, "y": 0.0},
                                        {"id": 2, "floor": "Upstairs", "x": 1.0, "y": 1.0}], "next_id": 3}))
     heat = {"cells": {"Ground Floor|0|0": {"t": 1}, "Upstairs|0|0": {"t": 1}}, "bias": {}, "last": {}}
-    monkeypatch.setattr(sextant, "_wifi_heat", heat)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", heat)
     shift = {"a": 2.0, "b": 0.0, "c": 0.0, "d": 2.0, "tx": 7.0, "ty": 0.0}
     sent = _floor(adopt=True, transform=shift, rooms=None, pins=None)   # only the kitchen proxy is DF's
     before = copy.deepcopy(st.get_layout(hass))
@@ -475,6 +475,7 @@ def test_adopting_with_a_transform_moves_sextants_items_marks_and_wifi_map(tmp_p
     assert by == {"kitchen_proxy": {"x": 200.0, "y": 200.0}, "hall_proxy": {"x": 207.0, "y": 0.0}}
     marks = {m["id"]: (m["x"], m["y"]) for m in run(st.load_truth(hass))["marks"]}
     assert marks == {1: (207.0, 0.0), 2: (1.0, 1.0)} and list(heat["cells"]) == ["Upstairs|0|0"]
+    assert list(hass._store_backing[st.STORAGE_KEY_WIFI_HEAT]["cells"]) == ["Upstairs|0|0"]
 
 
 def test_transform_review_edges():
@@ -514,7 +515,7 @@ def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
     sample = {"floors": {"Ground": {"weighted": [[10.0, 0.0, 5.0, 1.0, 2.0]], "bounds": [0, 0, 10, 10], "scale": 50.0}}}
     run(st.save_truth(hass, {"marks": [{"id": 1, "floor": "Ground", "x": 10.0, "y": 0.0, "samples": [sample]}], "next_id": 2}))
     heat = {"cells": {"Ground|0|0": {}, "Ground|Annex|0|0": {}}, "bias": {}, "last": {}}
-    monkeypatch.setattr(sextant, "_wifi_heat", heat)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", heat)
     from sextant import truth
     buf = truth.Buffer()
     buf._by_entity["cat"] = [{"floors": {"Ground": {}, "Up": {}}}]
@@ -545,6 +546,31 @@ def test_a_moved_floor_drops_the_radars_tracks_and_claims_on_it(tmp_path, monkey
     run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
     assert told == [("Ground", True)], "with no cycle running"
     assert group_radar._radar_frame == {"t": 1.0, "targets": [up], "claims": {"dog": up}} and group_radar._radar_tracker.tracks == [up]
+
+
+def test_the_owners_hear_of_a_moved_floor_before_its_rows_move(tmp_path, monkeypatch):
+    class Stuck(dict):
+        def __setitem__(self, key, value):
+            raise RuntimeError("row not moved")
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    monkeypatch.setattr(sextant, "apitricords", [Stuck(ent="cat", floor="Ground", cords=[1.0, 2.0])])
+    told = []
+    monkeypatch.setitem(sextant._engine.hooks["floor_moved"], "test", told.append)
+    with pytest.raises(RuntimeError, match="row not moved"):
+        run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
+    assert told == ["Ground"]
+
+
+def test_a_moved_floor_loses_its_signal_map_cells_and_no_other_floors(monkeypatch):
+    monkeypatch.setattr(api, "_failing", set())
+    cells = {"Ground|0|0": {}, "Ground|-1|2": {}, "Ground|Annex|0|0": {}, "Up|0|0": {}}
+    monkeypatch.setattr(group_wifi, "_wifi_heat", {"cells": cells, "bias": {"phone": 1.0}, "last": {"phone": 5.0}})
+    hooks.floor_moved(sextant._engine.hooks, "Ground")
+    assert group_wifi._wifi_heat == {"cells": {"Ground|Annex|0|0": {}, "Up|0|0": {}}, "bias": {"phone": 1.0}, "last": {"phone": 5.0}}
+    monkeypatch.setattr(group_wifi, "_wifi_heat", {})
+    hooks.floor_moved(sextant._engine.hooks, "Ground")
+    assert group_wifi._wifi_heat == {} and api._failing == set()
 
 
 def test_an_unreadable_truth_store_refuses_and_a_failed_mark_write_puts_the_layout_back(tmp_path, monkeypatch):

@@ -14,7 +14,7 @@ import pytest
 
 import sextant
 from conftest import make_hass
-from sextant import bermuda_source, cycle_log, cycle_recorder, diagnostics, sensor, storage, world, ws
+from sextant import bermuda_source, cycle_log, cycle_recorder, diagnostics, group_wifi, sensor, storage, world, ws
 from test_bermuda_source import _install_bermuda_api
 from test_cycle_log import unpacked
 from test_setup import _Entry, _full_hass
@@ -225,7 +225,7 @@ def _ask_the_registry(hass, slug, name):
     ent_reg.add(f"sensor.{slug}_area", platform="bermuda", device_id=device.id)
     ent_reg.add(f"sensor.{slug}_sextant_battery", unique_id=f"sextant_battery_{slug}")
     _cycle(lambda hass: [ws._typed_device_name(hass, slug), world.in_registry(ent_reg, f"sensor.{slug}_area"),
-                         sensor._registered_battery(hass, slug), sextant._device_count(hass)])(hass)
+                         sensor._registered_battery(hass, slug), group_wifi._device_count(hass)])(hass)
 
 
 _REGISTRY_READERS = {"registry.device_name", "registry.has", "registry.battery", "registry.device_count"}
