@@ -117,7 +117,7 @@ const bandOf = (options) => (["2.4", "5", "6"].includes(options.wifi_heat_band) 
 const modeOf = ({ wifi_heat_mode: m }) => (m === "ap" ? "ap" : m === "measured" || m === "signal" ? "measured" : "estimated");
 
 function create({ lit: { html, nothing }, ui, host }) {
-  let floor = null, key = null, answer = null, stopped = false;
+  let floor = null, key = null, answer = null, stopped = false, asks = 0;
   let heat = null;     // what is drawn: {cells, field, mode, names: {mac: name}, colours: {mac: css}}
   let raster = null, rasterDark = false;
   let at = null;       // the readout point: {x, y, idx} under the pointer (or the last tap)
@@ -152,10 +152,10 @@ function create({ lit: { html, nothing }, ui, host }) {
   }
 
   async function load() {
-    const asked = floor, band = bandOf(host.options);
-    const r = await host.callWS({ type: "sextant/wifi/heat", floor: asked, field: true, ...(band ? { band } : {}) });
-    // Switched off, another floor or another band, while it was on its way.
-    if (stopped || asked !== floor || band !== bandOf(host.options)) return;
+    const mine = ++asks, band = bandOf(host.options);
+    const r = await host.callWS({ type: "sextant/wifi/heat", floor, field: true, ...(band ? { band } : {}) });
+    // Switched off, asked again (another floor, scale or band) or another band picked, while it was on its way.
+    if (stopped || mine !== asks || band !== bandOf(host.options)) return;
     answer = r;
     show();
   }
@@ -216,11 +216,11 @@ function create({ lit: { html, nothing }, ui, host }) {
       const bands = r.bands || [];
       const here = [...new Set(cells.map((c) => c.ap))].sort((a, b) => String(r.aps?.[a] || a).localeCompare(String(r.aps?.[b] || b)));
       return html`<style>
-        .ramp { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-        .ramp i { flex: 1; height: 10px; min-width: 120px; border-radius: 5px; }
-        .apkeys { display: flex; flex-wrap: wrap; gap: 4px 10px; }
-        .apkeys span { display: inline-flex; align-items: center; gap: 4px; }
-        .apkeys i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+        .wifiramp { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+        .wifiramp i { flex: 1; height: 10px; min-width: 120px; border-radius: 5px; }
+        .wifikeys { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+        .wifikeys span { display: inline-flex; align-items: center; gap: 4px; }
+        .wifikeys i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
       </style>
         ${ui.uiSegmented({ label: "Wi-Fi signal map", value: mode, options: [
           { value: "estimated", label: "Estimated", title: "The signal everywhere: a model of each placed access point fitted to what was measured, faded where it is only the model" },
@@ -235,8 +235,8 @@ function create({ lit: { html, nothing }, ui, host }) {
           ? `No estimate for ${band} GHz yet: it needs a dozen measured squares on that band. Showing what was measured.`
           : "No estimate: place the access points on the plan (Edit, Wi-Fi). Showing what was measured."}</div>` : nothing}
         ${!cells.length ? html`<div class="muted">No samples on this floor yet.</div>`
-          : byAp ? html`<div class="apkeys">${here.map((m) => html`<span><i style=${`background:${heat.colours[m]}`}></i>${r.aps?.[m] || m}</span>`)}</div>`
-          : html`<div class="ramp"><span>-80</span><i style=${`background: linear-gradient(90deg, ${[-80, -72, -65, -58, -50].map((d) => signalColour(d, 0.85)).join(", ")})`}></i><span>-50 dBm</span></div>`}
+          : byAp ? html`<div class="wifikeys">${here.map((m) => html`<span><i style=${`background:${heat.colours[m]}`}></i>${r.aps?.[m] || m}</span>`)}</div>`
+          : html`<div class="wifiramp"><span>-80</span><i style=${`background: linear-gradient(90deg, ${[-80, -72, -65, -58, -50].map((d) => signalColour(d, 0.85)).join(", ")})`}></i><span>-50 dBm</span></div>`}
         ${cells.length ? html`<div class="muted">${mode === "estimated" && r.field?.grid
           ? html`Strong where measured, faded where only the model says${modelText(models) ? html` · typical error ${modelText(models)}` : nothing}`
           : html`${cells.length} measured square${cells.length === 1 ? "" : "s"} on this floor`} · point at the map, or tap it</div>` : nothing}`;

@@ -434,3 +434,30 @@ test("a Live overlay is made while its switch is on, and stopped when it goes of
   el.disconnectedCallback();
   assert.equal(told.at(-1), "stop");
 });
+
+test("an overlay's first legend is drawn without waiting for anything else, and it stops before the map goes", () => {
+  const el = live(), told = [];
+  el._map = { isAdmin: true, setLayerData() {}, setOverlays: (l) => told.push(`overlays ${l.length}`), destroy: () => told.push("destroy") };
+  register("liveOverlays", { id: "mine", toggle: { option: "mine", label: "My map" }, create: () => ({ render: () => "at once", stop: () => told.push("stop") }) });
+  let asked = 0;
+  el.requestUpdate = () => { asked++; };
+  el._options = { ...el._options, mine: true };
+  el._syncOverlays();
+  assert.equal(asked, 1);
+  el._syncOverlays();
+  assert.equal(asked, 1, "once, not at every look");
+  told.length = 0;
+  el.disconnectedCallback();
+  assert.deepEqual(told, ["stop", "overlays 0", "destroy"]);
+});
+
+test("a switch whose tip or icon is no text is left out, and a layer's modes cannot be changed later", async () => {
+  const { slot } = await import("../../custom_components/sextant/frontend/sextant-addons.js");
+  const modes = ["live"], toggle = { option: "mine", label: "My map" };
+  register("liveOverlays", { id: "tip", toggle: { ...toggle, tip: Symbol() }, create() {} }, { id: "icon", toggle: { ...toggle, icon: {} }, create() {} }, { id: "good", toggle, create() {} });
+  assert.deepEqual(slot("liveOverlays").map((r) => r.id).filter((id) => id !== "wifi_heat"), ["good"]);
+  register("layers", { id: "mine", modes, draw() {} });
+  const mine = slot("layers").find((r) => r.id === "mine");
+  modes.push("edit");
+  assert.deepEqual(mine.modes, ["live"]);
+});

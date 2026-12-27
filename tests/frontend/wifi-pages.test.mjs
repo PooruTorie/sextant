@@ -108,6 +108,29 @@ test("an answer for a floor or band left meanwhile, or after the switch went off
   assert.equal(o.refreshed, before);
 });
 
+test("only the answer to the latest question counts, whatever order they come in", async () => {
+  const o = overlay(), one = { ...ANSWER, cells: CELLS.slice(0, 1) };
+  o.show();
+  o.show({ floor: { name: "Up", scale: 50 } });
+  await o.reply(ANSWER, 1);
+  await o.reply(one, 0);
+  assert.match(said(o.made.render()), /2 measured squares/, "the one asked at the old scale is dropped");
+  o.show({ name: "Down" });
+  o.show();
+  await o.reply(one, 2);
+  await o.reply(null, 2);
+  assert.match(said(o.made.render()), /2 measured squares/);
+  o.options = { ...o.options, wifi_heat_band: "5" };
+  o.show();
+  o.options = { ...o.options, wifi_heat_band: null };
+  o.show();
+  await o.reply(one, 4);
+  assert.match(said(o.made.render()), /2 measured squares/, "asked for another band");
+  await o.reply(one, 5);
+  assert.match(said(o.made.render()), /1 measured square on/);
+  o.made.stop();
+});
+
 test("it asks each minute until it is stopped", () => {
   mock.timers.enable({ apis: ["setInterval"] });
   try {
@@ -209,6 +232,35 @@ test("the Proxies page's room table loads quietly, and starts over only once con
   answer = null;
   await section.load();
   assert.equal(section.render(), nothing, "a refused one shows nothing");
+});
+
+test("a room table that was stopped asks nothing more and drops what was on its way, until it is loaded again", async () => {
+  const asked = [], waits = [];
+  const wait = (m) => { asked.push(m.type ?? m); return new Promise((r) => waits.push(r)); };
+  let drawn = 0;
+  const host = { hass: { callWS: wait }, callWS: wait, refresh: () => { drawn++; } };
+  const ui = { fmtNum: (v, d) => v.toFixed(d), uiButton: (o) => o, confirmAsync: () => wait("confirm"), toast() {} };
+  const section = reg("proxySections", "wifi_rooms").create({ lit, ui, host }), answer = { rooms: [], samples: 3 };
+  const next = async (v) => { waits.shift()(v); await settle(); };
+  section.load();
+  section.stop();
+  await next(answer);
+  assert.deepEqual([section.render(), drawn], [nothing, 0]);
+  section.load();
+  await next(answer);
+  assert.match(said(section.render()), /3 samples/);
+  const over = () => find(section.render(), "Start over").onClick();
+  over();
+  section.stop();
+  await next(true);
+  assert.equal(asked.at(-1), "confirm", "confirmed after the page had gone");
+  section.load();
+  await next(answer);
+  over();
+  await next(true);
+  section.stop();
+  await next({});
+  assert.equal(asked.at(-1), "sextant/wifi/heat/clear", "not asked again once stopped");
 });
 
 test("the People card's Wi-Fi row shows the matches, and picks, keeps and removes them", async () => {

@@ -394,6 +394,8 @@ test("a radius that is no finite number finds nothing and stops nothing; a numbe
 test("a label with a wrong glyph or size is left out, and its text is made a string inside the guard", () => {
   const draw = (ctx, m) => {
     m.label("glyph", 1, 1, { glyph: "mdi:tag" });
+    m.label("nowhere", Symbol(), 1);
+    m.label("nowhere", 1, NaN);
     m.label("px", 1, 1, { px: "big" });
     m.label({ toString: () => "made" }, 1, 1);
     m.label("ok", 1, 1, { glyph: new globalThis.Path2D() });

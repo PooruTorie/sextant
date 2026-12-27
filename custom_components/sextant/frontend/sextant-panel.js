@@ -713,11 +713,11 @@ class SextantLive extends LitElement {
     super.disconnectedCallback();
     window.removeEventListener("sextant-addons", this._onAddons);
     clearTimeout(this._hassTimer); this._hassTimer = null;
+    this._tornDown = true;
+    this._syncOverlays();   // stops them all, before the map: taking them off asks it for a frame
     this._map?.destroy();   // kept, not nulled: a late reply may still call it
     clearInterval(this._linksTimer);
     this._hostResize?.disconnect();
-    this._tornDown = true;
-    this._syncOverlays();   // stops them all
   }
 
   _select(ent) {
@@ -1315,9 +1315,11 @@ class SextantLive extends LitElement {
       this._overlays.delete(r);
       answered(r, "stop", () => made?.stop?.());
     }
-    for (const r of wanted) if (!this._overlays.has(r)) this._overlays.set(r, answered(r, "create", () => r.create(this._overlayContext()), null));
+    const fresh = wanted.filter((r) => !this._overlays.has(r));
+    for (const r of fresh) this._overlays.set(r, answered(r, "create", () => r.create(this._overlayContext()), null));
     for (const r of wanted) answered(r, "update", () => this._overlays.get(r)?.update?.({ data: this.data, name: this.floor, floor: this._floorObj(), options: this._options }));
     this._map.setOverlays(wanted.map((reg) => ({ reg, made: this._overlays.get(reg) })).filter((o) => o.made));
+    if (fresh.length) this.requestUpdate();   // the legends were drawn before these were made
   }
 
   _overlayContext() {

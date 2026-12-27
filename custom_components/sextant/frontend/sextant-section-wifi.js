@@ -3,18 +3,24 @@ import { builtin } from "./sextant-addons.js";
 
 function create({ lit: { html, nothing }, ui, host }) {
   let h = null;   // the last answer of sextant/wifi/heat
+  let turn = 0;   // counts loads and stops: an answer to an earlier one is dropped
 
   async function load() {
-    h = await host.hass.callWS({ type: "sextant/wifi/heat", field: true }).catch(() => null);
+    const mine = ++turn;
+    const r = await host.hass.callWS({ type: "sextant/wifi/heat", field: true }).catch(() => null);
+    if (mine !== turn) return;
+    h = r;
     host.refresh();
   }
 
   async function clear() {
+    const mine = turn;
     if (!(await ui.confirmAsync("Start the Wi-Fi signal map over? Every sample so far is dropped. Do this after moving or replacing access points.", { ok: "Start over", danger: true }))) return;
+    if (mine !== turn) return;   // the page went while the question stood
     const r = await host.callWS({ type: "sextant/wifi/heat/clear" });
     if (!r) return;   // callWS has said what went wrong; the samples are still there
     ui.toast(host, "Wi-Fi signal map cleared");
-    await load();
+    if (mine === turn) await load();
   }
 
   /** A signal level as a pill: good from -60 dBm up, weak below -70. */
@@ -38,7 +44,7 @@ function create({ lit: { html, nothing }, ui, host }) {
     </section>`;
   }
 
-  return { load, render };
+  return { load, render, stop() { turn++; } };
 }
 
 builtin("proxySections", { id: "wifi_rooms", order: 10, admin: true, create });

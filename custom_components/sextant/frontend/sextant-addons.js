@@ -28,8 +28,8 @@
 // The panel sets hass, data (the answer of sextant/layout/get), floor, expert and narrow on the element, before it is
 // shown and at every change. The element fires "layout-changed", bubbling and composed, after it changes the layout.
 //
-// The other things Sextant's pages draw are lists too: layers, tools, thingsSections, thingOptions, roomOptions,
-// liveBadges, liveDetails, ownPlaces and cardBadges. Push into one as into tabs, making it first:
+// The other things Sextant's pages draw are lists too: layers, tools, liveOverlays, thingsSections, proxySections,
+// personSections, thingOptions, roomOptions, liveBadges, liveDetails, ownPlaces and cardBadges. Push into one as into tabs, making it first:
 //   ((globalThis.sextantAddons ||= { interface: 1, pictures: [] }).layers ||= []).push(mine);
 // A registration is an object (a plain one or a class instance) with
 //   id       a non-empty string; of two with one id the later wins, in the earlier one's place, also over a built-in
@@ -60,7 +60,8 @@
 //             called again on the same section, and when another registration takes the id. A section stopped or
 //             dropped while busy no longer holds the page; a stopped one's last busy() counts again at its load(),
 //             a dropped one's later calls do nothing.
-//   proxySections   the same for the Proxies page: a section at the end of its Diagnostics.
+//   proxySections   the same for the Proxies page: a section at the end of its Diagnostics. It is loaded with
+//             the page, also when Tuning or Advice is what is open.
 //   personSections  render({ lit, ui, host, person, name, pet, expert }): a row under each person on the Things page's
 //             People card. host is a section's; person is the entity, pet true for one who carries only pet tags.
 //   thingOptions    a row under More options in a thing's settings. read(settings) gives the dialog's value, from
@@ -122,9 +123,10 @@
 // create({ lit, ui, host }) }. toggle is a layer's, but required: the overlay is made when its switch goes on. host has
 // hass, options (Live's, the switches among them), setOption(key, value), callWS(message), refresh() (render again) and
 // redraw() (draw the map again). create answers an object; every method is optional:
-//   update({ data, name, floor, options })  when made, and when any of them (or hass) changed: name is the floor's, floor its plan
+//   update({ data, name, floor, options })  when made, and when Live draws after any of them changed (a change of hass alone
+//                  draws Live only while a thing is selected): name is the floor's, floor its plan
 //   render()       the legend, in a card over the map; nothing leaves the card out
-//   draw(ctx, m)   as a layer's, not in the editor or the 2.5D view. m has k, mode, floor, scale, dark, options, label, css and
+//   draw(ctx, m)   as a layer's, not in the editor; nothing of it is seen in the 2.5D view. m has k, mode, floor, scale, dark, options, label, css and
 //                  clipRooms(), which keeps what follows inside the rooms
 //   point(p)       the pointer, or a tap, is at p on the floor; null when it is on a thing or a layer's item
 //   stop()         the switch went off, or the page or the registration goes: end timers
@@ -247,12 +249,14 @@ function checkLayer(d) {
     && ok(d.itemId, (v) => typeof v === "function") && ok(d.live, (v) => typeof v === "function") && ok(d.place, (v) => ["plan", "live", "lines"].includes(v)) && ok(d.hit, (v) => v === "before"))) {
     throw new Error("a field is wrong");
   }
+  if (d.modes) d.modes = Object.freeze([...d.modes]);
   if (d.toggle != null) checkToggle(d);
 }
 
 function checkToggle(d) {
   const { option, label, tip, icon } = d.toggle ?? {};
   if (!(text(option) && text(label))) throw new Error("toggle needs an option and a label");
+  if (![tip, icon].every((v) => v == null || typeof v === "string")) throw new Error("toggle's tip and icon are texts");
   d.toggle = Object.freeze({ option, label, tip, icon });
 }
 

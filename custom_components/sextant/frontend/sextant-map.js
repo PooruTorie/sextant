@@ -1467,7 +1467,7 @@ export class SextantMap {
       dark: this.dark, options: this.options,
       // A label is painted after the layer's guard has been left: one that could not be is left out here.
       label: (text, x, y, { px = 11, alpha, glyph, prio } = {}) => {
-        if (!Number.isFinite(px) || (glyph != null && !(globalThis.Path2D && glyph instanceof Path2D))) return;
+        if (![px, x, y].every(Number.isFinite) || (glyph != null && !(globalThis.Path2D && glyph instanceof Path2D))) return;
         this._label(ctx, String(text), x, y, px, alpha, glyph, LABEL_PRIO[prio]);
       },
       css: (name, fallback) => this._css(name, fallback),
