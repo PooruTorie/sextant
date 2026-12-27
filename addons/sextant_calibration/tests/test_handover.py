@@ -216,6 +216,39 @@ def test_removed_again_the_entry_goes_back_and_the_core_is_not_called(tmp_path):
     assert house.reloads == []
 
 
+@pytest.mark.parametrize("failing", ["stop", "sensor"])
+def test_removed_after_a_failed_unload_the_entry_goes_back_whatever_fails(tmp_path, monkeypatch, caplog, failing):
+    house = _with_sensor(tmp_path)
+    _set_up(house)   # and never unloaded: the sensor is still loaded
+    sensor = house.hass.data[f"{DOMAIN}_sensor"]
+    remove = sensor.async_remove
+
+    async def fail(*args):
+        if failing == "sensor":
+            await remove()   # it is off the platform by the time this raises
+        raise RuntimeError("broken")
+
+    if failing == "stop":
+        monkeypatch.setattr(calibration, "shutdown", fail)
+    else:
+        sensor.async_remove = fail
+    asyncio.run(addon.async_remove_entry(house.hass, house.entry))
+    assert _owner(house) == _on("sextant", "core")
+    assert "broken" in caplog.text
+
+
+def test_a_cancelled_removal_stays_cancelled(tmp_path, monkeypatch):
+    house = _with_sensor(tmp_path)
+    _set_up(house)
+
+    async def cancelled(*args):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(calibration, "shutdown", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(addon.async_remove_entry(house.hass, house.entry))
+
+
 def test_removed_with_no_core_entry_nothing_raises(tmp_path):
     house = _with_sensor(tmp_path, platform=DOMAIN)
     house.cores.clear()

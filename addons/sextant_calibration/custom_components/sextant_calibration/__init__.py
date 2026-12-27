@@ -243,9 +243,16 @@ async def async_remove_entry(hass, entry) -> None:
     ir.async_delete_issue(hass, DOMAIN, f"needs_{PARENT}")
     # Home Assistant removes the entry whatever its unload said. After one that failed the run is still going and the
     # sensor still loaded, and the registry does not move a loaded entity.
+    # A step that fails must not skip the hand-back: Home Assistant deletes what is still this entry's afterwards.
     if DOMAIN in hass.data:
-        await _stop(hass)
+        try:
+            await _stop(hass)
+        except Exception:
+            _LOGGER.exception("Could not stop calibration while removing it")
         hass.data.pop(DOMAIN, None)
     if sensor := hass.data.pop(f"{DOMAIN}_sensor", None):
-        await sensor.async_remove()
+        try:
+            await sensor.async_remove()
+        except Exception:
+            _LOGGER.exception("Could not remove the calibration sensor cleanly")
     handover.give_back(hass)
