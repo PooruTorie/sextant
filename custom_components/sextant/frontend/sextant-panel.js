@@ -660,7 +660,7 @@ class SextantLive extends LitElement {
 
   firstUpdated() { this._setup(); }
 
-  _onAddons = () => this.requestUpdate();
+  _onAddons = () => { this._pushLayers(); this.requestUpdate(); };
 
   /** Built again when Home Assistant attaches this same element a second
    * time: firstUpdated runs once, disconnectedCallback every time. */
@@ -1241,7 +1241,7 @@ class SextantLive extends LitElement {
     if (changed.has("data") || changed.has("floor")) this._pushFloor();
     if (changed.has("positions") || changed.has("floor") || changed.has("data") || changed.has("_scrub") || changed.has("_history")) this._pushThings();
     if (changed.has("hass") && changed.get("hass")?.areas !== this.hass?.areas) this._map.setAreas(this.hass?.areas);
-    if (changed.has("hass") && this._map.isAdmin !== this._isAdmin()) { this._map.isAdmin = this._isAdmin(); this._map.invalidate(); }
+    if (changed.has("hass") && this._map.isAdmin !== this._isAdmin()) { this._map.isAdmin = this._isAdmin(); this._pushLayers(); this._map.invalidate(); }
     if (changed.has("floor") || changed.has("_marks") || changed.has("_options")) this._pushMarks();
     if (["_selected", "floor", "_pin"].some((k) => changed.has(k))) this._pushFocusRoom();
     if (changed.has("floor") || changed.has("_heat") || changed.has("data")) this._pushHeat();

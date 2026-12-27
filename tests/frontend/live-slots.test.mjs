@@ -391,3 +391,18 @@ test("a layer's data in Live follows the positions, and a broken one gets none",
   el._pushThings();
   assert.deepEqual([given.radar_targets, "secret" in given], [[], false]);
 });
+
+test("a layer that arrives late, or that a new administrator may see, has its data at once", () => {
+  const el = live({ admin: false }), given = {};
+  el._setup = () => {};
+  el.connectedCallback();
+  el._map = new Proxy({ isAdmin: false, setLayerData: (id, value) => { given[id] = value; } }, { get: (t, k) => t[k] ?? (() => {}) });
+  register("layers", { id: "beams", draw() {}, live: () => 1 }, { id: "secret", admin: true, draw() {}, live: () => 2 });
+  events.dispatchEvent(new Event("sextant-addons"));
+  assert.deepEqual(given, { beams: 1, radar_targets: [] });
+  const old = el.hass;
+  el.hass = hass({ areas: old.areas });
+  el.updated(new Map([["hass", old]]));
+  assert.equal(given.secret, 2);
+  el.disconnectedCallback();
+});
