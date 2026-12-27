@@ -521,6 +521,28 @@ def _written(hass, at=None):
     return written
 
 
+def test_the_cards_get_the_last_readings_tracks_while_they_are_fresh(tmp_path, monkeypatch):
+    hass, _ = _hass(tmp_path)
+    monkeypatch.setattr(sextant.time, "time", lambda: 1000.0)
+    track = {"id": 1, "floor": "Office Floor"}
+    group_radar._radar_frame.update(t=1000.0 - group_radar.RADAR_FRESH_S, targets=[track])
+    assert sextant._push_payload(hass)["radar_targets"] == [track]
+    group_radar._radar_frame["t"] -= 0.1
+    assert sextant._push_payload(hass)["radar_targets"] == []
+
+
+def test_the_edit_page_gets_the_radars_and_one_radars_targets(tmp_path):
+    hass, _ = _hass(tmp_path)
+    group_radar._radar_specs_cache["specs"]["dev1"]["angle_entity"] = None
+    got = []
+    conn = types.SimpleNamespace(send_result=lambda _id, result: got.append(result))
+    run(ws.ws_radar_devices(hass, conn, {"id": 1}))
+    run(ws.ws_radar_targets(hass, conn, {"id": 2, "device_id": "dev1", "floor": "Office Floor", "x": 500.0, "y": 900.0, "heading": 0.0, "flip": False}))
+    (device,), shown = got[0]["devices"], got[1]
+    assert (device["device_id"], device["name"], device["fov_deg"]) == ("dev1", "Office Presence", radars.FOV_DEG)
+    assert shown["room"] == "Office" and [t["cords"] for t in shown["targets"]] == [[500.0, 800.0]]
+
+
 def test_one_person_seen_by_two_radars_counts_once(tmp_path):
     hass, _ = _two_radars(tmp_path)
     sextant.apitricords = [_thing("watch", (900, 200))]
