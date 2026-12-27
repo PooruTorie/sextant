@@ -242,13 +242,14 @@ def test_a_rollback_stops_what_the_failed_setup_started(tmp_path, monkeypatch):
             task.cancel()
 
 
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
 @pytest.mark.parametrize("where", ["_start_layout", "_check_moved_calibration", "_clear_restart_if_same_code"])
-def test_a_failed_setup_leaves_nothing_behind_and_the_next_try_starts(tmp_path, monkeypatch, where):
+def test_a_failed_setup_leaves_nothing_behind_and_the_next_try_starts(tmp_path, monkeypatch, where, error):
     """Before the loops start, after them, and after the add-ons' object is there. The flag it left made every
     later try return early, set up but never positioning, with the first try's loops and entities beside it."""
     entry = _Entry()
     hass = _full_hass(tmp_path, entry)
-    panels, unloaded, saves, broken = hass.data.setdefault("frontend_panels", {}), [], [], [RuntimeError("no luck")]
+    panels, unloaded, saves, broken = hass.data.setdefault("frontend_panels", {}), [], [], [error("no luck")]
     listening = hass.bus.listeners
 
     async def register_panel(_hass, **kw):
@@ -277,7 +278,7 @@ def test_a_failed_setup_leaves_nothing_behind_and_the_next_try_starts(tmp_path, 
     hass.data["sextant"] = {}
     run(st.save_layout(hass, {"floor": [], "tuning": {}}))
 
-    with pytest.raises(RuntimeError, match="no luck"):
+    with pytest.raises(error, match="no luck"):
         run(sextant.async_setup_entry(hass, entry))
     assert all(task.cancelled for task in hass.tasks)
     assert unloaded == list(sextant._PLATFORMS) and panels == {} and "api" not in hass.data["sextant"]
@@ -290,3 +291,27 @@ def test_a_failed_setup_leaves_nothing_behind_and_the_next_try_starts(tmp_path, 
     assert "sextant" in panels and "api" in hass.data["sextant"]
     assert listening.count("homeassistant_stop") == 2   # the save and the loops' stop, once each over both tries
     run(sextant.async_unload_entry(hass, entry))
+
+
+def test_one_failing_step_does_not_stop_the_rest_of_the_clean_up(tmp_path, caplog):
+    entry = _Entry()
+    hass = _full_hass(tmp_path, entry)
+    cancelled, tried = [], []
+
+    class Loop:
+        def cancel(self):
+            cancelled.append(True)
+
+    def stop_robots():
+        raise RuntimeError("stuck")
+
+    async def unload_platform(e, platform):
+        tried.append(platform)
+        return False
+
+    hass.config_entries.async_forward_entry_unload = unload_platform
+    hass.data.update({"sextant_initialized": True, "sextant_update_task": Loop(), "sextant_radar_task": Loop(),
+                      "sextant_robot_tick_stop": stop_robots})
+    run(sextant._undo_setup(hass, entry))
+    assert len(cancelled) == 2 and tried == list(sextant._PLATFORMS) and "sextant_initialized" not in hass.data
+    assert "did not unload" in caplog.text   # entities may be left: the log says to restart

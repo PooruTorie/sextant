@@ -10121,15 +10121,19 @@ async def _undo_setup(hass, entry) -> None:
     """Take back a setup that failed partway: Home Assistant unloads only an entry that was set up, and its next
     try would find this one's flag and platforms. The saved state is left alone: it may not have been read yet."""
     hass.data.get(DOMAIN, {}).pop("api", None)
+    _stop_loops(hass)
     try:
         if stop_robots := hass.data.get("sextant_robot_tick_stop"):
             stop_robots()
-        _stop_loops(hass)
-        await cycle_recorder.async_close(hass)
+    except Exception:  # the setup's own error is the one to raise, and the rest still has to go
+        _LOGGER.exception("The vacuums' updates did not stop after a failed setup")
+    try:
         if "sextant" in hass.data.get("frontend_panels", {}):
             async_remove_panel(hass, "sextant")
-        await _unload_platforms(hass, entry, _PLATFORMS)
-    except Exception:  # the setup's own error is the one to show
+        await cycle_recorder.async_close(hass)
+        if not await _unload_platforms(hass, entry, _PLATFORMS):
+            _LOGGER.error("Sextant's setup failed and some of its entities did not unload; restart Home Assistant")
+    except Exception:
         _LOGGER.exception("Sextant's failed setup was not cleaned up completely")
     finally:
         _forget_setup(hass)
