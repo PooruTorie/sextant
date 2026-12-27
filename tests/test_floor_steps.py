@@ -59,10 +59,12 @@ def test_a_dark_floor_freezes_everything_until_the_grace_ends(clock):
     state = engine_state.EngineState()
     state.last_floor["x"] = "F"
     state.floor_probability["x"] = {"F": 0.9, "Up": 0.1}
+    state.behind_since["x"] = ("F", 990.0)
     for t in (1000.0, 1000.0 + sextant.FLOOR_DARK_GRACE_S - 1):
         clock["t"] = t
         assert _elect(state, "F", Up=0.8)[0] == (None,)
         assert state.floor_probability["x"] == {"F": 0.9, "Up": 0.1} and state.last_floor["x"] == "F"
+        assert "x" not in state.behind_since, "a blind cycle breaks the lead that lets a thing out"
     clock["t"] = 1000.0 + sextant.FLOOR_DARK_GRACE_S
     assert _elect(state, "F", Up=0.8)[0] == ("Up",)
     assert state.last_floor["x"] == "Up" and "x" not in state.floor_dark_cycles
@@ -72,8 +74,12 @@ def test_a_renamed_floor_is_not_held_dark(clock):
     state = engine_state.EngineState()
     state.last_floor["x"] = "Old"
     state.floor_probability["x"] = {"Old": 1.0}
-    assert _elect(state, "Old", F=0.8)[0] == ("F",)
-    assert state.floor_probability["x"] == {"F": 1.0}
+    state.floor_challenge["x"] = {"floor": "F", "since": 900.0}
+    state.floor_since["x"] = 900.0
+    answer, case = _elect(state, "Old", F=0.8)
+    assert answer == ("F",) and case.came_from is None
+    assert state.floor_probability["x"] == {"F": 1.0} and state.floor_since["x"] == 1000.0
+    assert "x" not in state.floor_challenge and "x" not in state.floor_arrived, "a rename is no arrival"
 
 
 def test_a_thing_let_out_as_the_door_shut_is_not_held_by_that_door(clock):
