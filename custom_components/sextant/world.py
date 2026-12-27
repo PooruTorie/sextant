@@ -266,6 +266,10 @@ def _state_is_replaced(st) -> bool:
     return st is None or all(v is None or isinstance(v, (str, int, float)) for v in st.attributes.values())   # a bool is an int
 
 
+class OutsideReadError(Exception):
+    """A read that answers with its error rather than raising failed, for the reason it gave."""
+
+
 @reads("state", plain=_plain_state, back=_recorded_state, replaced=_state_is_replaced)
 def state(hass, entity_id: str):
     return hass.states.get(entity_id)

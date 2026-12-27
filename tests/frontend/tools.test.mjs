@@ -22,7 +22,7 @@ const source = readFileSync(new URL(root + "sextant-edit.js", import.meta.url), 
 const { SextantEdit, TOOLS, BASIC_TOOLS } = runInNewContext(source.replace(/^import .*;$/gm, "") + "\n({ SextantEdit, TOOLS, BASIC_TOOLS });", {
   LitElement: class { connectedCallback() {} disconnectedCallback() {} }, window: { addEventListener: (name, fn) => { heard[name] = fn; }, removeEventListener() {} },
   roomRows, ROOM_STEPS: [], mapUrlFor: () => null, proxyName: String, uiSwitch: (o) => o, uiColour: (o) => o, uiField: (o) => o, thingHue: () => 0, sameName: () => false, slugTwin: () => null, clearTimeout, answered, css: () => "", sharedStyles: "", widgetStyles: "", mapOverlayStyles: "",
-  customElements: { get: () => true }, performance, setTimeout, setInterval, clearInterval, slot, guarded, drawn: addonsJs.drawn, said, toolRows, mapTool, nothing: "",
+  planKey: JSON.stringify, customElements: { get: () => true }, performance, setTimeout, setInterval, clearInterval, slot, guarded, drawn: addonsJs.drawn, said, toolRows, mapTool, nothing: "",
   lit: { html: (s, ...v) => ({ s, v }), nothing: "" },
   ui: { uiButton: (o) => o, uiIconButton: (o) => o, uiSelect: (o) => o, uiSwitch: (o) => o, uiField: (o) => o, fmtLen: String, lenUnit: () => "m", toDisplayLen: (v) => v, fromDisplayLen: Number, isImperial: () => false }, html: (s, ...v) => ({ s, v }), uiButton: (o) => o, uiSelect: (o) => o, fmtLen: String,
   toast: (_el, text) => said_.push(text), confirmAsync: async (text) => { asked.push(text); return true; },
@@ -462,4 +462,28 @@ test("an add-on arriving in Edit leaves unsaved edits, the selection, undo and t
   assert.equal(started, 1);
   [el._draft, el._selection, el._undo, el._dirty, el._tool].forEach((now, i) => assert.equal(now, had[i]));
   assert.equal(floor.zones[0].entity_id, "Study");
+});
+
+test("Leave on a floor switch throws the unsaved draft away; a save on its way keeps it", async () => {
+  const stored = { floor: [{ name: "F", zones: [] }, { name: "G", zones: [] }] };
+  const leaving = async (saving) => {
+    const el = editor({ name: "F", zones: [] });
+    el.data = { layout: stored };
+    el._draft = { floor: [{ name: "F", zones: [{ zone_id: "new" }] }, { name: "G", zones: [] }] };
+    Object.assign(el, { _dirty: true, _saving: saving?.(el), _autosave: true, _editedAt: -1e9, _markPins() {}, _refreshAlignment() {} });
+    let saves = 0;
+    el._saveNow = async () => { saves++; };
+    const answer = el.confirmLeave("Switch to G");
+    el._autosaveTick();
+    assert.equal(saves, 0, "auto-save waits for the answer");
+    assert.equal(await answer, true);
+    return el;
+  };
+  const el = await leaving();
+  assert.equal(asked.length, 1);
+  assert.equal(el.unsaved, false);
+  assert.equal(JSON.stringify(el._draft), JSON.stringify(stored));
+  const later = (dirty) => async (el) => { await new Promise((r) => setTimeout(r)); el._dirty = dirty; };
+  assert.equal((await leaving(later(false)))._draft.floor[0].zones.length, 1, "saved: the draft is the stored plan");
+  assert.equal((await leaving(later(true)))._draft.floor[0].zones.length, 0, "the save failed: thrown away after all");
 });

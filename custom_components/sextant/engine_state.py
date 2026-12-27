@@ -1,4 +1,5 @@
 """The election's state, a table per field, each keyed by thing. The engine holds one (``_engine`` in __init__.py)."""
+from . import hooks
 
 # The tables forget() empties of a thing.
 RELEASE = ("last_floor", "floor_since", "floor_probability", "floor_probability_at", "floor_challenge", "floor_dark_cycles", "floor_arrived",
@@ -14,7 +15,7 @@ class EngineState:
                  "nearest_proxy_challenge", "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity",
                  "activity_at", "still_since", "collar_run", "slot_runs", "tag_beacons", "tag_activity",
                  "zone_state", "shut_in", "let_out", "away_since", "held_out", "behind_since", "door_out", "worn_read", "door_seen",
-                 "door_kept", "habits_last", "habits_step", "habits", "learn_habits")
+                 "door_kept", "habits_last", "habits_step", "habits", "learn_habits", "hooks")
 
     def __init__(self) -> None:
         # Per-thing election state, all reset when the thing is pruned:
@@ -82,6 +83,7 @@ class EngineState:
         # loaded, so read it at each use: one held over an await would take what is learned out of sight.
         self.habits = {}
         self.learn_habits = True   # off in a replay
+        self.hooks = hooks.new()   # what the groups attached: no table, so clear() leaves it
 
     def forget(self, ent: str) -> None:
         for name in RELEASE:
@@ -94,5 +96,5 @@ class EngineState:
     def clear(self) -> None:
         """Empty every table in place."""
         for name in self.__slots__:
-            if name != "learn_habits":
+            if name not in ("learn_habits", "hooks"):
                 getattr(self, name).clear()
