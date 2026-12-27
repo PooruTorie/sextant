@@ -26,7 +26,7 @@ test("a missing list reads as empty", () => {
 
 test("a registration without its required function is skipped and warned once", () => {
   const required = { layers: ["draw"], tools: ["create"], thingsSections: ["create"], thingOptions: ["render", "read", "write"],
-    roomOptions: ["render"], liveBadges: ["render"], liveDetails: ["rows"], cardBadges: ["render"] };
+    roomOptions: ["render"], liveBadges: ["render"], liveDetails: ["rows"], ownPlaces: ["applies", "words", "mark"], cardBadges: ["render"] };
   assert.deepEqual(Object.keys(required), SLOTS);
   for (const [kind, fns] of Object.entries(required)) {
     const whole = { id: "whole", ...Object.fromEntries(fns.map((f) => [f, () => f])) };

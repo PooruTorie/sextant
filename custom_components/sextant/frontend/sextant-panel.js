@@ -21,7 +21,7 @@ import { personGroups, petBattery, PET_CLASSES } from "./sextant-groups.js";
 import { batteryLevel, BATTERY_LOW, BATTERY_CRITICAL } from "./sextant-live-battery.js";
 import "./sextant-live-robot.js";
 import { spotInRoom, askStrimmer } from "./sextant-occupancy-data.js";
-import { panelTabs, allowed, shown, tabTag, said, slot, answered, drawn } from "./sextant-addons.js";
+import { panelTabs, allowed, shown, tabTag, said, slot, guarded, answered, drawn } from "./sextant-addons.js";
 import "./sextant-addon-box.js";
 
 // What this page is running: the version of the files it was loaded from
@@ -580,6 +580,9 @@ class SextantPanel extends LitElement {
 
 // --- Live mode ------------------------------------------------------------------
 
+/** What an ownPlaces registration has to say (sextant-addons.js). */
+const OWN_WORDS = ["icon", "label", "tip", "prompt", "title", "marking", "where", "ring", "place"];
+
 class SextantLive extends LitElement {
   static properties = {
     expert: { type: Boolean },
@@ -768,12 +771,13 @@ class SextantLive extends LitElement {
     const heatOn = this._heat?.ent === ent && this._heatHours > 0;
     const btn = (icon, label, title, on, onClick) => html`<button class="qa ${on ? "on" : ""}" title=${title} aria-label=${title} aria-pressed=${on} @click=${onClick}>
       <ha-icon icon=${icon}></ha-icon><span>${label}</span></button>`;
-    // On a phone, Here and Dock open the quick-pin wizard at its map step
+    const own = this._ownPlace(ent);
+    // On a phone, this button opens the quick-pin wizard at its map step
     // instead of arming a tap on a half-height map further down the page.
     const mark = () => { if (this._narrow()) this._startPin(ent); else this._marking = !this._marking; };
     return html`<div class="quick">
-      ${this._robotOf(ent)
-        ? btn("mdi:home-import-outline", "Dock", `Tap where ${name}'s dock is`, this._marking, mark)
+      ${own
+        ? btn(own.words.icon, own.words.label, own.words.tip, this._marking, mark)
         : btn("mdi:map-marker-check", "Here", `Tap where ${name} really is`, this._marking, mark)}
       ${btn("mdi:fire", "Activity", `Where ${name} ${pn.has} spent ${pn.poss} time`, heatOn, () => this._loadHeat(ent, heatOn ? 0 : (this._lastHeatHours || 6)))}
       ${this._isAdmin() ? btn("mdi:history", "History", `Scrub ${name}'s history`, h?.ent === ent, () => this._loadHistory(h?.ent === ent ? null : ent)) : nothing}
@@ -783,8 +787,9 @@ class SextantLive extends LitElement {
   }
 
   _renderMarkingPrompt(ent) {
+    const own = this._ownPlace(ent);
     return html`
-<div class="marking">${this._robotOf(ent) ? html`Tap where ${this._label(ent)}'s dock is on the ${this.floor} plan (the robot need not be on it).` : html`Tap where ${this._label(ent)} really is on the ${this.floor} plan.`} Pinch to zoom, or zoom straight to a spot:
+<div class="marking">${own ? own.words.prompt : html`Tap where ${this._label(ent)} really is on the ${this.floor} plan.`} Pinch to zoom, or zoom straight to a spot:
           <div class="zoomto">${(this._floorObj()?.subzones || []).filter((s) => (s.cords || []).length >= 3 && !s.off)
             .sort((a, b) => String(a.entity_id).localeCompare(String(b.entity_id)))
             .map((s) => uiButton({ label: s.entity_id, kind: "text", onClick: () => this._map?.zoomTo(s.cords) }))}
@@ -950,19 +955,16 @@ class SextantLive extends LitElement {
     if (pin?.step !== "where" || !pin.ent) return;
     const at = this._pinUnderRing();
     if (!at) return;
-    const ent = pin.ent, vacuum = this._robotOf(ent);
+    const ent = pin.ent, own = this._ownPlace(ent);
     // The busy state is this operation's identity: Back, another thing or
     // Done while the call is in flight replace it, and the answer then
     // changes the store but not the wizard.
     const busy = { ...pin, busy: true };
     this._pin = busy;
     const mine = () => this._pin === busy;
-    if (vacuum) {
-      const r = await callWS(this, this.hass, { type: "sextant/robot/dock", vacuum, floor: this.floor, x: at.m.x, y: at.m.y });
-      if (!r) { if (mine()) this._pin = pin; return; }
-      toast(this, r.fit ? `Dock marked: ${r.fit.pairs.length} points agree to ${fmtNum(r.fit.rms_m, 2)} m` : "Dock marked");
-      this.dispatchEvent(new CustomEvent("layout-changed"));
-      if (mine()) this._endPin();
+    if (own) {
+      const marked = await this._markOwn(own, at.m);
+      if (mine()) marked ? this._endPin() : (this._pin = pin);
       return;
     }
     const r = await callWS(this, this.hass, { type: "sextant/truth/mark", entity: ent, floor: this.floor, x: at.m.x, y: at.m.y });
@@ -1028,7 +1030,7 @@ class SextantLive extends LitElement {
     const pin = this._pin, ent = pin.ent, name = this._label(ent), pn = this._pn(ent);
     const f = this._floorObj(), focus = this._pinFocus || {};
     const me = this._myPlace(), p = this._allRows().find((r) => r.ent === ent);
-    const robot = !!this._robotOf(ent);
+    const own = this._ownPlace(ent)?.words;
     // Your room, then the thing's, then the rest of the floor's rooms by name.
     const first = [me?.floor === this.floor ? me.room : null, p?.floor === this.floor ? p.zone : null].filter(Boolean);
     const rooms = [...new Set([...first, ...(f?.zones || []).filter((z) => !z.no_go && (z.cords || []).length >= 3).map((z) => z.entity_id).sort((a, b) => a.localeCompare(b))])]
@@ -1046,16 +1048,16 @@ class SextantLive extends LitElement {
       <div class="pintop">
         <div class="pinbar top">
           <button class="iconbtn round" title="Back" aria-label="Back to the list" @click=${() => { this._pin = { step: "who" }; }}><ha-icon icon="mdi:arrow-left"></ha-icon></button>
-          <div class="grow"><div class="muted small">Quick pin · 2 of 2 · ${this.floor}</div><h3>${robot ? `Where is ${name}'s dock?` : `Where is ${name} really?`}</h3></div>
+          <div class="grow"><div class="muted small">Quick pin · 2 of 2 · ${this.floor}</div><h3>${own ? own.where : `Where is ${name} really?`}</h3></div>
         </div>
         <div class="pinchips">${rooms.map((r) => chip(r, !focus.spot && focus.room === r, go({ room: r })))}${chip("Whole floor", !focus.spot && !focus.room, go({}))}</div>
         ${spots.length ? html`<div class="pinchips spots">${spots.map((s) => chip(s, focus.spot === s, go({ spot: s, room: focus.room }), "spot"))}</div>` : nothing}
       </div>
       <div class="pinring" aria-hidden="true"><span class="n"></span><span class="s"></span><span class="w"></span><span class="e"></span><span class="dot"></span></div>
-      <div class="pinhint">Drag the plan until the ring is on ${robot ? "the dock" : pn.obj}</div>
+      <div class="pinhint">Drag the plan until the ring is on ${own ? own.ring : pn.obj}</div>
       <div class="pinunder">${under}</div>
       <div class="pinbar bottom">
-        <button class="pinplace" ?disabled=${!!pin.busy} @click=${() => this._pinPlace()}><ha-icon icon=${robot ? "mdi:home-import-outline" : "mdi:map-marker-check"}></ha-icon>${robot ? `Mark ${name}'s dock here` : `Pin ${name} here`}</button>
+        <button class="pinplace" ?disabled=${!!pin.busy} @click=${() => this._pinPlace()}><ha-icon icon=${own ? own.icon : "mdi:map-marker-check"}></ha-icon>${own ? own.place : `Pin ${name} here`}</button>
       </div>`;
   }
 
@@ -1148,17 +1150,8 @@ class SextantLive extends LitElement {
     if (!this._marking || !this._selected) return false;
     this._marking = false;
     const ent = this._selected;
-    const vacuum = this._robotOf(ent);
-    if (vacuum) {
-      (async () => {
-        const r = await callWS(this, this.hass, { type: "sextant/robot/dock", vacuum, floor: this.floor, x: m.x, y: m.y });
-        if (!r) return;
-        const f = r.fit;
-        toast(this, f ? `Dock marked: ${f.pairs.length} points agree to ${fmtNum(f.rms_m, 2)} m` : "Dock marked");
-        this.dispatchEvent(new CustomEvent("layout-changed"));
-      })();
-      return true;
-    }
+    const own = this._ownPlace(ent);
+    if (own) { this._markOwn(own, m); return true; }
     (async () => {
       const r = await callWS(this, this.hass, { type: "sextant/truth/mark", entity: ent, floor: this.floor, x: m.x, y: m.y });
       if (!r) return;
@@ -1507,9 +1500,37 @@ class SextantLive extends LitElement {
   }
 
   /** live, waiting (heard, but not lately) or away (long gone, or not heard at all). */
-  /** The vacuum entity a thing is placed from, when it is a robot (robots.py). */
-  _robotOf(ent) {
-    return (this.positions?.positions || []).find((p) => p.ent === ent)?.robot || null;
+  /** The ownPlaces registration of a thing that places itself, with its words: { reg, thing, words }, else null. */
+  _ownPlace(ent) {
+    const p = (this.positions?.positions || []).find((r) => r.ent === ent);
+    if (!p) return null;
+    const thing = this._frozen(p);
+    for (const reg of this._slot("ownPlaces")) {
+      if (!answered(reg, "applies", () => reg.applies(thing), false)) continue;
+      const words = answered(reg, "words", () => {
+        const got = reg.words({ name: this._label(ent), floor: this.floor });
+        if (typeof got?.then === "function") return got;
+        const texts = Object.fromEntries(OWN_WORDS.map((k) => [k, got[k]]));
+        const missing = OWN_WORDS.filter((k) => typeof texts[k] !== "string");
+        if (missing.length) throw new Error(`no ${missing.join(", ")}`);
+        return texts;
+      }, null);
+      if (words) return { reg, thing, words };
+    }
+    return null;
+  }
+
+  /** Mark a self-placed thing's own spot on this floor; whether it worked. */
+  async _markOwn({ reg, thing }, { x, y }) {
+    let done = null;
+    try {
+      done = await reg.mark({ thing, floor: this.floor, x, y, call: (message) => callWS(this, this.hass, message) });
+      if (done && typeof done !== "string") throw new Error("mark answers a text");
+    } catch (err) { done = null; guarded(reg, "mark", () => { throw err; }); }
+    if (!done) return false;
+    toast(this, done);
+    this.dispatchEvent(new CustomEvent("layout-changed"));
+    return true;
   }
 
   _state(p) {
@@ -1822,6 +1843,7 @@ class SextantLive extends LitElement {
     const find = rows.length > 8 ? (this._find || "").trim().toLowerCase() : "";   // no box, no filter
     const shown = find ? rows.filter((p) => `${this._label(p.ent)} ${p.ent} ${p.zone || ""}`.toLowerCase().includes(find)) : rows;
     const sel = rows.find((p) => p.ent === this._selected);
+    const own = sel && this._ownPlace(sel.ent);
     const h = this._history;
     const pinning = this._pin?.step === "where";
     // The 2.5D picture (sextant-stack) takes the place of the flat map; it
@@ -1955,8 +1977,8 @@ class SextantLive extends LitElement {
                       correct and it may never be, so Forget. Quiet (not heard
                       for a while, but not gone): there is nothing recent to
                       re-solve, so the slot shows why, greyed. Live: "here". */ ""}
-                ${sel.robot
-                  ? uiIconButton({ icon: "mdi:home-import-outline", active: this._marking, title: this._marking ? `Marking ${this._label(sel.ent)}'s dock - tap the plan` : `Mark the dock: tap where ${this._label(sel.ent)}'s dock is. It is the most trusted point when its map is lined up with this floor`, onClick: () => { this._marking = !this._marking; } })
+                ${own
+                  ? uiIconButton({ icon: own.words.icon, active: this._marking, title: this._marking ? own.words.marking : own.words.title, onClick: () => { this._marking = !this._marking; } })
                   : this._state(sel).away
                   ? uiIconButton({ icon: "mdi:delete-outline", title: `Forget ${this._label(sel.ent)}: remove ${this._pn(sel.ent).poss} last sighting, history and - if nothing tracks ${this._pn(sel.ent).obj} any more - settings`, onClick: () => this._forget(sel.ent) })
                   : this._state(sel).ghost
@@ -1968,19 +1990,19 @@ class SextantLive extends LitElement {
               </span></h4>
             <dl>
               <dt>Room</dt><dd>${sel.zone} ${sel.zone_locked ? html`<ha-icon icon="mdi:lock" title="stationary lock: still for a while, so the room holds"></ha-icon>` : nothing}${sel.shut_in ? html`<ha-icon icon="mdi:door-closed-lock" title=${`shut in: the door closed with ${this._label(sel.ent)} inside, so the room and floor hold until it opens`}></ha-icon>` : nothing}
-                ${this._isAdmin() && !sel.robot ? uiIconButton({ icon: "mdi:lock-open-variant-outline", title: `Release ${this._label(sel.ent)}: let go of the room and floor ${this._pn(sel.ent).subj} ${this._pn(sel.ent).is} held in (a room lock, or a door Sextant never saw open), so the next update places ${this._pn(sel.ent).obj} afresh`, onClick: () => this._release(sel.ent) }) : nothing}</dd>
+                ${this._isAdmin() && !own ? uiIconButton({ icon: "mdi:lock-open-variant-outline", title: `Release ${this._label(sel.ent)}: let go of the room and floor ${this._pn(sel.ent).subj} ${this._pn(sel.ent).is} held in (a room lock, or a door Sextant never saw open), so the next update places ${this._pn(sel.ent).obj} afresh`, onClick: () => this._release(sel.ent) }) : nothing}</dd>
               <dt>Spot</dt><dd>${sel.sub_zone && sel.sub_zone !== "unknown" ? sel.sub_zone : "—"}</dd>
               <dt>Floor</dt><dd>${sel.floor}</dd>
               ${this._liveDetails(sel)}
-              ${sel.robot ? nothing : html`<dt>Proxies</dt><dd>${sel.radii?.length ?? 0} in the solve${sel.anchor ? html`<br><span class="pill ok" title=${`one proxy reads ${this._label(sel.ent)} within arm's reach and no other comes close: placed on that proxy`}>anchored to ${proxyName(this.data, sel.anchor)}</span>` : nothing}${sel.radar ? html`<br><span class="pill ok" title=${`an mmWave sensor sees someone where Bluetooth puts ${this._label(sel.ent)}: placed on the radar's target, to a few tens of centimetres`}>placed by ${sel.radar}</span>` : nothing}</dd>`}
+              ${own ? nothing : html`<dt>Proxies</dt><dd>${sel.radii?.length ?? 0} in the solve${sel.anchor ? html`<br><span class="pill ok" title=${`one proxy reads ${this._label(sel.ent)} within arm's reach and no other comes close: placed on that proxy`}>anchored to ${proxyName(this.data, sel.anchor)}</span>` : nothing}${sel.radar ? html`<br><span class="pill ok" title=${`an mmWave sensor sees someone where Bluetooth puts ${this._label(sel.ent)}: placed on the radar's target, to a few tens of centimetres`}>placed by ${sel.radar}</span>` : nothing}</dd>`}
               ${this._renderHere(sel)}
               ${this._renderWorn(sel.ent)}
               ${this._battery(sel.ent) === null ? nothing : html`<dt>Battery</dt><dd class="battery ${this._batteryTone(sel.ent)}">${this._batteryIcon(sel.ent)}${Math.round(this._battery(sel.ent))}%</dd>`}
               <dt>Updated</dt><dd>${typeof sel.updated === "number" && sel.updated > 0 ? html`${fmtAge(Date.now() / 1000 - sel.updated)} ago` : html`<span class="muted">not heard since the last restart</span>`}${staleness(sel, this._staleAfter()).ghost ? html` <span class="pill warn" title=${`Nothing has heard ${this._label(sel.ent)} since; this is where ${this._pn(sel.ent).subj} ${this._pn(sel.ent).was} last placed`}>not heard</span>` : nothing}</dd>
             </dl>
             ${this._renderTimeline(sel)}
-            ${sel.robot ? nothing : this._renderHeardBy(sel)}
-            ${sel.robot || !this.expert ? nothing : html`<details class="telemetry">
+            ${own ? nothing : this._renderHeardBy(sel)}
+            ${own || !this.expert ? nothing : html`<details class="telemetry">
               <summary>Confidence <span class="muted small">how sure Sextant is, and why</span></summary>
               <dl>
                 <dt>Floor odds</dt><dd>${sel.floors ? Object.entries(sel.floors).sort((a, b) => b[1] - a[1]).map(([f, p]) => `${f} ${(p * 100).toFixed(0)}%`).join(" · ") : "—"}</dd>
@@ -1992,9 +2014,9 @@ class SextantLive extends LitElement {
               </dl>
             </details>`}
             ${this._renderHeat(sel)}
-            ${sel.robot ? nothing : this._renderBlend(sel)}
-            ${sel.robot ? nothing : this._renderTruth(sel)}
-            ${sel.robot ? nothing : this._renderLinks(sel.ent)}
+            ${own ? nothing : this._renderBlend(sel)}
+            ${own ? nothing : this._renderTruth(sel)}
+            ${own ? nothing : this._renderLinks(sel.ent)}
           </div>` : nothing}
         ${this._isAdmin() && !this._pin && !sel ? html`
           <button class="pinfab narrow-only ${this._mapOpen ? "lift" : ""}" title="Quick pin: say where a thing really is" aria-label="Pin where a thing really is" @click=${() => this._startPin()}>
