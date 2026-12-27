@@ -24,6 +24,12 @@ CORE_NAMES = {
         # The trail names the room and the spot of each point it draws, as a placement does.
         "_floor_zone_polygons", "snap_point_into_zones", "NO_GO_SNAP_STICK_M", "find_zone_for_point", "find_sub_zone_for_point",
     },
+    "wifi": {
+        "_iter_registry_devices",   # the devices of the registry, whose names and areas place an access point
+        "_selftest_rooms", "_room_at",   # the room an access point or a signal map square is in
+        "_frame_moved_at",   # a fix from before its floor moved is no sample for the signal map
+        "_tuning",   # how much Wi-Fi weighs in a floor's vote
+    },
 }
 
 # What the rest of the package reads of each group, by the file that does.
@@ -36,6 +42,13 @@ GROUP_NAMES = {
         "__init__.py": {"attach", "start"},
         "sensor.py": {"_robots", "robot_thing", "robot_vacuums"},
         "ws.py": {"_robot_state", "robot_thing"},
+    },
+    "wifi": {
+        "__init__.py": {
+            "attach", "begin", "load_heat", "save_heat", "_unifi_clients", "_wifi_floor_factor", "_wifi_for", "_wifi_heat",
+            "_wifi_heat_cycle", "_wifi_now", "_wifi_store",
+        },
+        "ws.py": {"_unifi_access_points", "_wifi_now", "_wifi_store", "wifi_field", "wifi_field_squares", "wifi_heat_report"},
     },
 }
 
@@ -56,6 +69,14 @@ MOVED = {
         "_robot_once", "_robot_other_map", "_robot_poll", "_robot_position_signature", "_robot_rows_pushed", "_robot_state",
         "_robot_tick_busy", "_robot_trail_duid", "_robots", "_trail_frame", "_vacuum_things", "robot_thing", "robot_things",
         "robot_vacuums",
+    },
+    "wifi": {
+        "UNIFI_CLIENT_FIELDS", "WIFI_AP_CACHE_S", "WIFI_FIELD_EVERY_S", "WIFI_HEAT_EVERY_S", "WIFI_HEAT_FIX_S",
+        "WIFI_HEAT_SEEN_S", "_access_point_devices", "_assigned_macs", "_device_count", "_unifi_access_points",
+        "_unifi_clients", "_unifi_records", "_unifi_trackers", "_wifi_access_points", "_wifi_access_points_uncached",
+        "_wifi_ap_cache", "_wifi_cycle", "_wifi_field_cache", "_wifi_floor_factor", "_wifi_floor_moved", "_wifi_for",
+        "_wifi_heat", "_wifi_heat_cycle", "_wifi_heat_tick", "_wifi_now", "_wifi_reading", "_wifi_store", "begin", "load_heat",
+        "save_heat", "wifi_field", "wifi_field_squares", "wifi_heat_report",
     },
 }
 
@@ -108,7 +129,7 @@ def test_the_core_uses_only_these_names_of_a_group():
 def test_every_group_is_attached_at_import():
     """No setup has run here: a cycle that finds a group missing would sweep the settings of its things."""
     attached = {kind: list(owners) for kind, owners in sextant._engine.hooks.items()}
-    assert attached == {"things": ["vacuums"], "adjust_fix": ["radar"], "forget": ["radar"], "floor_moved": ["radar"]}
+    assert attached == {"things": ["vacuums"], "adjust_fix": ["radar"], "forget": ["radar"], "floor_moved": ["radar", "wifi"]}
     assert {owner for owners in attached.values() for owner in owners} == {_name(path) for path in GROUPS}
 
 
