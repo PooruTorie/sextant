@@ -10,15 +10,14 @@ uncertainty is stood in for by a circle of SIGMA_K * rms_m; a floor challenge
 read as they are now and not learned. ``agree`` says how well the replay at
 the current tuning reproduces what was published: judge the rest by it.
 
-Runs in an executor. The election runs on a copy of ``_elect_zone`` bound to
-its own state, so nothing the live loop reads is touched from the thread.
+Runs in an executor. The election is the engine's own functions on a state of
+the replay's, so nothing the live loop reads is touched from the thread.
 """
 import copy
 import json
 import math
 import os
 import time
-import types
 
 import numpy as np
 from shapely.geometry import Point
@@ -91,30 +90,19 @@ def _floors(core, layout):
     return floors, proxies
 
 
-def _elector(core, habits_now):
-    """``_elect_zone`` on its own state: fresh zone state, the habits as given, nothing learned."""
-    habits = types.SimpleNamespace(**{k: getattr(core.habits_mod, k) for k in dir(core.habits_mod) if not k.startswith("__")})
-    habits.learn = lambda *a, **k: None
-    scope = {**vars(core), "_zone_state": {}, "_shut_in": {}, "_let_out": {}, "_away_since": {}, "_door_out": {},
-             # Temporary, until the room election moves: _elect_zone reads floor_probability, anchor_state, outside_state
-             # and tag_activity off _engine. An empty one of its own: run() fills floor_probability and tag_activity from each
-             # row, and keeps its still hold there; the others stay empty.
-             "_engine": core.EngineState(),
-             "_worn_read": {},   # not in the log: the phone-beside-watch let-out does not act in a replay
-             "_held_out": {}, "_habits_step": {},
-             "_habits": copy.deepcopy(habits_now), "_habits_last": {}, "habits_mod": habits}
-    for name in ("_pet_door_out", "_phone_with_watch_out"):   # helpers that read the tables above
-        fn = getattr(core, name)
-        scope[name] = types.FunctionType(fn.__code__, scope, name, fn.__defaults__)
-    return types.FunctionType(core._elect_zone.__code__, scope, "_elect_zone", core._elect_zone.__defaults__)
+def _state(core, habits_now):
+    """A state of the replay's own: the habits as given, nothing learned. run() fills floor_probability and tag_activity
+    from each row. What no row says stays empty: worn_read, so the phone-beside-watch let-out does not act in a replay."""
+    state = core.EngineState()
+    state.habits, state.learn_habits = copy.deepcopy(habits_now), False
+    return state
 
 
 def run(core, layout, rows, tuning=None, habits=None) -> dict:
     """{thing: [(t, floor, room)]}: the rooms the election would publish with ``tuning`` laid over the layout's."""
     lay = {**layout, "tuning": {**(layout.get("tuning") or {}), **(tuning or {})}}
     floors, proxies = _floors(core, lay)
-    elect = _elector(core, core._habits if habits is None else habits)
-    state = elect.__globals__["_engine"]   # the replay's own
+    state = _state(core, core._engine.habits if habits is None else habits)
     out = {}
 
     def still_hold(ent, activity, t, lay, point, scale, floor):
@@ -138,12 +126,12 @@ def run(core, layout, rows, tuning=None, habits=None) -> dict:
                 if heard and (lay.get("thing_classes") or {}).get(r["ent"]) in ("phone", "watch") else None)
         state.tag_activity[r["ent"]] = r.get("activity")   # the row's collar and floor odds, not today's
         state.floor_probability[r["ent"]] = dict(r.get("floors") or {})
-        zone, _locked, _speed = elect(r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
-                                     closed=set(r.get("closed") or ()),
-                                     still=still_hold(r["ent"], r.get("activity"), r["t"], lay, Point(x, y), scale, r["floor"]),
-                                     parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
-                                     slot=core._slot_says(r.get("activity"), r.get("beacon")),
-                                     near_point=near)
+        zone, _locked, _speed = core._elect_zone(state, r["ent"], r["floor"], r["zone_raw"], Point(x, y), kf, polys, scale, lay, now=r["t"], anchor_point=anchor,
+                                                 closed=set(r.get("closed") or ()),
+                                                 still=still_hold(r["ent"], r.get("activity"), r["t"], lay, Point(x, y), scale, r["floor"]),
+                                                 parks=(lay.get("thing_classes") or {}).get(r["ent"]) in core.UNATTENDED_CLASSES,
+                                                 slot=core._slot_says(r.get("activity"), r.get("beacon")),
+                                                 near_point=near)
         out.setdefault(r["ent"], []).append((r["t"], r["floor"], zone))
     return out
 
@@ -225,11 +213,6 @@ def compare(core, layout, rows, tuning, habits=None) -> dict:
 
 # --- Re-solving a logged cycle (the row's "rp" block, election_log.py) -------
 
-def _bound(core, fn, **state):
-    """``fn`` from the integration reading ``state`` in place of its module tables."""
-    return types.FunctionType(fn.__code__, {**vars(core), **state}, fn.__name__, fn.__defaults__)
-
-
 def _readings(core, layout, ent, rp):
     """The thing's working copy of ``layout`` with this row's readings on its
     receivers, as update_receiver_radii leaves them: each receiver's own
@@ -268,8 +251,8 @@ def _readings(core, layout, ent, rp):
 def fp_references(core, layout, ent, gain, vectors, mark_refs):
     """{floor: references} as the live cycle builds them for ``ent``, from a log's
     ``fp`` and ``settings`` lines (the probe vectors and the truth marks')."""
-    scoped = _bound(core, core._mark_refs, _all_mark_refs=lambda _lay: mark_refs or None)
-    return core.fingerprint.build_references(layout, vectors, gain, extra=scoped(layout, ent))
+    extra = core._mark_refs(layout, ent, mark_refs) if mark_refs else None   # never the live marks'
+    return core.fingerprint.build_references(layout, vectors, gain, extra=extra)
 
 
 def resolve(core, layout, row, tuning=None, refs=None):

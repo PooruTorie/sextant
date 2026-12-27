@@ -293,16 +293,16 @@ class _Hass:
 def test_kept_pins_refresh_only_when_due_and_still_a_whole_window(monkeypatch):
     monkeypatch.setattr(sextant, "_truth_marks", [{"id": 7, "entity": "w", "floor": "F", "keep": True}, {"id": 8, "entity": "w", "floor": "F"}, {"id": 9, "entity": "x", "floor": "F", "keep": True}, {"id": 10, "entity": "w", "floor": "G", "keep": True}])
     monkeypatch.setattr(sextant, "_kept_pin_tried", {})
-    monkeypatch.setattr(sextant, "_zone_state", {"w": {"still_since": 1000.0}})
+    monkeypatch.setattr(sextant._engine, "zone_state", {"w": {"still_since": 1000.0}})
     hass = _Hass()
-    sextant._keep_pins_fresh(hass, "w", "F", 1000.0 + truth.DEFAULT_WINDOW_SECS - 1)
+    sextant._keep_pins_fresh(sextant._engine, hass, "w", "F", 1000.0 + truth.DEFAULT_WINDOW_SECS - 1)
     assert not hass.tasks                      # not still long enough
-    sextant._keep_pins_fresh(hass, "w", "F", 1000.0 + truth.DEFAULT_WINDOW_SECS)
+    sextant._keep_pins_fresh(sextant._engine, hass, "w", "F", 1000.0 + truth.DEFAULT_WINDOW_SECS)
     assert len(hass.tasks) == 1 and sextant._kept_pin_tried == {7: 1000.0 + truth.DEFAULT_WINDOW_SECS}
-    sextant._keep_pins_fresh(hass, "w", "F", 2000.0)
+    sextant._keep_pins_fresh(sextant._engine, hass, "w", "F", 2000.0)
     assert len(hass.tasks) == 1                # tried within the hour
-    sextant._zone_state["w"]["still_since"] = None
-    sextant._keep_pins_fresh(hass, "w", "F", 1000.0 + truth.KEEP_EVERY_S + truth.DEFAULT_WINDOW_SECS)
+    sextant._engine.zone_state["w"]["still_since"] = None
+    sextant._keep_pins_fresh(sextant._engine, hass, "w", "F", 1000.0 + truth.KEEP_EVERY_S + truth.DEFAULT_WINDOW_SECS)
     assert len(hass.tasks) == 1                # moving
     for c in hass.tasks:
         c.close()

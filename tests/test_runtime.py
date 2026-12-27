@@ -160,11 +160,11 @@ def test_the_live_dicts_go_out_and_come_back(monkeypatch):
 
     import sextant
 
-    sextant._engine.kf_position_state.clear(); sextant._zone_state.clear()
+    sextant._engine.kf_position_state.clear(); sextant._engine.zone_state.clear()
     sextant._engine.subzone_state.clear(); sextant._engine.arrivals.clear(); sextant._last_seen.clear()
     now = 5000.0
     sextant._engine.kf_position_state["watch"] = _kf(ts=now - 5, floor="Second Floor")
-    sextant._zone_state["watch"] = {"floor": "Second Floor", "zone": "Master Bedroom", "since": now - 900,
+    sextant._engine.zone_state["watch"] = {"floor": "Second Floor", "zone": "Master Bedroom", "since": now - 900,
                                     "probs": {"Master Bedroom": 0.94}, "locked": True, "born": now - 900,
                                     "challenge": None, "still_since": now - 800}
     sextant._engine.subzone_state["watch"] = {"floor": "Second Floor", "zone": "Master Bedroom",
@@ -176,18 +176,18 @@ def test_the_live_dicts_go_out_and_come_back(monkeypatch):
              "floor": "Second Floor", "updated": now - 5, "cords": [540.0, 632.0]}]
 
     saved = json.loads(json.dumps(sextant.runtime_mod.snapshot(
-        now, kf=sextant._engine.kf_position_state, zones=sextant._zone_state,
+        now, kf=sextant._engine.kf_position_state, zones=sextant._engine.zone_state,
         spots=sextant._engine.subzone_state, arrivals=sextant._engine.arrivals, rows=rows)))
 
     # Down for twenty seconds, and restarted: the dicts are empty again.
-    sextant._engine.kf_position_state.clear(); sextant._zone_state.clear()
+    sextant._engine.kf_position_state.clear(); sextant._engine.zone_state.clear()
     sextant._engine.subzone_state.clear(); sextant._engine.arrivals.clear()
     back = sextant.runtime_mod.restore(saved, now + 20)
     for entity, kf in back["kf"].items():
         sextant._engine.kf_position_state[entity] = {"x": np.array(kf["x"]), "P": np.array(kf["P"]),
                                               "ts": kf["ts"], "floor": kf["floor"]}
     for entity, state in back["zone"].items():
-        sextant._zone_state[entity] = {**sextant._new_zone_state(state.get("floor"), now), **state}
+        sextant._engine.zone_state[entity] = {**sextant._new_zone_state(state.get("floor"), now), **state}
     for entity, state in back["spot"].items():
         value = state.get("value")
         state = {**state, "value": tuple(value) if isinstance(value, list) else value}
@@ -195,10 +195,10 @@ def test_the_live_dicts_go_out_and_come_back(monkeypatch):
     sextant._engine.arrivals.update(back["arrivals"])
 
     # Every key the elections index by name, or the first cycle raises.
-    assert set(sextant._zone_state["watch"]) >= set(sextant._new_zone_state("Second Floor", now))
+    assert set(sextant._engine.zone_state["watch"]) >= set(sextant._new_zone_state("Second Floor", now))
     assert set(sextant._engine.subzone_state["watch"]) >= set(sextant._new_subzone_state("Second Floor", "Master Bedroom", now))
-    assert sextant._zone_state["watch"]["zone"] == "Master Bedroom"
-    assert sextant._zone_state["watch"]["locked"] is True
+    assert sextant._engine.zone_state["watch"]["zone"] == "Master Bedroom"
+    assert sextant._engine.zone_state["watch"]["locked"] is True
     # The spot election compares this against its own answer, so it has to be
     # the tuple it was, not the list JSON made of it.
     assert sextant._engine.subzone_state["watch"]["value"] == ("Alex Bedside Table", "Master Bedroom")

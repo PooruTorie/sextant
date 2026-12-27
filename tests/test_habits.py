@@ -108,21 +108,21 @@ def test_the_floor_prior_skips_charging_things_unworn_watches_and_pauses(monkeyp
     now = __import__("time").time()
     for ent in ("ph", "w"):
         s[ent] = {habits.slot_of(now): {"at": now, "z": {"Second|Bed": 3600.0}}}
-    monkeypatch.setattr(core, "_habits", s)
+    monkeypatch.setattr(core._engine, "habits", s)
     monkeypatch.setattr(core, "_local_tz", None)
     charging = {"sensor.ph_battery_state": "Charging"}
     hass = types.SimpleNamespace(states=types.SimpleNamespace(get=lambda e: types.SimpleNamespace(state=charging[e]) if e in charging else None))
     layout = {"thing_classes": {"ph": "phone", "w": "watch"}, "tuning": {"habit_floor_weight": 0.5},
               "thing_charging_entity": {"ph": "sensor.ph_battery_state"}}
-    assert core._habit_floor_factors(hass, layout, "ph", ["Second", "Ground"]) == {}   # on its charger
+    assert core._habit_floor_factors(core._engine, hass, layout, "ph", ["Second", "Ground"]) == {}   # on its charger
     charging["sensor.ph_battery_state"] = "Not Charging"
-    assert core._habit_floor_factors(hass, layout, "ph", ["Second", "Ground"])["Second"] > 0.9
+    assert core._habit_floor_factors(core._engine, hass, layout, "ph", ["Second", "Ground"])["Second"] > 0.9
     monkeypatch.setattr(watch_adverts, "worn_now", lambda *a: False)
-    assert core._habit_floor_factors(hass, layout, "w", ["Second"]) == {}               # off a wrist
+    assert core._habit_floor_factors(core._engine, hass, layout, "w", ["Second"]) == {}               # off a wrist
     monkeypatch.setattr(watch_adverts, "worn_now", lambda *a: None)
-    assert core._habit_floor_factors(hass, layout, "w", ["Second"]) != {}               # unknown: the habit stands
+    assert core._habit_floor_factors(core._engine, hass, layout, "w", ["Second"]) != {}               # unknown: the habit stands
     layout["habit_pauses"] = [{"until": now + 60, "classes": ["watch"]}]
-    assert core._habit_floor_factors(hass, layout, "w", ["Second"]) == {}               # paused
+    assert core._habit_floor_factors(core._engine, hass, layout, "w", ["Second"]) == {}               # paused
 
 
 def test_a_floor_name_with_a_bar_gets_its_own_share():
@@ -187,15 +187,15 @@ def test_usual_attributes_for_the_sensors_and_none_while_paused(monkeypatch):
     now = __import__("time").time()
     s = {"meg": {habits.slot_of(now): {"at": now, "z": {"Second|Bed": 3000.0, "Ground|Kitchen": 600.0},
                                         "s": {habits.spot_key("Second|Bed", "Pillow"): 1800.0}}}}
-    monkeypatch.setattr(core, "_habits", s)
+    monkeypatch.setattr(core._engine, "habits", s)
     monkeypatch.setattr(core, "_local_tz", None)
     layout = {"floor": [{"name": "Second"}, {"name": "Ground"}]}
-    f, r, sp = core._usual_attrs(layout, "meg", now)
+    f, r, sp = core._usual_attrs(core._engine, layout, "meg", now)
     assert f == {"usual_floor": "Second", "usual_share": 0.83}
     assert r == {"usual_floor": "Second", "usual_room": "Bed", "usual_share": 0.83}
     assert sp == {"usual_floor": "Second", "usual_room": "Bed", "usual_spot": "Pillow", "usual_share": 0.5}
     layout["habit_pauses"] = [{"until": now + 60}]
-    assert core._usual_attrs(layout, "meg", now) == ({}, {}, {})
+    assert core._usual_attrs(core._engine, layout, "meg", now) == ({}, {}, {})
 
 
 def test_review_spots_need_their_room_and_stored_junk_is_dropped():

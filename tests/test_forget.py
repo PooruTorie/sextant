@@ -45,7 +45,7 @@ def _hass(tmp_path, monkeypatch, tracked_slugs):
     monkeypatch.setattr(sextant, "_save_runtime", _noop)
     sextant._last_seen["tile_dead"] = {"zone": "Office", "updated": 1.0}
     sextant._last_seen["tile_live"] = {"zone": "Office", "updated": 2.0}
-    sextant._zone_state["tile_dead"] = {"zone": "Office"}
+    sextant._engine.zone_state["tile_dead"] = {"zone": "Office"}
     return hass
 
 
@@ -64,7 +64,7 @@ def test_a_dead_identity_is_purged_from_every_thing_map(tmp_path, monkeypatch):
     lay = st.get_layout(hass)
     assert "tile_dead" not in lay["thing_names"] and "tile_dead" not in lay["thing_classes"]
     assert lay["thing_names"]["tile_live"] == "Office Tile", "the live twin keeps its name"
-    assert "tile_dead" not in sextant._last_seen and "tile_dead" not in sextant._zone_state
+    assert "tile_dead" not in sextant._last_seen and "tile_dead" not in sextant._engine.zone_state
 
 
 def test_a_tracked_thing_that_is_only_away_keeps_its_settings(tmp_path, monkeypatch):

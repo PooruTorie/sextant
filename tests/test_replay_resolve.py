@@ -228,3 +228,13 @@ def test_a_cycle_logged_with_the_cross_over_on_says_so_without_a_floor_pull(tmp_
             row["cross"] = None
     got = list(replay.resolve_rows(sextant, rows))
     assert got and all(out["cross_on"] is True and out["xo"] is None for _row, out in got)
+
+
+def test_a_log_without_marks_never_borrows_the_live_ones(monkeypatch):
+    live = [{"slug": "mark:live", "entity": "cat", "floor": "Main", "x": 1.0, "y": 1.0, "vector": {"aa": 1.0}}]
+    monkeypatch.setattr(sextant, "_all_mark_refs", lambda _layout: live)
+    given = []
+    monkeypatch.setattr(sextant.fingerprint, "build_references", lambda *_a, extra=None: given.append(extra))
+    for marks in (None, [], [{**live[0], "slug": "mark:logged"}]):
+        replay.fp_references(sextant, {"tuning": {"fingerprint_marks_scope": "all"}}, "cat", 1.0, {}, marks)
+    assert given == [None, None, [{**live[0], "slug": "mark:logged"}]]

@@ -481,12 +481,12 @@ def test_each_collar_heard_has_counts_of_its_own(clock):
 FIELDS = ("last_floor", "floor_since", "floor_probability", "floor_probability_at", "floor_challenge", "floor_dark_cycles", "floor_arrived",
           "last_r_values", "kf_position_state", "subzone_state", "anchor_state", "outside_state", "nearest_proxy", "nearest_proxy_challenge",
           "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run",
-          "slot_runs", "tag_beacons", "tag_activity")
+          "slot_runs", "tag_beacons", "tag_activity", "zone_state", "shut_in", "let_out", "away_since", "held_out", "behind_since",
+          "door_out", "worn_read", "door_seen", "door_kept", "habits_last", "habits_step", "habits")
 # Who may name the live engine; every other function is handed one.
 ENTRY_POINTS = {"_cycle_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
                 "_forget_thing_state", "release_thing", "forget_thing_settings", "carry_renamed_thing_settings", "_switch_frames",
-                "_update_people", "drop_thing", "sweep_untracked_things",
-                "_elect_zone"}   # until the room election moves and it takes a state of its own
+                "_update_people", "drop_thing", "sweep_untracked_things"}
 # The same for code that runs at import: only the groups attaching their hooks.
 AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)",
              "group_wifi.attach(_engine.hooks)"]
@@ -497,7 +497,7 @@ def _source(module):
 
 
 def test_the_engine_has_exactly_these_fields():
-    assert engine_state.EngineState.__slots__ == (*FIELDS, "hooks")
+    assert engine_state.EngineState.__slots__ == (*FIELDS, "learn_habits", "hooks")   # the two that are no table
     assert set(engine_state.RELEASE) <= set(FIELDS)
     assert set(engine_state.IDENTITY) == COLLAR - {"cat_activity"}   # a table of the module
 
@@ -578,10 +578,10 @@ def test_resolving_a_logged_cycle_never_touches_the_live_engine(tmp_path, monkey
     rows = [row for row in rows if row.get("rp")]
     resolved = [replay.resolve(sextant, layout, row) for row in rows]
     assert any(got["probs"] for got in resolved)
-    replayed = replay.run(sextant, layout, rows)
+    replayed, habits = replay.run(sextant, layout, rows), sextant._engine.habits
     monkeypatch.setattr(sextant, "_engine", _Poisoned())
     assert [replay.resolve(sextant, layout, row) for row in rows] == resolved
-    assert replay.run(sextant, layout, rows) == replayed
+    assert replay.run(sextant, layout, rows, habits=habits) == replayed
 
 
 @pytest.mark.parametrize("why", ["nan", "frame", "ok"])
@@ -607,6 +607,15 @@ def test_a_floor_change_keeps_no_filter_from_the_old_floor(hass, monkeypatch, wh
     assert _table("last_floor") == {"x": "Up"}
     assert _table("floor_arrived") == {"x": NOW} and _table("floor_dark_cycles") == {}
     assert {thing: kf["floor"] for thing, kf in _table("kf_position_state").items()} == ({"x": "Up"} if why == "ok" else {})
+
+
+def test_clearing_an_engine_leaves_its_learning_as_it_was():
+    engine = engine_state.EngineState()
+    assert engine.learn_habits is True
+    engine.learn_habits = False
+    engine.zone_state["x"] = {}
+    engine.clear()
+    assert engine.zone_state == {} and engine.learn_habits is False
 
 
 def test_the_live_engine_is_bound_once():
@@ -638,13 +647,13 @@ def test_a_replayed_pet_is_let_out_on_the_floor_odds_of_its_own_rows(monkeypatch
 
 
 def test_a_live_anchor_being_let_go_says_nothing_to_a_replay(clock):
-    """On the replay's own elector: replay.run gives it no door times, without which _elect_zone never asks of the anchor."""
+    """On the replay's own state: replay.run gives it no door times, without which _elect_zone never asks of the anchor."""
     zones = [(name, box(a, 0, b, 100), 0.0, False) for name, (a, b) in {"Hall": (100, 400), "Office": (400, 500)}.items()]
     layout = {"tuning": {"zone_hysteresis": True, "zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
 
     def rooms():   # in the Hall as its door shuts, then on a proxy in the Office
-        elect = replay._elector(sextant, {})
-        return [elect("x", "F", None, Point(250, 50), None, sextant._FloorZones(zones), 100.0, layout, now=t, closed=set(), doors_shut={"Hall": 5.0},
+        state = replay._state(sextant, {})
+        return [sextant._elect_zone(state, "x", "F", None, Point(250, 50), None, sextant._FloorZones(zones), 100.0, layout, now=t, closed=set(), doors_shut={"Hall": 5.0},
                       anchor_point=anchor)[0] for t, anchor in ((0.0, None), (10.0, None), (60.0, Point(450, 50)))]
 
     assert rooms() == ["Hall", "Hall", "Office"]
@@ -683,3 +692,41 @@ def test_a_cycle_with_no_fix_breaks_off_a_walk_off_spell(hass, monkeypatch):
     data = {"floor": [{"name": "F", "scale": 100.0, "receivers": proxies, "zones": [], "subzones": []}]}
     asyncio.run(sextant.update_trilateration_and_zone(sextant._engine, hass, [{"entity": "x", "data": data}], "x"))
     assert _table("still_spot")["x"] == {**_seeds(0)["still_spot"], "far": None}
+
+
+def test_a_person_stage_reads_the_activity_off_the_engine_it_is_given(hass, clock, monkeypatch):
+    layout = {"floor": [], "tuning": {"person_log_hours": 0.0}, "thing_owners": {"x": "person.robin"}, "thing_classes": {"x": "phone"}}
+    asyncio.run(st.save_layout(hass, layout))
+    hass.data["sextant"]["apitricords"] = [{"ent": "x", "updated": NOW, "zone": "Kitchen", "sub_zone": "unknown", "floor": "F"}]
+    monkeypatch.setattr(sextant, "_last_seen", {"x": {"updated": NOW}})
+    seen, kept = [], sextant.persons_mod.without_left_behind
+    monkeypatch.setattr(sextant.persons_mod, "without_left_behind", lambda candidates, *a: seen.extend(candidates) or kept(candidates, *a))
+    engine = engine_state.EngineState()
+    engine.shown_activity["x"], engine.activity_at["x"] = "walking", NOW - 1
+    _table("shown_activity")["x"], _table("activity_at")["x"] = "shake", NOW - 1
+    sextant._update_person_sensors(engine, hass)
+    assert [(c["ent"], c["activity"]) for c in seen] == [("x", "walking")]
+
+
+def test_a_cycle_learns_into_the_habits_the_engine_holds_after_the_solve(hass, clock, monkeypatch):
+    """The set-up puts another store in their place, and may do so while a cycle awaits the solver."""
+    corners = ((0, 0), (600, 0), (0, 800), (600, 800))
+    square = [{"x": x, "y": y} for x, y in ((0, 0), (600, 0), (600, 800), (0, 800))]
+    proxies = [{"entity_id": f"r{i}", "distance": 5.0, "cords": {"x": x, "y": y, "r": 500.0}} for i, (x, y) in enumerate(corners)]
+    data = {"floor": [{"name": "F", "scale": 100.0, "receivers": proxies, "zones": [{"entity_id": "Kitchen", "cords": square}],
+                       "subzones": [{"entity_id": "Couch", "parent": "Kitchen", "cords": square}]}], "tuning": {}}
+    asyncio.run(st.save_layout(hass, data))
+    after, solve = {}, sextant._solve_floor_jobs
+
+    def cycle():
+        clock[0] += 10
+        asyncio.run(sextant.update_trilateration_and_zone(sextant._engine, hass, [{"entity": "x", "data": copy.deepcopy(data)}], "x"))
+
+    for _ in range(6):   # until room and spot are both published
+        cycle()
+    before = _table("habits")
+    was = copy.deepcopy(before)
+    monkeypatch.setattr(sextant, "_solve_floor_jobs", lambda jobs: setattr(sextant._engine, "habits", after) or solve(jobs))
+    cycle()
+    (row,) = after["x"].values()
+    assert set(row["z"]) == {"F|Kitchen"} and len(row["s"]) == 1 and before == was

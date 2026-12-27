@@ -37,25 +37,25 @@ def held(tmp_path):
     hass.data["sextant_sensors"] = {"sensor.willow_sextant_room": object(), "sensor.willow_sextant_floor": object(),
                                     "sensor.sextant_accuracy": object()}
     sextant._last_seen["willow"] = {"zone": "Master Bedroom", "updated": 1.0}
-    sextant._zone_state["willow"] = {"zone": "Master Bedroom", "locked": True}
-    sextant._shut_in["willow"] = ("Second Floor", "Master Bedroom")
+    sextant._engine.zone_state["willow"] = {"zone": "Master Bedroom", "locked": True}
+    sextant._engine.shut_in["willow"] = ("Second Floor", "Master Bedroom")
     sextant._engine.floor_since["willow"] = 1.0
     sextant._engine.last_floor = {"willow": "Second Floor"}
     yield hass
     sextant._engine.released.discard("willow")
-    for table in (sextant._last_seen, sextant._zone_state, sextant._shut_in, sextant._engine.floor_since):
+    for table in (sextant._last_seen, sextant._engine.zone_state, sextant._engine.shut_in, sextant._engine.floor_since):
         table.pop("willow", None)
 
 
 def _let_go(hass):
-    assert sextant._floor_held_by_door("willow", "Second Floor") is False
-    assert "willow" not in sextant._shut_in and "willow" not in sextant._zone_state
+    assert sextant._floor_held_by_door(sextant._engine, "willow", "Second Floor") is False
+    assert "willow" not in sextant._engine.shut_in and "willow" not in sextant._engine.zone_state
     assert "willow" not in sextant._engine.last_floor
     assert sextant._last_seen["willow"]["zone"] == "Master Bedroom"   # the sighting stays
 
 
 def test_live_page_release_lets_her_go(held):
-    assert sextant._floor_held_by_door("willow", "Second Floor")
+    assert sextant._floor_held_by_door(sextant._engine, "willow", "Second Floor")
     conn = _Conn()
     run(ws.ws_thing_release(held, conn, {"id": 1, "type": "sextant/thing/release", "entity": " willow "}))
     assert not conn.errors and conn.results == [(1, {"entity": "willow"})]
@@ -66,7 +66,7 @@ def test_release_refuses_a_thing_sextant_does_not_track(held):
     conn = _Conn()
     run(ws.ws_thing_release(held, conn, {"id": 1, "type": "sextant/thing/release", "entity": "wilow"}))
     assert conn.errors and "wilow" in conn.errors[0][2]
-    assert "willow" in sextant._shut_in     # nothing else let go
+    assert "willow" in sextant._engine.shut_in     # nothing else let go
 
 
 def test_action_and_button_release_too(held):
@@ -79,7 +79,7 @@ def test_action_and_button_release_too(held):
     run(handlers["release"](types.SimpleNamespace(data={"thing": "willow"})))
     _let_go(held)
 
-    sextant._shut_in["willow"] = ("Second Floor", "Master Bedroom")
+    sextant._engine.shut_in["willow"] = ("Second Floor", "Master Bedroom")
     added = []
     held.data["sextant_buttons"], held.data["sextant_button_add"] = {}, lambda new, **_k: added.extend(new)
     button.ensure_release_buttons(held, things_with_sensors(held))
@@ -89,7 +89,7 @@ def test_action_and_button_release_too(held):
     assert thing_of_unique_id(added[0]._attr_unique_id) == "willow"               # pruned with her sensors
     added[0].hass = held
     run(added[0].async_press())
-    assert "willow" not in sextant._shut_in
+    assert "willow" not in sextant._engine.shut_in
 
 
 def test_a_cycle_already_solving_her_cannot_hold_her(held):
@@ -97,13 +97,13 @@ def test_a_cycle_already_solving_her_cannot_hold_her(held):
     cycle forgets them again and lets her in as one arriving, who cannot be placed in a shut room first."""
     assert sextant.release_thing(held, "willow")
     sextant._engine.last_floor["willow"] = "Second Floor"     # the running cycle's write
-    sextant._shut_in["willow"] = ("Second Floor", "Master Bedroom")
+    sextant._engine.shut_in["willow"] = ("Second Floor", "Master Bedroom")
     sextant._start_released(sextant._engine, "willow", 100.0)
-    assert "willow" not in sextant._engine.last_floor and "willow" not in sextant._shut_in
-    assert sextant._zone_state["willow"]["zone"] is None and sextant._zone_state["willow"]["floor"] is None
-    sextant._zone_state["willow"]["zone"] = "Great Room"
+    assert "willow" not in sextant._engine.last_floor and "willow" not in sextant._engine.shut_in
+    assert sextant._engine.zone_state["willow"]["zone"] is None and sextant._engine.zone_state["willow"]["floor"] is None
+    sextant._engine.zone_state["willow"]["zone"] = "Great Room"
     sextant._start_released(sextant._engine, "willow", 110.0)        # once only
-    assert sextant._zone_state["willow"]["zone"] == "Great Room"
+    assert sextant._engine.zone_state["willow"]["zone"] == "Great Room"
 
 
 def test_only_an_administrator_or_an_automation_presses_release(held):
@@ -117,12 +117,12 @@ def test_only_an_administrator_or_an_automation_presses_release(held):
     b._context = types.SimpleNamespace(user_id="kid")
     with pytest.raises(Exception):
         run(b.async_press())
-    assert "willow" in sextant._shut_in
+    assert "willow" in sextant._engine.shut_in
     for who in ("admin", None):
-        sextant._shut_in["willow"] = ("Second Floor", "Master Bedroom")
+        sextant._engine.shut_in["willow"] = ("Second Floor", "Master Bedroom")
         b._context = types.SimpleNamespace(user_id=who)
         run(b.async_press())
-        assert "willow" not in sextant._shut_in
+        assert "willow" not in sextant._engine.shut_in
 
 
 def test_a_renamed_button_goes_with_its_thing(held, monkeypatch):
