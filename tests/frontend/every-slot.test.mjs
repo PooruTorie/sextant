@@ -19,6 +19,8 @@ globalThis.window = {
 const warnings = [];
 console.warn = (...a) => warnings.push(a.join(" "));
 
+const timer = globalThis.setTimeout;   // a toast's few seconds do not hold up the end of the run
+globalThis.setTimeout = (fn, ms, ...rest) => { const t = timer(fn, ms, ...rest); return ms >= 1000 ? t.unref() : t; };
 const FRONTEND = "../../custom_components/sextant/frontend/";
 const lit = await import(`${FRONTEND}lit.js`);
 const ui = await import(`${FRONTEND}sextant-ui.js`);
@@ -62,7 +64,9 @@ const element = (name, over) => {
 /** The pages, built once: each test draws them again after its add-on has registered. */
 function pages() {
   const live = element("sextant-live", { data: { layout: {}, floor: [] }, floor: "F" });
-  live.positions = { positions: [{ ent: "phone", zone: "Office", floor: "F", updated: Date.now() / 1000, robot: { provider: "roborock", vacuum: "v.r" } }] };
+  live.positions = { positions: [{ ent: "phone", zone: "Office", floor: "F", updated: Date.now() / 1000, robot: { provider: "roborock", vacuum: "v.r" } },
+    { ent: "tablet", zone: "Office", floor: "F", updated: Date.now() / 1000 }] };
+  Object.defineProperty(live, "renderRoot", { value: { querySelector: () => ({ appendChild() {}, children: [] }) } });   // the toasts
   const card = element("sextant-where-card", { _config: { entities: [] } });
   const things = element("sextant-devices");
   const edit = element("sextant-edit", { floor: "F" });
@@ -82,6 +86,12 @@ async function visit({ live, card, things, edit }) {
   const row = live.positions.positions[0];
   out.badges = said(live._renderRow(row));
   out.details = said(live._liveDetails(row));
+  out.quick = said(live._renderQuick(row));
+  out.marked = [];
+  for (const ent of ["phone", "tablet"]) {
+    const own = live._ownPlace(ent);
+    out.marked.push(own && await live._markOwn(own, { x: 1, y: 1 }));
+  }
 
   out.cardBadges = said(card._badges({ id: "sensor.meg", name: "Meg" }));
   out.badgeEntities = card._badgeEntities({ entity: "sensor.meg" });
@@ -170,6 +180,9 @@ function checkBuiltins(out) {
 
 function checkGood(out) {
   assert.match(out.badges, /badge of good/);
+  assert.match(out.quick, /label of good/);
+  assert.equal(out.marked[0], true);
+  assert.ok(!out.marked[1], "a mark that fails is not said to have worked");
   assert.match(out.details, /Detail good<\/dt><dd>.*value of good/);
   assert.match(out.cardBadges, /card badge of good/);
   assert.ok(out.badgeEntities.includes("sensor.card_good"));
@@ -245,6 +258,7 @@ test("an add-on that knows only pictures and tabs still works", async () => {
   };
   const out = await visit(pages());
   checkBuiltins(out);
+  assert.match(out.quick, /<span>Dock<\/span>/);
   assert.equal(out.pictures, "/local/old.png");
   assert.deepEqual(out.tabs, ["live", "edit", "old"]);
   assert.deepEqual(out.tabLoads, ["every-tab"]);

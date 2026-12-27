@@ -91,6 +91,13 @@ export function register(how = "throws") {
     return { id: `every-${id}`, applies: () => true, rows, ...bad };
   });
 
+  // Ahead of the built-in; the one whose mark fails has a thing of its own, as only the first that applies is asked.
+  each("ownPlaces", ["applies", "words", "mark"], (id, bad) => ({
+    id: `every-${id}`, order: 1, applies: (thing) => thing.ent === (bad.mark ? "tablet" : "phone"),
+    words: () => Object.fromEntries(["icon", "label", "tip", "prompt", "title", "marking", "where", "ring", "place"].map((k) => [k, `${k} of ${id}`])),
+    mark: () => `marked by ${id}`, ...bad,
+  }));
+
   each("cardBadges", ["entities", "render"], (id, bad) => ({
     id: `every-${id}`, entities: () => [`sensor.card_${id}`], render: ({ lit: { html } }) => html`<i>card badge of ${id}</i>`, ...bad,
   }));

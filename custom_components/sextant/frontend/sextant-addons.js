@@ -29,15 +29,15 @@
 // shown and at every change. The element fires "layout-changed", bubbling and composed, after it changes the layout.
 //
 // The other things Sextant's pages draw are lists too: layers, tools, thingsSections, thingOptions, roomOptions,
-// liveBadges, liveDetails and cardBadges. Push into one as into tabs, making it first:
+// liveBadges, liveDetails, ownPlaces and cardBadges. Push into one as into tabs, making it first:
 //   ((globalThis.sextantAddons ||= { interface: 1, pictures: [] }).layers ||= []).push(mine);
 // A registration is an object (a plain one or a class instance) with
 //   id       a non-empty string; of two with one id the later wins, in the earlier one's place, also over a built-in
 //   order    optional number; when absent the replaced one's, else 100. Equal ones stay in registration order
 //   admin    optional true or false (false when absent): for administrators only
 // and these, which must be functions: layers draw; tools and thingsSections create; thingOptions render, read and
-// write; roomOptions, liveBadges and cardBadges render; liveDetails rows. A registration without them, or with a wrong
-// field, is skipped with a warning. Every field is read once, into a frozen copy: register a new object to change one.
+// write; roomOptions, liveBadges and cardBadges render; liveDetails rows; ownPlaces applies, words and mark. A
+// registration without them, or with a wrong field, is skipped with a warning. Every field is read once, into a frozen copy: register a new object to change one.
 //
 // What a function throws, or a promise it answers that rejects, is warned about once for the registration and the
 // function; the page and the other registrations carry on. Lit draws a template after the function that made it has
@@ -115,6 +115,14 @@
 //                status badge; place it yourself.
 //   liveDetails  { applies(thing), rows({ lit, ui, thing, hass, data }) -> [{ label, value }] }: rows of the selected
 //                thing's details. applies is optional: without it, every thing.
+//   ownPlaces    { applies(thing), words({ name, floor }), mark({ thing, floor, x, y, call }) }: things that place
+//                themselves (a robot vacuum, from its own map). The first that applies is used: Live leaves out what
+//                is about proxies, and its button to say where the thing really is marks this place (a dock) instead.
+//                words answers texts, all of them needed: icon, label and tip (the button), prompt (while the plan
+//                waits for the tap), title and marking (the details' button, before and while), and for a phone
+//                where (the question), ring (what the ring goes on) and place (the button). mark is told the spot
+//                in floor pixels, sends its own message with call(message), which shows an error and answers null,
+//                and answers, or promises, the text to show; nothing means it failed.
 //   cardBadges   { entities(entry) -> [ids], render({ lit, row, hass }) }: drawn over the lower left corner of each
 //                picture on the where card. entities is optional and works as a picture resolver's.
 
@@ -191,6 +199,7 @@ const REQUIRED = {
   roomOptions: ["render"],
   liveBadges: ["render"],
   liveDetails: ["rows"],
+  ownPlaces: ["applies", "words", "mark"],
   cardBadges: ["render"],
 };
 export const SLOTS = Object.keys(REQUIRED);

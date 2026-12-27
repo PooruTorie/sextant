@@ -24,6 +24,8 @@ globalThis.document = {
   createTreeWalker: () => ({}), createComment: () => ({}), createElement: () => stub,
   addEventListener() {}, removeEventListener() {}, head: stub, body: stub,
 };
+const timer = globalThis.setTimeout;   // a toast's few seconds do not hold up the end of the run
+globalThis.setTimeout = (fn, ms, ...rest) => { const t = timer(fn, ms, ...rest); return ms >= 1000 ? t.unref() : t; };
 const FRONTEND = "../../custom_components/sextant/frontend/";
 const { nothing } = await import(`${FRONTEND}lit.js`);
 await import(`${FRONTEND}sextant-panel.js`);
@@ -265,4 +267,71 @@ test("with no card badge no row is copied, and each list is looked up once per r
   panel._slot = ((inner) => (kind) => (kind === "liveBadges" && looked++, inner.call(panel, kind)))(panel._slot);
   flat(panel.render());
   assert.equal(looked, 1);
+});
+
+const OWN = { icon: "mdi:own", label: "Own", tip: "own tip", prompt: "own prompt", title: "own title", marking: "own marking", where: "own where?", ring: "own ring", place: "own place" };
+const settle = () => new Promise((r) => setTimeout(r));
+/** Live with one thing selected, what it sends and whether it said the layout changed. */
+function marking(over, answer) {
+  const el = live({ selected: "phone", ...over }), seen = { sent: [], changed: 0 };
+  el.hass.callWS = async (m) => { seen.sent.push(m); if (answer instanceof Error) throw answer; return answer; };
+  el.dispatchEvent = (e) => { if (e.type === "layout-changed") seen.changed += 1; };
+  el._loadMarks = () => {};
+  Object.defineProperty(el, "renderRoot", { value: { querySelector: () => stub } });
+  return { el, seen };
+}
+
+test("a robot's dock is marked from the plan and from the phone's ring", async () => {
+  const fit = { fit: { pairs: [1, 2, 3], rms_m: 0.123 } };
+  const { el, seen } = marking({ row: { robot: "vacuum.r" } }, fit);
+  assert.match(flat(el._renderQuick(el.positions.positions[0])), /title=Tap where Phone's dock is .*icon=mdi:home-import-outline><\/ha-icon><span>Dock<\/span>/);
+  el._marking = true;
+  assert.match(flat(el._renderMarkingPrompt("phone")), /Tap where Phone's dock is on the Ground plan \(the robot need not be on it\)\./);
+  assert.equal(el._placeMark({ x: 3, y: 4 }), true);
+  await settle();
+  const dock = { type: "sextant/robot/dock", vacuum: "vacuum.r", floor: "Ground", x: 3, y: 4 };
+  assert.deepEqual([seen.sent, seen.changed], [[dock], 1]);
+
+  el._pinUnderRing = () => ({ m: { x: 3, y: 4 }, room: "Office" });
+  el._endPin = () => { el._pin = null; };
+  el._pin = { step: "where", ent: "phone" };
+  assert.match(flat(el._renderPinWhere()), /Where is Phone's dock\?.*ring is on the dock<.*icon=mdi:home-import-outline><\/ha-icon>Mark Phone's dock here</);
+  await el._pinPlace();
+  assert.deepEqual([seen.sent.at(-1), seen.changed, el._pin], [dock, 2, null]);
+});
+
+test("a dock that could not be marked leaves the wizard where it was", async () => {
+  const { el, seen } = marking({ row: { robot: "vacuum.r" } }, new Error("no"));
+  el._pinUnderRing = () => ({ m: { x: 3, y: 4 }, room: "Office" });
+  const pin = el._pin = { step: "where", ent: "phone" };
+  await el._pinPlace();
+  assert.deepEqual([seen.sent.length, seen.changed, el._pin], [1, 0, pin]);
+});
+
+test("an add-on's own place takes over the button and hides what is about proxies", async () => {
+  const marks = [];
+  register("ownPlaces", { id: "mower", applies: (t) => t.ent === "phone", words: () => OWN, mark: (m) => { marks.push(m); return "done"; } });
+  const { el, seen } = marking({}, null);
+  const page = flat(el.render());
+  assert.match(page, /own title/);
+  assert.doesNotMatch(page, /<dt>Proxies<\/dt>|Release Phone/);
+  el._marking = true;
+  el._placeMark({ x: 1, y: 2 });
+  await settle();
+  assert.deepEqual([marks[0].thing.ent, marks[0].floor, marks[0].x, marks[0].y, typeof marks[0].call], ["phone", "Ground", 1, 2, "function"]);
+  assert.deepEqual([seen.sent, seen.changed], [[], 1]);
+});
+
+test("a broken own place leaves an ordinary thing, and a mark that throws is reported", async () => {
+  const boom = () => { throw new Error("boom"); }, good = { applies: () => true, words: () => OWN, mark: boom };
+  register("ownPlaces", { ...good, id: "a", applies: boom }, { ...good, id: "b", words: boom },
+    { ...good, id: "c", words: () => ({ ...OWN, ring: undefined }) }, { ...good, id: "d", words: async () => OWN });
+  assert.match(flat(live({ selected: "phone" }).render()), /<dt>Proxies<\/dt>/);
+  assert.equal(warnings.length, 3);
+  register("ownPlaces", { ...good, id: "e" });
+  const { el, seen } = marking({}, null);
+  el._marking = true;
+  el._placeMark({ x: 1, y: 2 });
+  await settle();
+  assert.deepEqual([seen.changed, warnings.length], [0, 4]);
 });
