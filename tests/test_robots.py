@@ -10,7 +10,7 @@ import math
 import types
 
 import sextant
-from sextant import robots
+from sextant import group_vacuums, robots
 from sextant import storage as st
 from conftest import make_hass
 
@@ -144,7 +144,7 @@ def _hass_with_robot(tmp_path, state, position=None, fail=False):
 
     hass.services = types.SimpleNamespace(async_call=async_call, has_service=lambda d, s: True)
     hass.async_create_background_task = lambda coro, name=None: tasks.append(coro)
-    sextant._robot_state.clear()
+    group_vacuums._robot_state.clear()
     sextant.apitricords = []
     return hass, calls, tasks
 
@@ -155,34 +155,34 @@ def _row(thing="vacuum_rocky"):
 
 def test_a_docked_robot_is_at_its_dock_and_never_asked(tmp_path):
     hass, calls, tasks = _hass_with_robot(tmp_path, "docked")
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     row = _row()
     assert row["cords"] == [100.0, 100.0] and row["zone"] == "Dining Room" and row["robot"] == "vacuum.rocky"
     assert calls == [] and tasks == []
-    assert sextant.robot_things(st.get_layout(hass)) == ["vacuum_rocky"]
+    assert group_vacuums.robot_things(st.get_layout(hass)) == ["vacuum_rocky"]
 
 
 def test_a_cleaning_robot_is_asked_in_the_background_then_placed(tmp_path):
     hass, calls, tasks = _hass_with_robot(tmp_path, "cleaning", position=(7000.0, 2000.0))
     layout = st.get_layout(hass)
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert len(tasks) == 1 and _row() is None, "nothing to place until it has answered"
     run(tasks.pop())
     assert _row()["cords"] == [700.0, 200.0], "a good read is placed when it completes, not on the next pass"
     assert calls == [("roborock", "get_vacuum_current_position", {"entity_id": "vacuum.rocky"})]
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert tasks == [], "not asked again within robot_poll_secs"
     assert _row()["cords"] == [700.0, 200.0] and _row()["zone"] == "Kitchen"
 
 
 def test_a_failed_read_keeps_the_last_position_and_an_unavailable_robot_is_not_placed(tmp_path):
     hass, calls, tasks = _hass_with_robot(tmp_path, "cleaning", fail=True)
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     run(tasks.pop())
-    assert sextant._robot_state["vacuum.rocky"]["fails"] == 1 and sextant._robot_state["vacuum.rocky"]["inflight"] is False
+    assert group_vacuums._robot_state["vacuum.rocky"]["fails"] == 1 and group_vacuums._robot_state["vacuum.rocky"]["inflight"] is False
     assert _row() is None
     hass2, _calls, tasks2 = _hass_with_robot(tmp_path, "unavailable")
-    run(sextant._robot_cycle(hass2, st.get_layout(hass2)))
+    run(group_vacuums._robot_cycle(hass2, st.get_layout(hass2)))
     assert tasks2 == [] and _row() is None
 
 
@@ -190,8 +190,8 @@ def test_a_robot_without_a_fit_is_not_a_thing(tmp_path):
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "docked")
     layout = st.get_layout(hass)
     layout["robots"]["vacuum.rocky"]["fit"] = None
-    assert sextant.robot_things(layout) == []
-    run(sextant._robot_cycle(hass, layout))
+    assert group_vacuums.robot_things(layout) == []
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row() is None
 
 
@@ -203,7 +203,7 @@ def _placed(tmp_path, monkeypatch, place):
     layout["floor"][0]["subzones"] = [box("Shelf", 200, 100, 300, 300, parent="Pantry")]
     monkeypatch.setattr(sextant.time, "time", lambda: 1_800_000_000.0)
     monkeypatch.setattr(sextant, "_presence_published", {})
-    monkeypatch.setitem(sextant._robot_state, "vacuum.rocky", {"trail_d": "M1,2 L3,4"})
+    monkeypatch.setitem(group_vacuums._robot_state, "vacuum.rocky", {"trail_d": "M1,2 L3,4"})
     sensors, points = {}, []
     monkeypatch.setattr(sextant, "update_sextant_sensor_state", lambda _hass, entity_id, state, attrs=None: sensors.update({entity_id: (state, attrs)}))
     monkeypatch.setattr(sextant, "get_position_history", lambda _hass: types.SimpleNamespace(record=lambda *a: points.append(a)))
@@ -231,7 +231,7 @@ def test_place_thing_writes_the_row_a_robot_had(tmp_path, monkeypatch):
     assert _placed(tmp_path, monkeypatch, lambda hass, layout: sextant.place_thing(
         hass, layout, "vacuum_rocky", "G", (350.0, 200.0), heard, estimator="robot", rms_m=0.4,
         extra={"robot": "vacuum.rocky", "robot_state": "cleaning"}, location={"vacuum_state": "cleaning", "trail_d": "M1,2 L3,4"})) == expected
-    assert _placed(tmp_path, monkeypatch, lambda hass, layout: sextant._publish_robot(
+    assert _placed(tmp_path, monkeypatch, lambda hass, layout: group_vacuums._publish_robot(
         hass, layout, "vacuum.rocky", layout["robots"]["vacuum.rocky"], (3500.0, 2000.0), heard, "cleaning")) == expected
     row, sensors, _points, _presence = _placed(tmp_path, monkeypatch, lambda hass, layout: sextant.place_thing(
         hass, layout, "vacuum_rocky", "G", (350.0, 200.0), heard, estimator="beacon", rms_m=1.7, extra={}, location={}))
@@ -289,16 +289,16 @@ def test_line_up_then_mark_the_dock(tmp_path):
 
 def test_reads_are_counted_ok_and_failed(tmp_path):
     hass, _calls, tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     run(tasks.pop())
-    rs = sextant._robot_state["vacuum.rocky"]
+    rs = group_vacuums._robot_state["vacuum.rocky"]
     assert (rs["reads_ok"], rs["reads_failed"], rs["last_error"]) == (1, 0, None)
 
     async def broken(*_a, **_k):
         raise RuntimeError("Something went wrong creating the map")
     hass.services.async_call = broken
     rs["last_poll"] = 0.0
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     run(tasks.pop())
     assert (rs["reads_ok"], rs["reads_failed"]) == (1, 1) and "went wrong" in rs["last_error"]
     assert rs["map"] == (1000.0, 1000.0), "the last good position is kept"
@@ -309,25 +309,25 @@ def test_reads_are_counted_ok_and_failed(tmp_path):
 
 def test_a_roborock_read_is_pushed_to_live_when_it_completes(tmp_path, monkeypatch):
     sent = []
-    monkeypatch.setattr(sextant, "async_dispatcher_send", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(group_vacuums, "async_dispatcher_send", lambda *a, **k: sent.append(a[1]))
     hass, _calls, tasks = _hass_with_robot(tmp_path, "cleaning", position=(7000.0, 2000.0))
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     run(tasks.pop())
     assert sent == [sextant.SIGNAL_BPS_UPDATE]
 def test_the_trail_goes_out_as_svg_path_data(tmp_path):
     # A dashboard that can only draw a CSS <path> (ha-floorplan) gets the whole
     # trail in metres; the card applies the metres -> SVG matrix itself.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
-    sextant._record_robot_path(hass, "vacuum.rocky",
+    group_vacuums._record_robot_path(hass, "vacuum.rocky",
                                [(1000.0, 1000.0), (1100.0, 1000.0), None, (2000.0, 2000.0)], 1000.0)
-    trail = sextant._robot_state["vacuum.rocky"]["trail_d"]
+    trail = group_vacuums._robot_state["vacuum.rocky"]["trail_d"]
     assert trail == "M 1.00 1.00 L 1.10 1.00 M 2.00 2.00"
 
 
 # --- the trail: what the map drew, as history and as path data -------------------
 
 def _trail_of(hass, vac="vacuum.rocky"):
-    return sextant._robot_state[vac]["trail_d"]
+    return group_vacuums._robot_state[vac]["trail_d"]
 
 
 def test_a_restarted_path_starts_a_new_line(tmp_path):
@@ -337,11 +337,11 @@ def test_a_restarted_path_starts_a_new_line(tmp_path):
     # to break there too.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
-    sextant._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 999.0)   # baseline read
-    sextant._record_robot_path(hass, "vacuum.rocky",
+    thing = group_vacuums.robot_thing("vacuum.rocky")
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 999.0)   # baseline read
+    group_vacuums._record_robot_path(hass, "vacuum.rocky",
                                [(1000.0, 1000.0), (2000.0, 1000.0), (3000.0, 1000.0)], 1000.0)
-    sextant._record_robot_path(hass, "vacuum.rocky", [(100.0, 100.0), (200.0, 100.0)], 1010.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", [(100.0, 100.0), (200.0, 100.0)], 1010.0)
     assert list(h.tracks[thing].gap) == [1, 0, 2, 0], "the new task's first point must break the line"
     assert _trail_of(hass) == "M 0.10 0.10 L 0.20 0.10", "and the path data starts a new subpath"
 
@@ -353,13 +353,13 @@ def test_a_read_that_brings_no_points_does_not_send_the_trail_back_in_time(tmp_p
     # the clock-order guard answers by clearing the whole track.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
+    thing = group_vacuums.robot_thing("vacuum.rocky")
     first = [(1000.0, 1000.0), (1100.0, 1000.0)]
-    sextant._record_robot_path(hass, "vacuum.rocky", first, 1000.0)
-    sextant._record_robot_path(hass, "vacuum.rocky", first, 1030.0)          # nothing new
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", first, 1000.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", first, 1030.0)          # nothing new
     h.record_path(thing, 1040.0, 5.0, 5.0, "G", 100.0)                      # the fix of that read
     kept = len(h.tracks[thing].t)
-    sextant._record_robot_path(hass, "vacuum.rocky",
+    group_vacuums._record_robot_path(hass, "vacuum.rocky",
                                first + [(1200.0, 1000.0), (1300.0, 1000.0),
                                         (1400.0, 1000.0), (1500.0, 1000.0)], 1060.0)
     assert len(h.tracks[thing].t) == kept + 4, "a backdated point wiped the track"
@@ -371,12 +371,12 @@ def test_the_trail_is_redrawn_when_the_alignment_moves(tmp_path):
     # publishing the string built from the old transform.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     path = [(1000.0, 1000.0), (1100.0, 1000.0)]
-    sextant._record_robot_path(hass, "vacuum.rocky", path, 1000.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", path, 1000.0)
     assert _trail_of(hass) == "M 1.00 1.00 L 1.10 1.00"
     layout = st.get_layout(hass)
     layout["robots"]["vacuum.rocky"]["fit"]["transform"]["tx"] = 500.0
     run(st.save_layout(hass, layout))
-    sextant._record_robot_path(hass, "vacuum.rocky", path, 1010.0)          # same path, realigned
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", path, 1010.0)          # same path, realigned
     assert _trail_of(hass) == "M 6.00 1.00 L 6.10 1.00", "the trail kept the old alignment"
 
 
@@ -401,11 +401,11 @@ def test_the_trail_comes_from_the_vacuum_s_own_map(tmp_path):
     other = _trail_coordinator("DUID-B", _trail_map([(1.0, 1.0)] * 9, (1000.0, 1000.0)))
     hass.config_entries = types.SimpleNamespace(async_entries=lambda domain: (
         [types.SimpleNamespace(runtime_data={"a": mine, "b": other})] if domain == "roborock" else []))
-    assert sextant._robot_map_path(hass, "vacuum.rocky", (1000.0, 1000.0)) == [(1.0, 1.0)] * 9, \
+    assert group_vacuums._robot_map_path(hass, "vacuum.rocky", (1000.0, 1000.0)) == [(1.0, 1.0)] * 9, \
         "without an entity in the registry the nearest map wins, as before"
     er.async_get(hass).add("vacuum.rocky", platform="roborock", device_id="dev-a")
     dr.async_get(hass).add({("roborock", "DUID-A")}, device_id="dev-a")
-    assert sextant._robot_map_path(hass, "vacuum.rocky", (1000.0, 1000.0)) == [(1000.0, 1000.0)], \
+    assert group_vacuums._robot_map_path(hass, "vacuum.rocky", (1000.0, 1000.0)) == [(1000.0, 1000.0)], \
         "this vacuum's own map must win over a nearer one"
 
 
@@ -418,9 +418,9 @@ def test_the_placement_still_lands_after_the_trail(tmp_path):
     # cleaning robot's history carried no room at all.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
-    sextant._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 1000.0)
-    sextant._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0), (1500.0, 1000.0)], 1030.0)
+    thing = group_vacuums.robot_thing("vacuum.rocky")
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 1000.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0), (1500.0, 1000.0)], 1030.0)
     kept = h.record(thing, 1030.0, 5.0, 5.0, "G", 100.0, "Kitchen", "Dining Room")
     assert kept is True, "the placement must clear the gate the trail left open"
     assert list(h.tracks[thing].z)[-1] == h.tracks[thing].zone_index("Kitchen")
@@ -433,14 +433,14 @@ def test_a_restart_draws_the_task_without_recording_it_again(tmp_path):
     # instead of replaying the whole clean in the second before it.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
+    thing = group_vacuums.robot_thing("vacuum.rocky")
     h.record_path(thing, 900.0, 1.0, 1.0, "G", 100.0)          # what the restore brought back
     restored = len(h.tracks[thing].t)
     path = [(1000.0, 1000.0), (1100.0, 1000.0), (1200.0, 1000.0)]
-    sextant._record_robot_path(hass, "vacuum.rocky", path, 1000.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", path, 1000.0)
     assert len(h.tracks[thing].t) == restored, "the restored task was recorded a second time"
     assert _trail_of(hass) == "M 1.00 1.00 L 1.10 1.00 L 1.20 1.00", "but it is still drawn"
-    sextant._record_robot_path(hass, "vacuum.rocky", path + [(1300.0, 1000.0)], 1010.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", path + [(1300.0, 1000.0)], 1010.0)
     assert len(h.tracks[thing].t) == restored + 1, "and only what is new after that"
 
 
@@ -450,12 +450,12 @@ def test_a_new_clean_of_the_same_length_is_not_a_continuation(tmp_path):
     # says "continuation" while the task began somewhere else.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
+    thing = group_vacuums.robot_thing("vacuum.rocky")
     old = [(1000.0, 1000.0), (2000.0, 1000.0), (3000.0, 1000.0)]
-    sextant._record_robot_path(hass, "vacuum.rocky", old, 1000.0)     # baseline
-    sextant._record_robot_path(hass, "vacuum.rocky", old, 1010.0)     # nothing new
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", old, 1000.0)     # baseline
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", old, 1010.0)     # nothing new
     new = [(100.0, 100.0), (200.0, 100.0), (300.0, 100.0)]            # another clean, same length
-    sextant._record_robot_path(hass, "vacuum.rocky", new, 1020.0)
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", new, 1020.0)
     assert _trail_of(hass) == "M 0.10 0.10 L 0.20 0.10 L 0.30 0.10"
     assert len(h.tracks[thing].t) == 3, "the new clean's first points were skipped"
 
@@ -472,7 +472,7 @@ def test_a_robot_without_a_drawn_map_does_not_borrow_a_neighbours(tmp_path):
         [types.SimpleNamespace(runtime_data={"a": mine, "b": other})] if domain == "roborock" else []))
     er.async_get(hass).add("vacuum.rocky", platform="roborock", device_id="dev-a")
     dr.async_get(hass).add({("roborock", "DUID-A")}, device_id="dev-a")
-    assert sextant._robot_map_path(hass, "vacuum.rocky", (1000.0, 1000.0)) is None
+    assert group_vacuums._robot_map_path(hass, "vacuum.rocky", (1000.0, 1000.0)) is None
 
 
 def test_a_trail_that_raises_does_not_cost_the_position(tmp_path):
@@ -488,9 +488,9 @@ def test_a_trail_that_raises_does_not_cost_the_position(tmp_path):
     coord = _trail_coordinator("DUID-A", map_data)
     hass.config_entries = types.SimpleNamespace(async_entries=lambda domain: (
         [types.SimpleNamespace(runtime_data={"a": coord})] if domain == "roborock" else []))
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     run(tasks.pop())
-    assert sextant._robot_state["vacuum.rocky"]["reads_ok"] == 1
+    assert group_vacuums._robot_state["vacuum.rocky"]["reads_ok"] == 1
     assert _row() is not None and _row()["cords"] == [700.0, 200.0]
 
 
@@ -510,11 +510,11 @@ def test_a_clean_that_stays_in_one_room_is_one_stay(tmp_path):
     # placement), over and over, even though the robot never left it.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
+    thing = group_vacuums.robot_thing("vacuum.rocky")
     path = [(1000.0 + 50.0 * i, 1000.0) for i in range(20)]     # plan x 100..195: the Dining Room
-    sextant._record_robot_path(hass, "vacuum.rocky", path[:5], 1000.0)              # baseline read
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", path[:5], 1000.0)              # baseline read
     for n, at in ((10, 1030.0), (15, 1060.0), (20, 1090.0)):
-        sextant._record_robot_path(hass, "vacuum.rocky", path[:n], at)
+        group_vacuums._record_robot_path(hass, "vacuum.rocky", path[:n], at)
         h.record(thing, at, 1.9, 1.0, "G", 100.0, "Dining Room", "unknown")       # the placement of that read
     stays = h.timeline(thing, 0.0, 2000.0)["stays"]
     assert [(s.get("room"), s.get("spot")) for s in stays] == [("Dining Room", None)], stays
@@ -526,9 +526,9 @@ def test_a_trail_point_that_leaves_the_rooms_has_the_room_the_placement_would_gi
     # stay with no room in the timeline.
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "cleaning", position=(1000.0, 1000.0))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
-    sextant._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 1000.0)                     # baseline read
-    sextant._record_robot_path(hass, "vacuum.rocky",                                             # then inside, then outside
+    thing = group_vacuums.robot_thing("vacuum.rocky")
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 1000.0)                     # baseline read
+    group_vacuums._record_robot_path(hass, "vacuum.rocky",                                             # then inside, then outside
                                [(1000.0, 1000.0), (1100.0, 1000.0), (3000.0, 6000.0)], 1030.0)
     track = h.tracks[thing]
     assert {track.zones[z] for z in track.z} == {"Dining Room"}
@@ -544,9 +544,9 @@ def test_a_trail_point_in_a_no_go_zone_takes_the_room_it_is_snapped_to(tmp_path)
     layout["floor"][0]["zones"].append(box("Void", 0, 500, 1000, 800, no_go=True))
     run(st.save_layout(hass, layout))
     h = sextant.get_position_history(hass)
-    thing = sextant.robot_thing("vacuum.rocky")
-    sextant._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 1000.0)                    # baseline read
-    sextant._record_robot_path(hass, "vacuum.rocky",
+    thing = group_vacuums.robot_thing("vacuum.rocky")
+    group_vacuums._record_robot_path(hass, "vacuum.rocky", [(1000.0, 1000.0)], 1000.0)                    # baseline read
+    group_vacuums._record_robot_path(hass, "vacuum.rocky",
                                [(1000.0, 1000.0),
                                 (1000.0, 1000.0),      # plan (100, 100): the Dining Room
                                 (5200.0, 5600.0),      # (520, 560) in the void, a shade nearer the Kitchen: stays in the Dining Room
@@ -599,7 +599,7 @@ def test_a_docked_robot_on_another_map_is_not_put_at_this_floor_s_dock(tmp_path)
     hass, calls, tasks = _hass_with_robot(tmp_path, "docked")
     _select_map(hass, "Upstairs")
     layout = st.get_layout(hass)
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row() is None and calls == [] and tasks == []
     assert ws._robot_public(hass, "vacuum.rocky", layout["robots"]["vacuum.rocky"])["other_map"] == "Upstairs"
 
@@ -609,7 +609,7 @@ def test_a_robot_on_the_lined_up_map_is_placed_as_before(tmp_path):
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "docked")
     _select_map(hass, "Ground")
     layout = st.get_layout(hass)
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row()["cords"] == [100.0, 100.0]
     assert ws._robot_public(hass, "vacuum.rocky", layout["robots"]["vacuum.rocky"])["other_map"] is None
 
@@ -617,7 +617,7 @@ def test_a_robot_on_the_lined_up_map_is_placed_as_before(tmp_path):
 def test_a_cleaning_robot_on_another_map_is_not_asked_or_placed(tmp_path):
     hass, calls, tasks = _hass_with_robot(tmp_path, "cleaning", position=(7000.0, 2000.0))
     _select_map(hass, "Upstairs")
-    run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     assert tasks == [] and calls == [] and _row() is None
 
 
@@ -628,13 +628,13 @@ def test_a_read_that_lands_after_the_map_changed_is_dropped_whole(tmp_path):
     hass.config_entries = types.SimpleNamespace(async_entries=lambda domain: (
         [types.SimpleNamespace(runtime_data={"a": drawn})] if domain == "roborock" else []))
     layout = st.get_layout(hass)
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     now["map"] = "Upstairs"
     run(tasks.pop())
     assert _row() is None, "these millimetres may be the other map's"
-    assert not sextant._robot_state["vacuum.rocky"].get("trail_d"), "and so may the trail that came with them"
+    assert not group_vacuums._robot_state["vacuum.rocky"].get("trail_d"), "and so may the trail that came with them"
     now["map"] = "Ground"
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row() is None, "back before a pass saw the other map: the dropped read is still not shown"
 
 
@@ -642,14 +642,14 @@ def test_a_position_from_before_the_other_map_is_not_shown_again_on_return(tmp_p
     hass, _calls, tasks = _hass_with_robot(tmp_path, "cleaning", position=(7000.0, 2000.0))
     now = _select_map(hass, "Ground")
     layout = st.get_layout(hass)
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     run(tasks.pop())
     assert _row()["cords"] == [700.0, 200.0]
     now["map"] = "Upstairs"
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row() is None, "known to be on another floor: its row goes now, not at the position timeout"
     now["map"] = "Ground"
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row() is None, "it is somewhere else by now: wait for a fresh read"
 
 
@@ -657,10 +657,10 @@ def test_a_docked_robot_leaves_the_plan_when_its_map_changes(tmp_path):
     hass, _calls, _tasks = _hass_with_robot(tmp_path, "docked")
     now = _select_map(hass, "Ground")
     layout = st.get_layout(hass)
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row()["cords"] == [100.0, 100.0]
     now["map"] = "Upstairs"
-    run(sextant._robot_cycle(hass, layout))
+    run(group_vacuums._robot_cycle(hass, layout))
     assert _row() is None, "the dock it is on now is another floor's"
 
 

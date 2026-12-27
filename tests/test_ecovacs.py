@@ -3,7 +3,7 @@ import time
 import types
 
 import sextant
-from sextant import ecovacs, robots, storage as st
+from sextant import ecovacs, group_vacuums, robots, storage as st
 from conftest import make_hass
 
 
@@ -190,33 +190,33 @@ def _runtime_setup(tmp_path):
     )
     hass.async_create_background_task = lambda coro, *_a, **_kw: tasks.append(coro)
     _run(st.save_layout(hass, layout))
-    sextant._robot_state.clear()
+    group_vacuums._robot_state.clear()
     sextant.apitricords = []
     return hass, states, attrs, layout, tasks, calls, action_response
 
 
 def test_runtime_polls_raw_action_and_publishes_live_position_without_sensor_change(tmp_path):
     hass, _states, _attrs, layout, tasks, calls, action_response = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert len(tasks) == 1
     assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
     _run(tasks.pop(0))
     assert calls[0][:3] == (
         "ecovacs", "raw_get_positions", {"entity_id": "vacuum.eco"},
     )
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     assert row["cords"] == [100.0, -100.0]
     assert row["cords"] != [150.0, -150.0]
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert tasks == []
 
     action_response["value"] = _raw_response(x=1200, y=1000, map_id="map-1")
-    sextant._robot_state["vacuum.eco"]["last_poll"] -= 31
-    _run(sextant._robot_cycle(hass, layout))
+    group_vacuums._robot_state["vacuum.eco"]["last_poll"] -= 31
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert len(tasks) == 1
     _run(tasks.pop(0))
-    _run(sextant._ecovacs_source_changed(
+    _run(group_vacuums._ecovacs_source_changed(
         hass, types.SimpleNamespace(data={"entity_id": "sensor.eco_map_geometry"}),
     ))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
@@ -226,22 +226,22 @@ def test_runtime_polls_raw_action_and_publishes_live_position_without_sensor_cha
 
 def test_active_map_change_realigns_and_polls_that_map(tmp_path):
     hass, _states, attrs, layout, tasks, _calls, action_response = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     attrs["active_map_id"] = "map-2"
     attrs["maps"] = [
         {"id": "map-1", "name": "Old", "active": False, "rotation": 0},
         {"id": "map-2", "name": "New", "active": True, "rotation": 90},
     ]
     attrs["rotation"] = 90
-    _run(sextant._ecovacs_source_changed(
+    _run(group_vacuums._ecovacs_source_changed(
         hass, types.SimpleNamespace(data={"entity_id": "sensor.eco_map_geometry"}),
     ))
     assert len(tasks) == 1
     action_response["value"] = _raw_response(x=1000, y=1200, map_id="map-2")
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, st.get_layout(hass)))
+    _run(group_vacuums._robot_cycle(hass, st.get_layout(hass)))
     saved = st.get_layout(hass)["robots"]["vacuum.eco"]
     assert saved["map_id"] == "map-2" and saved["map_rotation"] == 90
     assert any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
@@ -250,93 +250,93 @@ def test_active_map_change_realigns_and_polls_that_map(tmp_path):
 def test_docked_robot_uses_aligned_charger_without_polling(tmp_path):
     hass, states, _attrs, layout, tasks, calls, _action_response = _runtime_setup(tmp_path)
     states["vacuum.eco"].state = "docked"
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     assert row["cords"] == [150.0, -150.0]
     assert tasks == []
     assert calls == []
 
     states["vacuum.eco"].state = "cleaning"
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert len(tasks) == 1
     assert next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["cords"] == [150.0, -150.0]
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["cords"] == [100.0, -100.0]
 
 
 def test_invalid_action_position_is_not_published(tmp_path):
     hass, _states, _attrs, layout, tasks, _calls, action_response = _runtime_setup(tmp_path)
     action_response["value"] = _raw_response(invalid=1)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
     assert tasks == []
 
 
 def test_invalid_action_position_keeps_the_last_good_fix(tmp_path):
     hass, _states, _attrs, layout, tasks, _calls, action_response = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     before = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["cords"]
 
     action_response["value"] = _raw_response(x=1200, invalid=1)
-    sextant._robot_state["vacuum.eco"]["last_poll"] -= 31
-    _run(sextant._robot_cycle(hass, layout))
+    group_vacuums._robot_state["vacuum.eco"]["last_poll"] -= 31
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     after = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")["cords"]
     assert after == before == [100.0, -100.0]
 
 
 def test_failed_action_keeps_last_good_position_and_respects_poll_interval(tmp_path):
     hass, _states, _attrs, layout, tasks, _calls, action_response = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
 
     action_response["value"] = RuntimeError("temporary failure")
-    sextant._robot_state["vacuum.eco"]["last_poll"] -= 31
-    _run(sextant._robot_cycle(hass, layout))
+    group_vacuums._robot_state["vacuum.eco"]["last_poll"] -= 31
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     assert row["cords"] == [100.0, -100.0]
-    assert sextant._robot_state["vacuum.eco"]["fails"] == 1
+    assert group_vacuums._robot_state["vacuum.eco"]["fails"] == 1
     assert tasks == []
 
 
 def test_source_changed_pushes_only_when_robot_position_row_changes(tmp_path, monkeypatch):
     hass, _states, _attrs, layout, tasks, _calls, _action_response = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
 
     pushes = []
     monkeypatch.setattr(
-        sextant, "async_dispatcher_send",
+        group_vacuums, "async_dispatcher_send",
         lambda _hass, signal, payload: pushes.append((signal, payload)),
     )
     event = types.SimpleNamespace(data={"entity_id": "sensor.eco_map_geometry"})
-    _run(sextant._ecovacs_source_changed(hass, event))
+    _run(group_vacuums._ecovacs_source_changed(hass, event))
     assert pushes == []
 
-    sextant._robot_state["vacuum.eco"]["map"] = (1200.0, -1000.0)
-    _run(sextant._ecovacs_source_changed(hass, event))
+    group_vacuums._robot_state["vacuum.eco"]["map"] = (1200.0, -1000.0)
+    _run(group_vacuums._ecovacs_source_changed(hass, event))
     assert len(pushes) == 1
     assert pushes[0][0] == sextant.SIGNAL_BPS_UPDATE
     assert next(r for r in pushes[0][1]["positions"] if r["ent"] == "vacuum_eco")["cords"] == [120.0, -100.0]
 
-    _run(sextant._ecovacs_source_changed(hass, event))
+    _run(group_vacuums._ecovacs_source_changed(hass, event))
     assert len(pushes) == 1
 
 
 def test_unavailable_geometry_sensor_publishes_nothing(tmp_path):
     hass, states, _attrs, layout, tasks, _calls, _action_response = _runtime_setup(tmp_path)
     states["sensor.eco_map_geometry"].state = "unavailable"
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert tasks == []
     assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
 
@@ -396,56 +396,56 @@ def test_explicit_override_wins_over_an_earlier_automatic_match():
 
 def test_parked_robot_stays_fresh_without_republishing(tmp_path):
     hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     row = next(r for r in sextant.apitricords if r["ent"] == "vacuum_eco")
     row["updated"] = 1.0
     at = time.time() - 5
-    sextant._robot_state["vacuum.eco"]["at"] = at
-    _run(sextant._robot_cycle(hass, layout))
+    group_vacuums._robot_state["vacuum.eco"]["at"] = at
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert row["updated"] == at
     assert sextant._last_seen["vacuum_eco"]["updated"] == at
 
 
 def test_expired_fix_is_not_shown_again_as_fresh(tmp_path):
     hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    sextant._robot_state["vacuum.eco"]["at"] = time.time() - sextant.STALE_POSITION_SECS - 10
+    group_vacuums._robot_state["vacuum.eco"]["at"] = time.time() - sextant.STALE_POSITION_SECS - 10
     sextant.apitricords = []
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert not any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
 
 
 def test_floor_plan_edit_republishes_a_parked_robot(tmp_path, monkeypatch):
     hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     published = []
-    real = sextant._publish_robot
+    real = group_vacuums._publish_robot
 
     async def spy(*a, **k):
         published.append(1)
         return await real(*a, **k)
 
-    monkeypatch.setattr(sextant, "_publish_robot", spy)
-    _run(sextant._robot_cycle(hass, layout))
+    monkeypatch.setattr(group_vacuums, "_publish_robot", spy)
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert published == []
-    monkeypatch.setattr(sextant, "get_layout_version", lambda _h: "edited")
-    _run(sextant._robot_cycle(hass, layout))
+    monkeypatch.setattr(group_vacuums, "get_layout_version", lambda _h: "edited")
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert published == [1]
 
 
 def test_read_begun_before_docking_is_discarded(tmp_path):
     hass, states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     stale_read = tasks.pop(0)
     states["vacuum.eco"].state = "docked"
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(stale_read)
-    assert sextant._robot_state["vacuum.eco"]["map"] is None
+    assert group_vacuums._robot_state["vacuum.eco"]["map"] is None
 
 
 def test_room_overrides_are_kept_per_map():
@@ -468,7 +468,7 @@ def test_moved_charger_realigns_even_when_rooms_are_unchanged(tmp_path):
     cfg = layout["robots"]["vacuum.eco"]
     old = list(cfg["dock_map"])
     attrs["positions"][1].update(x=1700, y=1500)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     assert st.get_layout(hass)["robots"]["vacuum.eco"]["dock_map"] != old
 
 
@@ -491,10 +491,10 @@ def test_legacy_single_set_of_overrides_is_kept_when_the_map_changes():
 
 def test_a_successful_read_is_published_when_it_completes(tmp_path):
     hass, _states, _attrs, layout, tasks, _calls, _resp = _runtime_setup(tmp_path)
-    _run(sextant._robot_cycle(hass, layout))
+    _run(group_vacuums._robot_cycle(hass, layout))
     _run(tasks.pop(0))  # the read only; no timer pass after it
     assert any(r.get("ent") == "vacuum_eco" for r in sextant.apitricords)
-    assert sextant._robot_state["vacuum.eco"]["inflight"] is False
+    assert group_vacuums._robot_state["vacuum.eco"]["inflight"] is False
 
 
 def test_a_robot_row_outlives_a_position_timeout_shorter_than_the_robot_timer(monkeypatch):
