@@ -9946,6 +9946,18 @@ async def async_setup(hass, config):
         if (live := sys.modules.get(__name__)) is not None and hass.config_entries.async_loaded_entries(DOMAIN):
             await live._save_runtime(hass, final=True)
 
+    async def handle_homeassistant_stop(event):
+        """Stop background work promptly so shutdown cannot drag or leave
+        the unload half-done (which strands stale registry entries)."""
+        for key in ("sextant_update_task", "sextant_radar_task"):
+            task = hass.data.pop(key, None)
+            if task:
+                task.cancel()
+        try:
+            await flush_position_history(hass)
+        except Exception as e:
+            _LOGGER.debug("Sextant position history final flush failed: %s", e)
+
     # Once per Home Assistant run: sextant_initialized is cleared on unload,
     # so every reload (each options change) used to add another set, and a
     # stop then ran every save and shutdown once per reload, concurrently.
@@ -9954,6 +9966,7 @@ async def async_setup(hass, config):
     if first_setup:
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop)
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_FINAL_WRITE, _on_stop)
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, handle_homeassistant_stop)
 
     async def initialize_sextant():
         """Initialize the Sextant component"""
@@ -10068,21 +10081,6 @@ async def async_setup(hass, config):
             old_task.cancel()
         hass.data["sextant_radar_task"] = hass.async_create_task(group_radar._radar_loop(hass))
 
-        async def handle_homeassistant_stop(event):
-            """Stop background work promptly so shutdown cannot drag or leave
-            the unload half-done (which strands stale registry entries)."""
-            for key in ("sextant_update_task", "sextant_radar_task"):
-                task = hass.data.pop(key, None)
-                if task:
-                    task.cancel()
-            try:
-                await flush_position_history(hass)
-            except Exception as e:
-                _LOGGER.debug("Sextant position history final flush failed: %s", e)
-
-        if first_setup:
-            hass.bus.async_listen_once("homeassistant_stop", handle_homeassistant_stop)
-
         await _check_moved_calibration(hass)   # here, where the layout has been read
 
         _LOGGER.info("The Sextant integration is fully initialized")
@@ -10106,6 +10104,35 @@ async def async_remove_config_entry_device(hass: HomeAssistant, entry, device_en
     """Let an empty Sextant device be deleted from the UI; one that still has
     entities belongs to something tracked and is refused."""
     return not any(e.device_id == device_entry.id for e in er.async_get(hass).entities.values())
+
+
+def _forget_setup(hass) -> None:
+    """Drop what a setup keeps in hass.data, so the next one starts clean."""
+    hass.data.pop("sextant_initialized", None)
+    hass.data.pop("sextant_sensors", None)
+    hass.data.pop("sextant_add_entities", None)
+    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_class_sensors", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked",
+                # Kept, the person trackers were never added again after an options reload (2026-11-29).
+                "sextant_trackers", "sextant_tracker_add"):
+        hass.data.pop(key, None)
+
+
+async def _undo_setup(hass, entry) -> None:
+    """Take back a setup that failed partway: Home Assistant unloads only an entry that was set up, and its next
+    try would find this one's flag and platforms. The saved state is left alone: it may not have been read yet."""
+    hass.data.get(DOMAIN, {}).pop("api", None)
+    try:
+        if stop_robots := hass.data.get("sextant_robot_tick_stop"):
+            stop_robots()
+        _stop_loops(hass)
+        await cycle_recorder.async_close(hass)
+        if "sextant" in hass.data.get("frontend_panels", {}):
+            async_remove_panel(hass, "sextant")
+        await _unload_platforms(hass, entry, _PLATFORMS)
+    except Exception:  # the setup's own error is the one to show
+        _LOGGER.exception("Sextant's failed setup was not cleaned up completely")
+    finally:
+        _forget_setup(hass)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry):
@@ -10184,15 +10211,7 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     for entity_id in sextant_state_ids:
         hass.states.async_remove(entity_id)
 
-    # Allow clean setup after integration reload/removal.
-    hass.data.pop("sextant_initialized", None)
-    hass.data.pop("sextant_sensors", None)
-    hass.data.pop("sextant_add_entities", None)
-    for key in ("sextant_spot_sensors", "sextant_spot_keys", "sextant_class_sensors", "sextant_room_sensors", "sextant_room_people", "sextant_aggregate_sensors", "sextant_room_switches", "sextant_switch_add", "sextant_buttons", "sextant_button_add", "sextant_room_add", "sextant_room_keys", "sextant_room_unlinked",
-                # Kept, the person trackers were never added again after an options reload (2026-11-29).
-                "sextant_trackers", "sextant_tracker_add"):
-        hass.data.pop(key, None)
-
+    _forget_setup(hass)
     return True
 
 
@@ -10265,6 +10284,14 @@ async def _check_addon(hass, addon: str, started: bool = False) -> None:
 
 async def async_setup_entry(hass, entry):
     """Set the integration from a configuration entry"""
+    try:
+        return await _set_up_entry(hass, entry)
+    except BaseException:   # a cancelled setup too
+        await _undo_setup(hass, entry)
+        raise
+
+
+async def _set_up_entry(hass, entry):
     _LOGGER.info("async_setup_entry called")
     # After an unload (reload_code, an options change) this runs first, and async_setup inside it.
     await cycle_recorder.async_open(hass, _CODE_VERSION)
