@@ -4542,9 +4542,10 @@ def _forget_thing_state(ent, keep_sighting=False):
     tables = [_zone_state, _shut_in, _let_out, _door_out, _held_out, _worn_read, _away_since, _behind_since]
     if not keep_sighting:
         tables += [_last_seen, _presence_published, _thing_error_counts]
-        hooks.forget(_engine.hooks, ent)
     for table in tables:
         table.pop(ent, None)
+    if not keep_sighting:
+        hooks.forget(_engine.hooks, ent)
 
 
 def release_thing(hass, ent):

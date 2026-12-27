@@ -102,7 +102,7 @@ def test_an_empty_name_is_refused(tmp_path, monkeypatch):
 def test_a_thing_gone_quiet_keeps_its_radar_pin_times(tmp_path, monkeypatch):
     hass = _hass(tmp_path, monkeypatch, tracked_slugs=["tile_live"])
     told = []
-    monkeypatch.setitem(sextant._engine.hooks["forget"], "test", told.append)
+    monkeypatch.setitem(sextant._engine.hooks["forget"], "test", lambda ent: told.append((ent, ent in sextant._last_seen)))
     monkeypatch.setattr(sextant, "apitricords", [{"ent": "tile_live", "updated": 1.0}])
     tables = (group_radar._radar_still, group_radar._radar_last_pin, group_radar._auto_pin_declined)
     for table in tables:
@@ -111,4 +111,5 @@ def test_a_thing_gone_quiet_keeps_its_radar_pin_times(tmp_path, monkeypatch):
     assert sextant.apitricords == [], "it went quiet"
     assert told == [] and all("tile_live" in table for table in tables)
     _forget(hass, "tile_live")
-    assert told == ["tile_live"] and not any("tile_live" in table for table in tables)
+    assert told == [("tile_live", False)], "once the core has forgotten it"
+    assert not any("tile_live" in table for table in tables)

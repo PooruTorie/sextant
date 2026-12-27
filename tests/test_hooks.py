@@ -81,6 +81,8 @@ def test_the_first_adjuster_with_an_answer_wins():
     assert hooks.adjusted_fix(made, "x", "F", {"tuning": {}}) == FIX
     assert asked == [(name, ("x", "F", {"tuning": {}})) for name in "ab"]
     assert hooks.adjusted_fix(hooks.new(), "x", "F", {}) is None
+    for usable in ({**FIX, "cords": [1.0, 2.0], "conf": 0}, {**FIX, "conf": 1}):
+        assert hooks.adjusted_fix(_hooks("adjust_fix", a=lambda *args: usable), "x", "F", {}) == {**usable, "cords": (1.0, 2.0)}
     assert hooks.adjusted_fix(_hooks("adjust_fix", a=lambda *args: None), "x", "F", {}) is None and api._failing == set()
 
 
@@ -89,8 +91,9 @@ def test_the_first_adjuster_with_an_answer_wins():
     *(lambda *args, changed=changed: {**FIX, **changed} for changed in (
         {"cords": None}, {"cords": (1.0,)}, {"cords": (1.0, 2.0, 3.0)}, {"cords": (float("nan"), 2.0)}, {"cords": (1.0, float("inf"))},
         {"cords": (True, 2.0)}, {"cords": ("1", 2.0)}, {"cords": (10 ** 400, 2.0)}, {"conf": None}, {"conf": True}, {"conf": float("nan")},
+        {"cords": {1.0: 0, 2.0: 0}}, {"cords": {1.0, 2.0}}, {"cords": b"ab"}, {"conf": -0.1}, {"conf": 1.1},
         {"by": None}, {"by": ""}, {"by": 7}))])
-def test_an_adjuster_that_fails_or_answers_no_finite_point_changes_nothing(failed):
+def test_an_adjuster_that_fails_or_answers_no_usable_fix_changes_nothing(failed):
     assert hooks.adjusted_fix(_hooks("adjust_fix", a=failed), "x", "F", {}) is None
     assert api._failing == {("adjust_fix", "a")}
     assert hooks.adjusted_fix(_hooks("adjust_fix", a=failed, b=lambda *args: FIX), "x", "F", {}) == FIX, "and the next is asked"

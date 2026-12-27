@@ -150,7 +150,7 @@ def _solved(monkeypatch, claimed, conf=0.5, fix=True):
     claims = {"phone": {"floor": "F", "cords": [100.0, 200.0], "radar_name": "Hall radar"}} if claimed else {}
     monkeypatch.setattr(group_radar, "_radar_frame", {"t": time.time(), "targets": [], "claims": claims})
     monkeypatch.setattr(sextant, "_engine", sextant.EngineState())
-    sextant.hooks.add(sextant._engine.hooks, "adjust_fix", "radar", group_radar._radar_adjust_fix)
+    group_radar.attach(sextant._engine.hooks)
     run(sextant.update_trilateration_and_zone(sextant._engine, hass, [{"entity": "phone", "data": data}], "phone"))
     return next(iter(sextant.apitricords), None), logged
 
@@ -1041,3 +1041,11 @@ def test_a_rooms_presence_sensor_counts_with_no_radar_on_the_plan(tmp_path):
     assert hass.data["sextant_radar_rooms"] == {}
     del layout["floor"][0]["zones"][0]["presence_entity"]
     assert run(group_radar._radar_cycle(hass, layout)) is False
+
+
+def test_the_rooms_empty_when_the_last_radar_leaves_the_plan(tmp_path):
+    hass, _ = _hass(tmp_path)
+    layout = st.get_layout(hass)
+    assert run(group_radar._radar_cycle(hass, layout)) is True and hass.data["sextant_radar_rooms"]
+    layout["floor"][0]["radars"] = []
+    assert run(group_radar._radar_cycle(hass, layout)) is False and hass.data["sextant_radar_rooms"] == {}

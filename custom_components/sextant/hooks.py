@@ -55,10 +55,12 @@ def adjusted_fix(hooks: dict, entity: str, floor: str, layout) -> dict | None:
         try:
             answer = function(entity, floor, layout)
             if answer is not None:
-                x, y = answer["cords"]
-                conf, by = answer["conf"], answer["by"]
-                if not (_number(x) and _number(y) and _number(conf) and isinstance(by, str) and by):
-                    raise TypeError("not a finite point, a confidence and a name")
+                cords, conf, by = answer["cords"], answer["conf"], answer["by"]
+                if not isinstance(cords, (tuple, list)):
+                    raise TypeError("cords is no tuple or list")
+                x, y = cords
+                if not (_number(x) and _number(y) and _number(conf) and 0 <= conf <= 1 and isinstance(by, str) and by):
+                    raise TypeError("not a finite point, a confidence from 0 to 1 and a name")
                 answer = {"cords": (x, y), "conf": conf, "by": by}
             api._failing.discard(key)
         except (Exception, asyncio.CancelledError):  # noqa: BLE001 - as in api.run_after_cycle
