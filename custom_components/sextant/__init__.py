@@ -93,6 +93,7 @@ from . import bermuda_source
 from . import tag_battery
 from . import activity as activity_mod
 from . import api as api_mod
+from . import hooks
 from . import layout_check
 from . import election_log
 from . import robots as robots_mod
@@ -731,6 +732,7 @@ NO_GO_SNAP_STICK_M = 1.5
 
 # The per-thing tables that have moved to engine_state.py. Never rebound.
 _engine = EngineState()
+hooks.add(_engine.hooks, "things", "vacuums", lambda layout: _vacuum_things(layout))   # a lambda: that function comes later in the file
 
 # Per-thing zone election state (see _elect_zone). Reset on floor change and
 # on prune, like the Kalman state.
@@ -2715,9 +2717,12 @@ async def _cycle_once(hass):
             # A slug Bermuda reports now is tracked, even one the cached set has not caught up with.
             devices = bermuda_source.async_get_tracked_devices(hass)
             ids = bermuda_source.async_get_tracked_unique_ids(hass, devices)
-            # Robots are Sextant's own things, not Bermuda's: keep theirs.
-            full_tracked = set(tracked_prefixes) | set(robot_things(get_layout(hass))) | set(ids or ())
-            prune_sensors_for_untracked(hass, full_tracked)
+            # Robots are Sextant's own things, not Bermuda's: keep theirs. None: a source failed, so
+            # nothing is taken for gone this cycle.
+            own_things = hooks.things(_engine.hooks, get_layout(hass))
+            full_tracked = set(tracked_prefixes) | {ent for ent, placeable in (own_things or {}).items() if placeable} | set(ids or ())
+            if own_things is not None:
+                prune_sensors_for_untracked(hass, full_tracked)
             # Before the guards below: a tag's battery needs no fix, only an advert.
             from .sensor import publish_tag_batteries  # noqa: PLC0415 - sensor.py imports this package
             publish_tag_batteries(hass, tag_battery.levels_now(hass, devices))
@@ -2731,12 +2736,14 @@ async def _cycle_once(hass):
             # A device Bermuda renamed under a new slug: its settings
             # follow it there, matched by the stable unique_id thing_ids
             # remembers - before the sweep below could delete them.
-            if ids:
+            if ids and own_things is not None:
                 await carry_renamed_thing_settings(hass, full_tracked, ids)
             # And what the sensors' reconcile cannot reach - the settings of
             # a slug Bermuda has left for good - goes too, once the grace in
             # sweep_untracked_things has run out.
-            await sweep_untracked_things(hass, full_tracked)
+            # Every robot counts there, lined up with a floor yet or not, but none makes an empty set a full one.
+            if own_things is not None and full_tracked:
+                await sweep_untracked_things(hass, full_tracked | set(own_things))
             unique_values = sorted(tracked_prefixes)
             # One snapshot for the whole cycle (bermuda_source.hold): released below.
             bermuda_source.hold(hass, True)
@@ -4530,12 +4537,12 @@ def _forget_thing_state(ent, keep_sighting=False):
 
     keep_sighting leaves the last sighting and the published presence, so the
     stale-position prune can still say "away since". For a thing forgotten on
-    purpose (ws_thing_forget) that memory is the point, and its radar pin,
-    robot and error bookkeeping go too."""
+    purpose (ws_thing_forget) that memory is the point, and its radar pin
+    and error bookkeeping go too."""
     _engine.forget(ent)
     tables = [_zone_state, _shut_in, _let_out, _door_out, _held_out, _worn_read, _away_since, _behind_since]
     if not keep_sighting:
-        tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _auto_pin_declined, _robot_state, _thing_error_counts]
+        tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _auto_pin_declined, _thing_error_counts]
     for table in tables:
         table.pop(ent, None)
 
@@ -4830,8 +4837,6 @@ async def sweep_untracked_things(hass, tracked):
     if not tracked:
         return []
     layout = get_layout(hass)
-    # Every robot is Sextant's own thing, lined up with a floor yet or not.
-    tracked = set(tracked) | {robot_thing(v) for v in _robots(layout)}
     candidates = {ent for ent in _last_seen if ent}
     if isinstance(layout, dict):
         candidates.update(ent for table in _thing_settings_tables(layout).values()
@@ -5607,6 +5612,12 @@ def robot_things(layout):
     return [t for t, _v in robot_vacuums(layout)]
 
 
+def _vacuum_things(layout):
+    """Every robot's thing, and whether it is lined up with a floor (hooks.things)."""
+    lined_up = set(robot_things(layout))
+    return {thing: thing in lined_up for thing in map(robot_thing, _robots(layout))}
+
+
 @world.reads("registry.robot_map")
 def _robot_map_select(hass, vac):
     """The Roborock integration's "selected map" select on this vacuum's device, or None."""
@@ -5633,7 +5644,7 @@ def _robot_other_map(hass, vac, cfg):
         return None
 
 
-async def _robot_cycle(state, hass, layout):
+async def _robot_cycle(hass, layout):
     """Place every lined-up robot: at its dock while docked, else where it last
     said it was, asking again every robot_poll_secs (in the background, so a
     slow map fetch never holds up the cycle)."""
@@ -5656,9 +5667,7 @@ async def _robot_cycle(state, hass, layout):
             # is placed, what was read before is not shown again on return, and
             # the row it had goes now instead of at the position timeout.
             rs.update(map=None, at=None)
-            thing = robot_thing(vac)
-            if any(r.get("ent") == thing for r in apitricords):
-                await prune_stale_positions(state, hass, left={thing})
+            await drop_thing(hass, robot_thing(vac))
             continue
         if vac_state == "docked" and cfg.get("dock_map"):
             await _publish_robot(hass, layout, vac, cfg, cfg["dock_map"], now, vac_state)
@@ -5676,7 +5685,7 @@ async def _robot_cycle(state, hass, layout):
 @world.tick("robot")
 async def _robot_once(hass):
     """One pass of the robot tick."""
-    await _robot_cycle(_engine, hass, get_layout(hass))
+    await _robot_cycle(hass, get_layout(hass))
 
 
 async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
@@ -5771,10 +5780,7 @@ async def _ecovacs_robot_cycle(hass, layout, vac, cfg):
             and rs.get("published_floor") == cfg["floor"] and row_exists):
         # Nothing moved, but the robot is still heard: keep it fresh so presence
         # and the stale-row sweep do not take a parked robot for gone.
-        row = next((r for r in apitricords if r.get("ent") == robot_thing(vac)), None)
-        if row is not None:
-            row["updated"] = seen_at
-            _last_seen[robot_thing(vac)] = {**(_last_seen.get(robot_thing(vac)) or {}), "updated": seen_at}
+        touch_thing(robot_thing(vac), seen_at)
         return False
     thing = robot_thing(vac)
     before = next((r for r in apitricords if r.get("ent") == thing), None)
@@ -6169,11 +6175,22 @@ async def _robot_poll(hass, vac):
 
 async def _publish_robot(hass, layout, vac, cfg, map_xy, at, state):
     """A robot's map position on the plan, published like any placed thing."""
+    await place_thing(
+        hass, layout, robot_thing(vac), cfg["floor"], robots_mod.apply(cfg["fit"]["transform"], map_xy), at,
+        estimator="robot", rms_m=(cfg.get("fit") or {}).get("rms_m"),
+        # Which vacuum this is, and what it is doing: the Live page offers
+        # "mark the dock" on a robot instead of "it's actually here".
+        extra={"robot": vac, "robot_state": state},
+        # the robot's real trail, for a dashboard that can draw a <path>
+        location={"vacuum_state": state, "trail_d": (_robot_state.get(vac) or {}).get("trail_d")})
+
+
+async def place_thing(hass, layout, thing, floor, xy, at, *, estimator, rms_m, extra: dict, location: dict) -> None:
+    """Publish a thing a group has placed itself, at ``xy`` on the plan: no election, only the snap to a room.
+    ``extra`` ends its row, ``location`` its location sensor's attributes."""
     global apitricords
-    thing = robot_thing(vac)
-    floor = cfg["floor"]
     scale = next((f.get("scale") for f in layout.get("floor", []) if f.get("name") == floor), None)
-    x, y = robots_mod.apply(cfg["fit"]["transform"], map_xy)
+    x, y = xy
     data = [{"entity": thing, "data": layout}]
     point = Point(float(x), float(y))
     zone_polys = _floor_zone_polygons(hass, data, thing, floor)
@@ -6192,11 +6209,8 @@ async def _publish_robot(hass, layout, vac, cfg, map_xy, at, state):
         "ent": thing, "cords": cords, "zone": zone, "zone_raw": zone, "zone_locked": False,
         "since": None, "spot_since": None, "sub_zone": sub_zone, "sub_zones": None, "anchor": None,
         "speed": None, "floor": floor, "radii": [], "floors": {floor: 1.0}, "floor_cands": {},
-        "raw": [round(float(x), 2), round(float(y), 2)], "rms_m": (cfg.get("fit") or {}).get("rms_m"),
-        "conf": 1.0, "estimator": "robot", "fp": None, "updated": float(at),
-        # Which vacuum this is, and what it is doing: the Live page offers
-        # "mark the dock" on a robot instead of "it's actually here".
-        "robot": vac, "robot_state": state,
+        "raw": [round(float(x), 2), round(float(y), 2)], "rms_m": rms_m,
+        "conf": 1.0, "estimator": estimator, "fp": None, "updated": float(at), **extra,
     }
     apitricords = update_or_add_entry(apitricords, row)
     await update_apitricords(hass, apitricords)
@@ -6214,10 +6228,21 @@ async def _publish_robot(hass, layout, vac, cfg, map_xy, at, state):
     update_sextant_sensor_state(hass, f"sensor.{thing}_sextant_nearest_room", nearest, dict(here))
     update_sextant_sensor_state(hass, f"sensor.{thing}_sextant_floor", floor, dict(here))
     update_sextant_sensor_state(hass, f"sensor.{thing}_sextant_spot", sub_zone, {"room": parent_zone, **here})
-    update_sextant_sensor_state(hass, f"sensor.{thing}_sextant_location", loc_state,
-                                {**loc_attrs, **here, "vacuum_state": state,
-                                 # the robot's real trail, for a dashboard that can draw a <path>
-                                 "trail_d": (_robot_state.get(vac) or {}).get("trail_d")})
+    update_sextant_sensor_state(hass, f"sensor.{thing}_sextant_location", loc_state, {**loc_attrs, **here, **location})
+
+
+def touch_thing(thing, at) -> None:
+    """A placed thing is still heard and has not moved."""
+    row = next((r for r in apitricords if r.get("ent") == thing), None)
+    if row is not None:
+        row["updated"] = at
+        _last_seen[thing] = {**(_last_seen.get(thing) or {}), "updated": at}
+
+
+async def drop_thing(hass, thing) -> None:
+    """A placed thing is known to be elsewhere: its row goes now, not at the position timeout."""
+    if any(r.get("ent") == thing for r in apitricords):
+        await prune_stale_positions(_engine, hass, left={thing})
 
 
 # Where each thing was last heard, kept across restarts: {ent: last dict}.

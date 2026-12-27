@@ -314,9 +314,10 @@ def test_what_the_store_lacks_of_a_thing_it_holds_stays_as_it_is_in_memory(hass,
 # --- forgetting a thing ------------------------------------------------------ #
 
 NEVER = {"released", "tag_beacons", "tag_activity", "door_seen", "door_kept", "habits_last", "habits_step", "habits",
-         "last_charging", "watch_worn", "phone_use", "charging_asked", "together", "truth_buffer", "radar_claims"}
+         "last_charging", "watch_worn", "phone_use", "charging_asked", "together", "truth_buffer", "radar_claims",
+         "robot_state"}   # keyed by the vacuum's entity id, which no thing is called
 COLLAR = {"minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run", "slot_runs", "cat_activity"}
-SIGHTING = {"last_seen", "presence_published", "radar_still", "radar_last_pin", "auto_pin_declined", "robot_state", "thing_error_counts"}
+SIGHTING = {"last_seen", "presence_published", "radar_still", "radar_last_pin", "auto_pin_declined", "thing_error_counts"}
 # On disk, and what a restart reads back from it, when nothing is written at the time, and of what no way of forgetting clears.
 DISK = {"kf", "zone", "spot", "arrived", "floor", "anchor", "last", "collars", "activity", "charging", "doors.seen", "doors.in", "doors.out"} | GAINS
 DISK_NEVER, SAVED_NEVER = {"charging", "doors.seen"}, {"last_charging", "door_seen", "door_kept", "habits"}
@@ -482,7 +483,8 @@ FIELDS = ("last_floor", "floor_since", "floor_probability", "floor_probability_a
 # Who may name the live engine; every other function is handed one.
 ENTRY_POINTS = {"_cycle_once", "_radar_once", "_robot_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
                 "_forget_thing_state", "release_thing", "forget_thing_settings", "carry_renamed_thing_settings", "_switch_frames",
-                "_update_people",
+                "_update_people", "drop_thing",
+                None,   # the module itself, where the groups attach their hooks
                 "_elect_zone"}   # until the room election moves and it takes a state of its own
 
 
