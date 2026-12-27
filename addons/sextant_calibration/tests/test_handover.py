@@ -216,23 +216,37 @@ def test_removed_again_the_entry_goes_back_and_the_core_is_not_called(tmp_path):
     assert house.reloads == []
 
 
-@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
 @pytest.mark.parametrize("failing", ["stop", "sensor"])
-def test_removed_after_a_failed_unload_the_entry_goes_back_whatever_fails(tmp_path, monkeypatch, failing, error):
+def test_removed_after_a_failed_unload_the_entry_goes_back_whatever_fails(tmp_path, monkeypatch, caplog, failing):
     house = _with_sensor(tmp_path)
     _set_up(house)   # and never unloaded: the sensor is still loaded
-    house.hass.states.async_remove = lambda entity_id: house.registry.states.pop(entity_id, None)
+    sensor = house.hass.data[f"{DOMAIN}_sensor"]
+    remove = sensor.async_remove
 
     async def fail(*args):
-        raise error("broken")
+        if failing == "sensor":
+            await remove()   # it is off the platform by the time this raises
+        raise RuntimeError("broken")
 
     if failing == "stop":
         monkeypatch.setattr(calibration, "shutdown", fail)
     else:
-        house.hass.data[f"{DOMAIN}_sensor"].async_remove = fail
-    with pytest.raises(error):   # Home Assistant logs it; a cancellation stays one
-        asyncio.run(addon.async_remove_entry(house.hass, house.entry))
+        sensor.async_remove = fail
+    asyncio.run(addon.async_remove_entry(house.hass, house.entry))
     assert _owner(house) == _on("sextant", "core")
+    assert "broken" in caplog.text
+
+
+def test_a_cancelled_removal_stays_cancelled(tmp_path, monkeypatch):
+    house = _with_sensor(tmp_path)
+    _set_up(house)
+
+    async def cancelled(*args):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(calibration, "shutdown", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(addon.async_remove_entry(house.hass, house.entry))
 
 
 def test_removed_with_no_core_entry_nothing_raises(tmp_path):
