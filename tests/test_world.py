@@ -433,7 +433,7 @@ def test_the_engine_names_its_ticks(monkeypatch):
     on = {name: (f.__module__, f.__qualname__) for name, f in world.TICKS.items()}
     assert on == {
         "start": ("sextant", "_start_engine"), "start.layout": ("sextant", "_start_layout"),
-        "cycle": ("sextant", "_cycle_once"), "radar": ("sextant", "_radar_once"), "robot": ("sextant.group_vacuums", "_robot_once"),
+        "cycle": ("sextant", "_cycle_once"), "radar": ("sextant.group_radar", "_radar_once"), "robot": ("sextant.group_vacuums", "_robot_once"),
         **{f"platform.{p}": (f"sextant.{p}", "async_setup_entry") for p in ("sensor", "binary_sensor", "device_tracker", "switch")}}
 
 
@@ -456,7 +456,7 @@ def test_the_loop_waits_only_after_a_pass_that_did_not(monkeypatch, already_wait
     assert len(waited) == waits
 
 
-ENGINE = ["__init__.py", "api.py", "group_vacuums.py", "sensor.py", "binary_sensor.py", "device_tracker.py", "switch.py",
+ENGINE = ["__init__.py", "api.py", "group_radar.py", "group_vacuums.py", "sensor.py", "binary_sensor.py", "device_tracker.py", "switch.py",
           "persons.py", "radars.py", "robots.py", "rooms.py", "wifi.py"]
 
 
