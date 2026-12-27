@@ -778,7 +778,8 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     restore_toybox_entity_ids(hass)
     migrate_renamed_sensor_kinds(hass)
 
-    entities = sorted(set(get_filtered_entities(hass)) | {t for t, vac in group_vacuums.robot_vacuums(get_layout(hass)) if world.in_registry(er.async_get(hass), vac)})
+    known = bermuda_source.async_get_tracked_device_prefixes(hass)   # once: what is made and what is cleaned up go by one answer
+    entities = sorted(set(get_filtered_entities(hass) if known is None else known) | {t for t, vac in group_vacuums.robot_vacuums(get_layout(hass)) if world.in_registry(er.async_get(hass), vac)})
     _LOGGER.info(f"Creating sensors for entities: {entities}")
     normalize_sextant_registry_entity_ids(hass, entities)
 
@@ -800,7 +801,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     release_prefix = "sextant_release_"
     entity_registry = er.async_get(hass)
     # Bermuda's own answer: it reports nothing for a moment while it reloads, and None when it could not load.
-    if bermuda_source.async_get_tracked_device_prefixes(hass):
+    if known:
         stale_sextant_ids = [
             entry.entity_id
             for entry in entity_registry.entities.values()
