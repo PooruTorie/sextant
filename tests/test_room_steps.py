@@ -53,8 +53,11 @@ def test_a_door_that_opened_and_shut_between_cycles_starts_a_new_shutting(state)
     _elect(state, 0, HALL)
     _elect(state, 10, HALL, closed={"Hall"}, doors_shut={"Hall": 5.0})
     assert state.shut_in["x"] == ("F", "Hall", 5.0)
+    state.away_since["x"] = 10.0
+    state.door_out["x"] = (state.shut_in["x"], 10.0, [])   # what was seen of the first shutting
     assert _elect(state, 20, HALL, closed={"Hall"}, doors_shut={"Hall": 15.0}) == "Hall"
     assert state.shut_in["x"] == ("F", "Hall", 15.0)
+    assert "x" not in state.door_out and "x" not in state.away_since
 
 
 def test_a_phone_with_no_room_yet_is_let_in_before_the_first_pick(state):
