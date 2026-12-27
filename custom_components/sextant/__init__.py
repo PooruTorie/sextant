@@ -3955,150 +3955,11 @@ async def update_trilateration_and_zone(state, hass, new_global_data, entity):
         # behavior: sensors keep their last value until pruned).
         return
 
-    valid_floors = {f["name"] for f in (layout or {}).get("floor", [])}
-
-    # The elected floor was renamed or deleted in the data file: that is a
-    # change of world, not a dark blip — routing it into the grace below
-    # would freeze the ghost name for the grace period and then elect
-    # whichever OTHER floor inherited the stale probability mass. Reset the
-    # whole election state instead (exactly like a prune), so this cycle's
-    # fresh scores elect the renamed floor immediately.
-    if incumbent is not None and incumbent not in valid_floors:
-        state.floor_probability.pop(entity, None)
-        state.floor_probability_at.pop(entity, None)
-        state.floor_challenge.pop(entity, None)
-        state.floor_dark_cycles.pop(entity, None)
-        state.floor_since.pop(entity, None)
-        state.floor_arrived.pop(entity, None)
-        state.last_floor.pop(entity, None)
-        incumbent = None
-
-    # Dark-incumbent grace: the elected floor blipping below three receivers
-    # (or its solve failing) for a few cycles is a sensor hiccup, not
-    # evidence the thing moved — hold everything frozen: last published
-    # values stand, probabilities are NOT updated (a competitor must not
-    # accumulate election lead from the incumbent's blind cycles), and no
-    # other floor inherits incumbency by forfeit. Only a disappearance
-    # longer than the grace lapses the incumbency, and then the best solved
-    # floor is adopted on its merits.
-    if incumbent is not None and incumbent not in solved \
-            and incumbent in state.floor_probability.get(entity, {}):
-        dark_since = state.floor_dark_cycles.setdefault(entity, time.time())
-        state.behind_since.pop(entity, None)  # a blind cycle breaks the "led every cycle" run _door_let_out needs
-        if time.time() - dark_since < FLOOR_DARK_GRACE_S:
-            return
-        incumbent = None  # dark beyond grace: incumbency lapses
-    state.floor_dark_cycles.pop(entity, None)
-    # Fit quality alone cannot separate floors joined by an open space: a
-    # phone in the office below a catwalk is explained about as well by the
-    # upstairs receivers around the void as by the office ones (measured
-    # live at 0.54 / 0.46, incumbent never challenged). The floor whose
-    # receivers are physically nearest gets the benefit of the doubt.
-    prox_scores = _proximity_weighted_scores(
-        {f: s["conf"] for f, s in solved.items()},
-        {c["name"]: c.get("near_k_m", c.get("nearest_m")) for c in candidates},
-        _tuning(layout, "floor_proximity_weight"),
-        _tuning(layout, "floor_proximity_blend"),
-        {c["name"]: c.get("near_k_any_m") for c in candidates},
-    )
-    # The floor's own prior (layout floor["bias"], default 1): in a house the
-    # ground floor is where things usually are, and a phone on the kitchen
-    # counter must not tie with the bedroom directly above it. Shaped by the
-    # floor's bias field at where THIS floor's solve put the thing, so the
-    # prior can differ beside a void from what it is over a slab.
-    biases = {f: _floor_bias(layout, f, solved[f]["fix"]) for f in prox_scores}
-    # The access point the owner's phone or watch is joined to, through its
-    # learned footprint (wifi.py): a floor that access point never means
-    # scores less. Only for the owner's phones and watches; see wifi_floor_weight.
-    wifi_factors = {f: group_wifi._wifi_floor_factor(entity, layout, f) for f in prox_scores}
-    # Where this thing usually is at this hour (habits.py), when switched on for it.
-    habit_factors = _habit_floor_factors(state, hass, layout, entity, list(prox_scores))
-    scores = {f: s * biases[f] * wifi_factors[f] * habit_factors.get(f, 1.0) for f, s in prox_scores.items()}
-    # Every contender's own fix and how its score was built, not just the
-    # winner's. A bias field is tuned against exactly this: where did each
-    # floor's solve land, and what did the election make of it. The published
-    # odds are smoothed and the losing floors' fixes were never published, so
-    # without this a wrong election cannot be replayed under another field.
-    # Where the floors are registered against each other (registration.py)
-    # each fix is also given in the shared house frame, in metres. Two floors
-    # that both hear a thing line-of-sight should put it in the same place;
-    # how far apart they put it is evidence no single floor's fit contains.
-    frames = _floor_frames(hass, layout)
-    floor_cands = {
-        f: {
-            "fix": [round(float(solved[f]["fix"][0]), 1), round(float(solved[f]["fix"][1]), 1)],
-            **_house_position(frames.get(f), solved[f]["fix"]),
-            "conf": round(solved[f]["conf"], 4),
-            "prox": round(prox_scores[f], 4),
-            "bias": round(biases[f], 4),
-            "wifi": round(wifi_factors[f], 4),
-            **({"habit": round(habit_factors[f], 4)} if f in habit_factors else {}),
-            "score": round(scores[f], 4),
-            # Which proxies said what, per floor. The scores alone cannot tell
-            # a floor that lost from a floor that was not listening: Meg's
-            # catwalk went from eight receivers to three and the floor below
-            # won on what was left, and no telemetry said so.
-            "heard": [[name, metres] for name, metres in (solved[f].get("heard") or [])],
-            # The voters beyond the cap that the fit was also scored on (_extra_voters).
-            **({"voters": [[name, metres] for name, metres in solved[f]["vote_heard"]]} if solved[f].get("vote_heard") else {}),
-            # The shadow fix with the other floors' proxies borrowed (logged only).
-            **({"cross": shadows[f]} if f in shadows else {}),
-        }
-        for f in scores
-    }
-    now = time.time()
-    if replay_in is not None:
-        # What the elector held going into this cycle: enough to replay its pick.
-        replay_in["el"] = {
-            "inc": incumbent, "now": round(now, 3), "since": state.floor_since.get(entity),
-            "p": {f: round(p, 6) for f, p in (state.floor_probability.get(entity) or {}).items()},
-            "pa": state.floor_probability_at.get(entity), "ch": dict(state.floor_challenge.get(entity) or {}) or None,
-        }
-    probs = _update_floor_probabilities(state,
-        entity, scores, valid_floors, now=now, smoothing=_class_tuning(layout, entity, "floor_smoothing_class", FLOOR_PROB_SMOOTHING))
-    # The incumbent's required lead grows with how long it has held the floor
-    # (up to floor_tenure_bonus at floor_tenure_full_secs), so a floor that
-    # has been right for ten minutes is not unseated by one geometry fluke.
-    tenure = max(0.0, now - state.floor_since.get(entity, now))
-    zs = state.zone_state.get(entity) or {}   # last cycle's room, on the incumbent floor
-    # Shut in a room on this floor (_elect_zone forgets it when the door opens): no stairs
-    # behind a shut door, so only a strong lead held for door_leave_secs moves it.
-    # Only while still in that room: one let out into the hall may take the stairs.
-    _door_let_out(state, entity, incumbent, scores, now)
-    shut_in = _floor_held_by_door(state, entity, incumbent)
-    margin, switch_secs = _floor_margin(layout, entity, tenure, shut_in)
-    held = _floor_held(zs, (state.floor_challenge.get(entity) or {}).get("led", now))
-    companion = not shut_in and _companion_holds_floor(state, hass, layout, entity, incumbent, now)
-    collar = not shut_in and _collar_holds_floor(state, layout, entity, now)
-    parked = bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
-                  and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES)
-    lowest_floor_name, challenge = _elect_floor(
-        probs, incumbent, solved, state.floor_challenge.get(entity),
-        now=now, switch_secs=switch_secs, margin=margin, scores=scores,
-        held=held, shut_in=shut_in or companion or collar, parked=parked,
-    )
-    if replay_in is not None:
-        replay_in["el"].update(held=held, door=bool(shut_in), comp=companion, collar=collar, park=parked, pick=lowest_floor_name)
-    if challenge is None:
-        state.floor_challenge.pop(entity, None)
-    else:
-        state.floor_challenge[entity] = challenge
+    c = _FloorCase(state, hass, entity, layout, candidates, solved, shadows, replay_in, incumbent)
+    (lowest_floor_name,) = _run_steps(FLOOR_STEPS, c)
     if lowest_floor_name is None:
-        return  # nothing electable this cycle: keep last values
-
-    came_from = state.last_floor.get(entity)
-    if came_from != lowest_floor_name:
-        # The Kalman state holds pixel coordinates in the previously elected
-        # floor's map space; it must not carry over to the newly elected floor.
-        # Neither may the zone election: its polygons are that floor's.
-        state.kf_position_state.pop(entity, None)
-        state.zone_state.pop(entity, None)
-        state.subzone_state.pop(entity, None)
-        state.anchor_state.pop(entity, None)
-        state.floor_since[entity] = now
-        if came_from is not None:
-            state.floor_arrived[entity] = now
-        state.last_floor[entity] = lowest_floor_name
+        return  # held dark, or nothing electable this cycle: keep last values
+    now, probs, floor_cands, came_from = c.now, c.probs, c.floor_cands, c.came_from
 
     elected = solved[lowest_floor_name]
     # The elected floor's match is the one whose thing-vs-reference range
@@ -6985,9 +6846,223 @@ def _update_floor_probabilities(state, entity, scores, valid_floors=None, now=No
     return dict(probs)
 
 
+class _FloorCase:
+    """One thing's floor election in one cycle: what it is given, and below that what its steps work out."""
+    __slots__ = ("state", "hass", "entity", "layout", "candidates", "solved", "shadows", "replay_in", "incumbent",
+                 "valid_floors", "prox_scores", "biases", "wifi_factors", "habit_factors", "scores", "floor_cands", "now", "probs",
+                 "margin", "switch_secs", "shut_in", "held", "companion", "collar", "parked", "floor", "came_from")
+
+    def __init__(self, state, hass, entity, layout, candidates, solved, shadows, replay_in, incumbent):
+        self.state, self.hass, self.entity, self.layout = state, hass, entity, layout
+        self.candidates, self.solved, self.shadows, self.replay_in, self.incumbent = candidates, solved, shadows, replay_in, incumbent
+
+
+def _floor_gone(c):
+    """The elected floor is no longer in the layout: start afresh."""
+    state, entity = c.state, c.entity
+    c.valid_floors = {f["name"] for f in (c.layout or {}).get("floor", [])}
+
+    # The elected floor was renamed or deleted in the data file: that is a
+    # change of world, not a dark blip — routing it into the grace below
+    # would freeze the ghost name for the grace period and then elect
+    # whichever OTHER floor inherited the stale probability mass. Reset the
+    # whole election state instead (exactly like a prune), so this cycle's
+    # fresh scores elect the renamed floor immediately.
+    if c.incumbent is not None and c.incumbent not in c.valid_floors:
+        state.floor_probability.pop(entity, None)
+        state.floor_probability_at.pop(entity, None)
+        state.floor_challenge.pop(entity, None)
+        state.floor_dark_cycles.pop(entity, None)
+        state.floor_since.pop(entity, None)
+        state.floor_arrived.pop(entity, None)
+        state.last_floor.pop(entity, None)
+        c.incumbent = None
+
+
+def _floor_dark(c):
+    """The elected floor was not solved: hold everything for the grace, then let it lapse. May end the election."""
+    state, entity = c.state, c.entity
+    # Dark-incumbent grace: the elected floor blipping below three receivers
+    # (or its solve failing) for a few cycles is a sensor hiccup, not
+    # evidence the thing moved — hold everything frozen: last published
+    # values stand, probabilities are NOT updated (a competitor must not
+    # accumulate election lead from the incumbent's blind cycles), and no
+    # other floor inherits incumbency by forfeit. Only a disappearance
+    # longer than the grace lapses the incumbency, and then the best solved
+    # floor is adopted on its merits.
+    if c.incumbent is not None and c.incumbent not in c.solved \
+            and c.incumbent in state.floor_probability.get(entity, {}):
+        dark_since = state.floor_dark_cycles.setdefault(entity, time.time())
+        state.behind_since.pop(entity, None)  # a blind cycle breaks the "led every cycle" run _door_let_out needs
+        if time.time() - dark_since < FLOOR_DARK_GRACE_S:
+            return (None,)
+        c.incumbent = None  # dark beyond grace: incumbency lapses
+    state.floor_dark_cycles.pop(entity, None)
+
+
+def _floor_scores(c):
+    """Each solved floor's score this cycle."""
+    entity, layout = c.entity, c.layout
+    # Fit quality alone cannot separate floors joined by an open space: a
+    # phone in the office below a catwalk is explained about as well by the
+    # upstairs receivers around the void as by the office ones (measured
+    # live at 0.54 / 0.46, incumbent never challenged). The floor whose
+    # receivers are physically nearest gets the benefit of the doubt.
+    c.prox_scores = _proximity_weighted_scores(
+        {f: s["conf"] for f, s in c.solved.items()},
+        {cand["name"]: cand.get("near_k_m", cand.get("nearest_m")) for cand in c.candidates},
+        _tuning(layout, "floor_proximity_weight"),
+        _tuning(layout, "floor_proximity_blend"),
+        {cand["name"]: cand.get("near_k_any_m") for cand in c.candidates},
+    )
+    # The floor's own prior (layout floor["bias"], default 1): in a house the
+    # ground floor is where things usually are, and a phone on the kitchen
+    # counter must not tie with the bedroom directly above it. Shaped by the
+    # floor's bias field at where THIS floor's solve put the thing, so the
+    # prior can differ beside a void from what it is over a slab.
+    c.biases = {f: _floor_bias(layout, f, c.solved[f]["fix"]) for f in c.prox_scores}
+    # The access point the owner's phone or watch is joined to, through its
+    # learned footprint (wifi.py): a floor that access point never means
+    # scores less. Only for the owner's phones and watches; see wifi_floor_weight.
+    c.wifi_factors = {f: group_wifi._wifi_floor_factor(entity, layout, f) for f in c.prox_scores}
+    # Where this thing usually is at this hour (habits.py), when switched on for it.
+    c.habit_factors = _habit_floor_factors(c.state, c.hass, layout, entity, list(c.prox_scores))
+    c.scores = {f: s * c.biases[f] * c.wifi_factors[f] * c.habit_factors.get(f, 1.0) for f, s in c.prox_scores.items()}
+
+
+def _floor_report(c):
+    """What each floor's score was made of, for the log and the attributes."""
+    # Every contender's own fix and how its score was built, not just the
+    # winner's. A bias field is tuned against exactly this: where did each
+    # floor's solve land, and what did the election make of it. The published
+    # odds are smoothed and the losing floors' fixes were never published, so
+    # without this a wrong election cannot be replayed under another field.
+    # Where the floors are registered against each other (registration.py)
+    # each fix is also given in the shared house frame, in metres. Two floors
+    # that both hear a thing line-of-sight should put it in the same place;
+    # how far apart they put it is evidence no single floor's fit contains.
+    frames = _floor_frames(c.hass, c.layout)
+    c.floor_cands = {
+        f: {
+            "fix": [round(float(c.solved[f]["fix"][0]), 1), round(float(c.solved[f]["fix"][1]), 1)],
+            **_house_position(frames.get(f), c.solved[f]["fix"]),
+            "conf": round(c.solved[f]["conf"], 4),
+            "prox": round(c.prox_scores[f], 4),
+            "bias": round(c.biases[f], 4),
+            "wifi": round(c.wifi_factors[f], 4),
+            **({"habit": round(c.habit_factors[f], 4)} if f in c.habit_factors else {}),
+            "score": round(c.scores[f], 4),
+            # Which proxies said what, per floor. The scores alone cannot tell
+            # a floor that lost from a floor that was not listening: Meg's
+            # catwalk went from eight receivers to three and the floor below
+            # won on what was left, and no telemetry said so.
+            "heard": [[name, metres] for name, metres in (c.solved[f].get("heard") or [])],
+            # The voters beyond the cap that the fit was also scored on (_extra_voters).
+            **({"voters": [[name, metres] for name, metres in c.solved[f]["vote_heard"]]} if c.solved[f].get("vote_heard") else {}),
+            # The shadow fix with the other floors' proxies borrowed (logged only).
+            **({"cross": c.shadows[f]} if f in c.shadows else {}),
+        }
+        for f in c.scores
+    }
+
+
+def _floor_odds(c):
+    """Log what was held going into this cycle, then smooth the scores into the odds."""
+    state, entity = c.state, c.entity
+    c.now = time.time()
+    if c.replay_in is not None:
+        # What the elector held going into this cycle: enough to replay its pick.
+        c.replay_in["el"] = {
+            "inc": c.incumbent, "now": round(c.now, 3), "since": state.floor_since.get(entity),
+            "p": {f: round(p, 6) for f, p in (state.floor_probability.get(entity) or {}).items()},
+            "pa": state.floor_probability_at.get(entity), "ch": dict(state.floor_challenge.get(entity) or {}) or None,
+        }
+    c.probs = _update_floor_probabilities(state,
+        entity, c.scores, c.valid_floors, now=c.now, smoothing=_class_tuning(c.layout, entity, "floor_smoothing_class", FLOOR_PROB_SMOOTHING))
+
+
+def _floor_door(c):
+    """Let out as the door shut, or held by it; and the margin and dwell that follow."""
+    state, entity = c.state, c.entity
+    # The incumbent's required lead grows with how long it has held the floor
+    # (up to floor_tenure_bonus at floor_tenure_full_secs), so a floor that
+    # has been right for ten minutes is not unseated by one geometry fluke.
+    tenure = max(0.0, c.now - state.floor_since.get(entity, c.now))
+    # Shut in a room on this floor (_elect_zone forgets it when the door opens): no stairs
+    # behind a shut door, so only a strong lead held for door_leave_secs moves it.
+    # Only while still in that room: one let out into the hall may take the stairs.
+    _door_let_out(state, entity, c.incumbent, c.scores, c.now)
+    c.shut_in = _floor_held_by_door(state, entity, c.incumbent)
+    c.margin, c.switch_secs = _floor_margin(c.layout, entity, tenure, c.shut_in)
+
+
+def _floor_holds(c):
+    """The other holds on the floor."""
+    state, entity, layout = c.state, c.entity, c.layout
+    zs = state.zone_state.get(entity) or {}   # last cycle's room, on the incumbent floor
+    c.held = _floor_held(zs, (state.floor_challenge.get(entity) or {}).get("led", c.now))
+    c.companion = not c.shut_in and _companion_holds_floor(state, c.hass, layout, entity, c.incumbent, c.now)
+    c.collar = not c.shut_in and _collar_holds_floor(state, layout, entity, c.now)
+    c.parked = bool(zs.get("locked") and _tuning(layout, "park_move_m") > 0
+                    and (layout.get("thing_classes") or {}).get(entity) in UNATTENDED_CLASSES)
+
+
+def _floor_pick(c):
+    """Pick the floor and keep or drop the challenge. May end the election."""
+    state, entity = c.state, c.entity
+    c.floor, challenge = _elect_floor(
+        c.probs, c.incumbent, c.solved, state.floor_challenge.get(entity),
+        now=c.now, switch_secs=c.switch_secs, margin=c.margin, scores=c.scores,
+        held=c.held, shut_in=c.shut_in or c.companion or c.collar, parked=c.parked,
+    )
+    if c.replay_in is not None:
+        c.replay_in["el"].update(held=c.held, door=bool(c.shut_in), comp=c.companion, collar=c.collar, park=c.parked, pick=c.floor)
+    if challenge is None:
+        state.floor_challenge.pop(entity, None)
+    else:
+        state.floor_challenge[entity] = challenge
+    if c.floor is None:
+        return (None,)  # nothing electable this cycle: keep last values
+
+
+def _floor_landed(c):
+    """A new floor: drop what belonged to the old one. Always ends the election."""
+    state, entity = c.state, c.entity
+    c.came_from = state.last_floor.get(entity)
+    if c.came_from != c.floor:
+        # The Kalman state holds pixel coordinates in the previously elected
+        # floor's map space; it must not carry over to the newly elected floor.
+        # Neither may the zone election: its polygons are that floor's.
+        state.kf_position_state.pop(entity, None)
+        state.zone_state.pop(entity, None)
+        state.subzone_state.pop(entity, None)
+        state.anchor_state.pop(entity, None)
+        state.floor_since[entity] = c.now
+        if c.came_from is not None:
+            state.floor_arrived[entity] = c.now
+        state.last_floor[entity] = c.floor
+    return (c.floor,)
+
+
+FLOOR_STEPS = (_floor_gone, _floor_dark, _floor_scores, _floor_report, _floor_odds, _floor_door, _floor_holds, _floor_pick, _floor_landed)
+
+
 def _floor_held_by_door(state, entity, floor):
     """Whether the thing is still in the room it was shut in on this floor (see shut_in)."""
     return floor is not None and tuple(state.shut_in.get(entity) or ())[:2] == (floor, (state.zone_state.get(entity) or {}).get("zone"))
+
+
+def _run_steps(steps, c):
+    """Run an election's steps in order. None goes on to the next; anything else ends it and is the answer."""
+    for step in steps:
+        answer = step(c)
+        if answer is not None:
+            return answer
+
+
+def _release_shut_in(state, entity):
+    """Let a thing out of the room it was shut in: that same shutting does not hold it again."""
+    state.let_out[entity] = state.shut_in.pop(entity)
 
 
 def _door_let_out(state, entity, floor, scores, now):
@@ -7004,7 +7079,7 @@ def _door_let_out(state, entity, floor, scores, now):
     if (shut and len(shut) > 2 and isinstance(shut[2], (int, float)) and shut[0] == floor and behind
             and behind[0] == floor and shut[2] <= behind[1] <= shut[2] + DOOR_OUT_START_S
             and now - behind[1] >= DOOR_OUT_LEAD_S):
-        state.let_out[entity] = state.shut_in.pop(entity)
+        _release_shut_in(state, entity)
 
 
 def _phone_with_watch_out(state, layout, entity, shutting, at, room_poly, scale, now, gap):
@@ -7498,7 +7573,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         elsewhere = instant_zone not in (None, "unknown", home[1]) and instant_zone in valid
         if _pet_door_out(state, entity, home, now, elsewhere or (lead > 0 and lead >= margin),
                          state.tag_activity.get(entity) not in (None, "still"), _tuning(layout, "door_pet_out_secs")):
-            state.let_out[entity] = state.shut_in.pop(entity)   # this shutting does not hold it again
+            _release_shut_in(state, entity)   # this shutting does not hold it again
             state.door_out.pop(entity, None)
             home = None
     # A phone shut in a room, outside it beside its owner's worn watch (outside too) for
@@ -7516,7 +7591,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         moved = bool(kept_on and with_watch[3]) or st.get("moving_since") is not None
         st["with_watch"] = ((home, watch), with_watch[1] if kept_on else now, now, moved)
         if moved and now - st["with_watch"][1] >= DOOR_WITH_WATCH_S:
-            state.let_out[entity] = state.shut_in.pop(entity)   # this shutting does not hold it again
+            _release_shut_in(state, entity)   # this shutting does not hold it again
             st["probs"] = {instant_zone: 1.0}
             st.update(zone=instant_zone, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       entering=False, still_since=None, away_since=None, outvoted_since=None, with_watch=None)
@@ -7635,7 +7710,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             if incumbent == home:
-                state.let_out[entity] = state.shut_in.pop(entity)   # it left as the door shut: this shutting does not hold it again
+                _release_shut_in(state, entity)   # it left as the door shut: this shutting does not hold it again
             st["probs"] = {az: 1.0}
             st.update(zone=az, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       still_since=None, away_since=None, outvoted_since=None)
