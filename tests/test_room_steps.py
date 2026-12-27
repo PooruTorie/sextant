@@ -20,7 +20,7 @@ def state():
 def _elect(state, t, x, entity="x", kind=None, **given):
     """The room published for a thing whose fix is at ``x``, with no smoothing, lock or warm-up."""
     layout = {"thing_classes": {entity: kind} if kind else {},
-              "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 99999.0}}
+              "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 600.0}}
     instant = "Kitchen" if x < 100 else "Hall" if x < 400 else "Office"
     return sextant._elect_zone(state, entity, "F", instant, Point(x, 50), None, _rooms(), 100.0, layout, now=float(t), **given)[0]
 
