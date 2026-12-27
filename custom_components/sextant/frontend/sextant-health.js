@@ -809,8 +809,8 @@ class SextantHealth extends LitElement {
 
   _renderTuning() {
     const spec = this.data?.tuning_spec || {};
-    const groups = {};
-    for (const [key, s] of Object.entries(spec)) (groups[s.group || "Other"] ??= []).push(key);
+    const groups = new Map();
+    for (const [key, s] of Object.entries(spec)) groups.set(s.group || "Other", [...(groups.get(s.group || "Other") || []), key]);
     const field = (key) => {
       const s = spec[key];
       if (!s) return nothing;
@@ -832,7 +832,7 @@ class SextantHealth extends LitElement {
     return html`<section class="card wide">
       <h3>Tuning <span class="muted small">applies live, no restart · distances here are metres, the solver's own unit</span></h3>
       <div class="row"><input class="tfilter" type="search" placeholder="Filter by key, label or help" aria-label="Filter tuning keys" .value=${this._tfilter} @input=${(e) => { this._tfilter = e.target.value; }}></div>
-      ${Object.entries(groups).map(([name, keys]) => {
+      ${[...groups].map(([name, keys]) => {
         const vis = shown(keys);
         if (!vis.length) return nothing;
         const chg = vis.filter((k) => tuningChanged(this._tuning[k], spec[k].default)).length;

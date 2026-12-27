@@ -40,6 +40,10 @@ test("groups come in the order sent, Other last, with the server's labels and he
   assert.match(field.zone_switch_secs, /Server's own name.*from the server Default 20\./);
 });
 
+test("a group may have any name", () => {
+  assert.deepEqual(keys(page({ a: { ...SPEC.a_on, group: "constructor" }, b: { ...SPEC.a_on, group: "2" } }).el), [["constructor", ["a"]], ["2", ["b"]]]);
+});
+
 test("a setting with no label shows its key, and no help", () => {
   const field = Object.fromEntries(groups(page(SPEC).el).flatMap(([, fields]) => fields));
   for (const [key, def] of [["z_bare", 2], ["loose", 1]]) {
