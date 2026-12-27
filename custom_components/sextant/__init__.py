@@ -8935,7 +8935,8 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
 
     Floors already had hysteresis; zones were assigned point-wise every
     cycle, so a thing resting near a boundary toggled with every fit.
-    Three mechanisms, all tunable (TUNING_SPEC, sextant.set_tuning):
+    The rules run as ROOM_STEPS, in that order. Three mechanisms carry most
+    of it, all tunable (TUNING_SPEC, sextant.set_tuning):
 
     1. Membership probability. The published point's zone is not a yes/no:
        samples on the Kalman filter's 1-sigma error ellipse are attributed
@@ -9024,7 +9025,7 @@ def _take_room(c, room, **more):
 
 def _room_evidence(c):
     """The smoothed share per room, the dot, the speed, and the still and moving clocks."""
-    # 1. Membership, smoothed.
+    # Membership, smoothed.
     c.center = (c.point.x, c.point.y) if isinstance(c.point, Point) else (c.point[0], c.point[1])
     c.metres = (c.center[0] / c.scale, c.center[1] / c.scale) if isinstance(c.scale, (int, float)) and c.scale > 0 else None
     c.st["dot"] = c.metres and (*c.metres, c.now)   # for its owner's phone (_phone_with_watch_out)
@@ -9050,7 +9051,7 @@ def _room_evidence(c):
         for z in c.probs:
             c.probs[z] /= norm
 
-    # 3a. Stillness / motion clocks.
+    # Stillness / motion clocks.
     if c.speed is not None:
         if c.speed < _tuning(c.layout, "stationary_speed"):
             c.st["still_since"] = c.st["still_since"] or c.now
@@ -9225,7 +9226,7 @@ def _room_first_pick(c):
         if c.home in c.probs:   # nor out of the one it was shut in: back from a floor blip, it is still there
             best = c.home
         if best is None:   # only shut rooms have evidence: no room until an open one does,
-            # or one shut unseen (see unseen below) has led alone for door_leave_secs
+            # or one shut unseen (see _room_best) has led alone for door_leave_secs
             lead = max((z for z in c.probs if z in c.doors_shut and isinstance(c.doors_shut, dict) and not c.doors_shut[z]),
                        key=c.probs.get, default=None)
             if lead is None or (c.st.get("unseen") or (None,))[0] != lead:
@@ -9333,7 +9334,6 @@ def _room_still(c):
 
 def _room_lock(c):
     """Lock a thing that has sat still in its room."""
-    # 3b. Lock and unlock.
     stationary_secs = _tuning(c.layout, "stationary_secs")
     if (
         not c.st["locked"]
@@ -9426,7 +9426,7 @@ def _room_unlock(c):
 def _room_challenge(c):
     """Another room's lead: its margin, its dwell and the clock. Always ends."""
     challenge_since = c.challenge_since
-    # 2. Margin and dwell. A far move (see far_move_margin) is held to more.
+    # Margin and dwell. A far move (see far_move_margin) is held to more.
     # A shut room is no challenger, so the strongest open one challenges instead (after
     # _room_unlock, so a thing kept out of a room does not earn a lock where it is kept).
     # A shut room challenges only as contends (_room_best) allows, on a long clear lead (below).
