@@ -233,6 +233,10 @@ def test_place_thing_writes_the_row_a_robot_had(tmp_path, monkeypatch):
         extra={"robot": "vacuum.rocky", "robot_state": "cleaning"}, location={"vacuum_state": "cleaning", "trail_d": "M1,2 L3,4"})) == expected
     assert _placed(tmp_path, monkeypatch, lambda hass, layout: sextant._publish_robot(
         hass, layout, "vacuum.rocky", layout["robots"]["vacuum.rocky"], (3500.0, 2000.0), heard, "cleaning")) == expected
+    row, sensors, _points, _presence = _placed(tmp_path, monkeypatch, lambda hass, layout: sextant.place_thing(
+        hass, layout, "vacuum_rocky", "G", (350.0, 200.0), heard, estimator="beacon", rms_m=1.7, extra={}, location={}))
+    assert row == [{"rms_m": ("rms_m", 1.7), "estimator": ("estimator", "beacon")}.get(key, (key, value)) for key, value in expected[0][:-2]]
+    assert sensors[-1][2] == expected[1][-1][2][:-2]
 
 
 # --- the commands ----------------------------------------------------------------

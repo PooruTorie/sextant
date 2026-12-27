@@ -208,6 +208,34 @@ def test_a_robot_not_lined_up_keeps_its_settings_and_gets_no_sensors(tmp_path, m
     assert "vacuum_rocky" in sextant._last_seen
 
 
+def test_a_robot_added_while_the_carry_waits_keeps_its_settings(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch)
+    layout = st.get_layout_for_edit(hass)
+    robots = layout.pop("robots")
+    run(st.save_layout(hass, layout))
+    _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"phone": "irk_1"})
+
+    async def carry(h, *_args):
+        await st.save_layout(h, {**st.get_layout_for_edit(h), "robots": robots})
+    monkeypatch.setattr(sextant, "carry_renamed_thing_settings", carry)
+    cycle()
+    assert st.get_layout(hass)["robots"] == robots
+    assert "vacuum_rocky" in _kept(hass)[0] and "vacuum_rocky" in sextant._last_seen
+
+
+def test_a_thing_source_that_fails_while_the_carry_waits_sweeps_nothing(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch)
+    _stamp(hass, "old_irk", sextant.ORPHAN_GRACE_S * 10)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"phone": "irk_1"})
+
+    async def carry(*_args):
+        monkeypatch.setitem(sextant._engine.hooks["things"], "vacuums", _broken)
+    monkeypatch.setattr(sextant, "carry_renamed_thing_settings", carry)
+    cycle()
+    assert _kept(hass)[0] == {"phone", "old_irk", "vacuum_rocky"}
+
+
 def test_a_robot_not_lined_up_does_not_make_bermudas_empty_answer_count(tmp_path, monkeypatch):
     # As test_an_empty_tracked_set_sweeps_nothing, with the robot the caller adds.
     hass, cycle = _cycle_house(tmp_path, monkeypatch, tracked=(), fit=None)

@@ -481,11 +481,12 @@ FIELDS = ("last_floor", "floor_since", "floor_probability", "floor_probability_a
           "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run",
           "slot_runs", "tag_beacons", "tag_activity")
 # Who may name the live engine; every other function is handed one.
-ENTRY_POINTS = {"_cycle_once", "_radar_once", "_robot_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
+ENTRY_POINTS = {"_cycle_once", "_radar_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
                 "_forget_thing_state", "release_thing", "forget_thing_settings", "carry_renamed_thing_settings", "_switch_frames",
                 "_update_people", "drop_thing",
-                None,   # the module itself, where the groups attach their hooks
                 "_elect_zone"}   # until the room election moves and it takes a state of its own
+# The same for code that runs at import: only the groups attaching their hooks.
+AT_IMPORT = ["hooks.add(_engine.hooks, 'things', 'vacuums', lambda layout: _vacuum_things(layout))"]
 
 
 def _source(module):
@@ -522,7 +523,7 @@ def test_no_moved_table_is_left_as_a_module_name():
 
 
 def test_only_entry_points_name_the_live_engine():
-    named = set()
+    named, at_import = set(), []
 
     def walk(node, function):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -534,8 +535,12 @@ def test_only_entry_points_name_the_live_engine():
         for child in ast.iter_child_nodes(node):
             walk(child, function)
 
-    walk(_source(sextant), None)
-    assert named and named <= ENTRY_POINTS
+    for statement in _source(sextant).body:
+        walk(statement, None)
+        if None in named:
+            named.remove(None)
+            at_import.append(ast.unparse(statement))
+    assert named and named <= ENTRY_POINTS and at_import == AT_IMPORT
 
 
 def test_two_engines_share_no_table():

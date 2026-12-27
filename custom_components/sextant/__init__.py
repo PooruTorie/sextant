@@ -2742,6 +2742,8 @@ async def _cycle_once(hass):
             # a slug Bermuda has left for good - goes too, once the grace in
             # sweep_untracked_things has run out.
             # Every robot counts there, lined up with a floor yet or not, but none makes an empty set a full one.
+            # Asked again: one may have been added while the carry above waited.
+            own_things = hooks.things(_engine.hooks, get_layout(hass))
             if own_things is not None and full_tracked:
                 await sweep_untracked_things(hass, full_tracked | set(own_things))
             unique_values = sorted(tracked_prefixes)
