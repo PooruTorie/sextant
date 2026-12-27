@@ -1,4 +1,6 @@
 """The room election's named steps, and the door rules their order keeps."""
+from copy import deepcopy
+
 import numpy as np
 import pytest
 import sextant
@@ -19,7 +21,7 @@ def state():
 
 
 def _elect(state, t, x, entity="x", kind=None, tuning=None, kf=None, **given):
-    """The room published for a thing whose fix is at ``x``, with no smoothing, lock or warm-up unless ``tuning`` says so."""
+    """The room published for a thing whose fix is at ``x``, with no smoothing or warm-up, and 600 s to a lock, unless ``tuning`` says so."""
     layout = {"thing_classes": {entity: kind} if kind else {},
               "tuning": {"zone_lock_warmup_secs": 0.0, "zone_prob_smoothing": 0.0, "stationary_secs": 600.0, **(tuning or {})}}
     instant = "Kitchen" if x < 100 else "Hall" if x < 400 else "Office"
@@ -97,7 +99,7 @@ def test_the_cycle_that_lets_a_phone_in_does_not_count_as_held_out(state):
 
 
 # Rooms 1 m wide leave 0.5 m of inset; no smoothed lead switches within these tests.
-CLEAR = {"zone_clear_inset_m": 0.3, "zone_switch_secs": 9999.0}
+CLEAR = {"zone_clear_inset_m": 0.3, "zone_switch_secs": 600.0}
 
 
 def _put_down(state, t, x, **given):
@@ -128,6 +130,7 @@ def test_a_tags_own_motion_unparks_before_the_clear_move_is_read(state):
     assert st["locked"] and st["clear"] is None   # parked: no clear-move shortcut
     _put_down(state, 60, HALL, slot="shake")
     assert not st["locked"] and st["clear"] == ("Hall", 60.0)
+    assert st["park"] is None and st["park_away"] is None
 
 
 def test_an_anchor_wins_over_a_clear_fix_in_another_room(state):
@@ -140,11 +143,13 @@ def test_an_anchor_wins_over_a_clear_fix_in_another_room(state):
 
 
 def test_the_room_left_by_an_anchor_learns_nothing(state):
-    _elect(state, 0, HALL)
-    _elect(state, 10, HALL)
-    assert state.habits_step["x"][0] == 10.0   # the Hall, sure of itself, learns
-    assert _elect(state, 20, HALL, anchor_point=Point(OFFICE, 50)) == "Office"
-    assert state.habits_step["x"][0] == 10.0 and state.habits_last["x"] == 20.0
+    for t in (0, 10, 20):
+        _elect(state, t, HALL)
+    assert state.habits_step["x"][0] == 20.0   # the Hall, sure of itself, learns
+    learned = deepcopy(state.habits["x"])
+    assert _elect(state, 30, HALL, anchor_point=Point(OFFICE, 50)) == "Office"
+    assert state.habits_step["x"][0] == 20.0 and state.habits_last["x"] == 30.0
+    assert state.habits["x"] == learned
 
 
 @pytest.mark.parametrize("rule, given", [("zone_clear_secs", {}), ("zone_agree_secs", {"near_point": Point(OFFICE, 50)})])
@@ -154,8 +159,10 @@ def test_the_room_left_by_a_clear_or_agreed_move_learns_nothing(state, rule, giv
     for t, x in ((0, HALL), (10, HALL), (20, OFFICE)):
         assert _elect(state, t, x, tuning=tuning, **given) == "Hall"
     assert state.habits_step["x"][0] == 20.0
+    learned = deepcopy(state.habits["x"])
     assert _elect(state, 30, OFFICE, tuning=tuning, **given) == "Office"
     assert state.habits_step["x"][0] == 20.0 and state.habits_last["x"] == 30.0
+    assert state.habits["x"] == learned
 
 
 def test_a_shake_on_the_cycle_of_the_first_pick_does_not_restart_the_still_clock(state):

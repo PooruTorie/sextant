@@ -9374,7 +9374,7 @@ def _room_parked(c):
 
 
 def _room_unlock(c):
-    """A locked thing stays until it has left. May decide."""
+    """A locked thing stays until it has left; the time an unlocked one was away counts towards its dwell. May decide."""
     # A lead held while still (motion_hold_secs) goes on to its dwell when the collar next says moving,
     # rather than waiting on the lock's unlock clocks, which the still hold kept at zero.
     if c.st["locked"] and not c.still and not (c.st.get("challenge") or {}).get("still"):
@@ -9427,9 +9427,9 @@ def _room_challenge(c):
     """Another room's lead: its margin, its dwell and the clock. Always ends."""
     challenge_since = c.challenge_since
     # 2. Margin and dwell. A far move (see far_move_margin) is held to more.
-    # A shut room is no challenger, so the strongest open one challenges instead (after the lock
-    # check above, so a thing kept out of a room does not earn a lock where it is kept).
-    # A shut room challenges only as contends (above) allows, on a long clear lead (below).
+    # A shut room is no challenger, so the strongest open one challenges instead (after
+    # _room_unlock, so a thing kept out of a room does not earn a lock where it is kept).
+    # A shut room challenges only as contends (_room_best) allows, on a long clear lead (below).
     best = max(filter(c.contends, c.probs), key=c.probs.get, default=c.incumbent)
     margin, dwell = _tuning(c.layout, "zone_switch_margin"), _tuning(c.layout, "zone_switch_secs")
     if c.still:
