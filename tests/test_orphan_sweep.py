@@ -95,7 +95,7 @@ def test_a_slug_back_in_the_tracked_set_gets_a_fresh_grace(tmp_path, monkeypatch
 
 
 def test_a_robot_thing_is_never_an_orphan(tmp_path, monkeypatch):
-    # The caller unions Bermuda's set with robot_things(); a vacuum lined up
+    # The cycle adds the placeable things to Bermuda's set; a vacuum lined up
     # with a floor is Sextant's own thing and Bermuda will never name it.
     hass = _hass(tmp_path, monkeypatch)
     _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
@@ -132,6 +132,16 @@ def test_nothing_is_swept_while_a_findmy_accessory_is_unheard(tmp_path, monkeypa
     monkeypatch.setattr(bermuda_source, "async_get_findmy_accessories", lambda h: [{"address": "findmy_AB"}])
     monkeypatch.setattr(bermuda_source, "async_get_tracked_devices", lambda h: {"findmy_ab": {"slug": "keys"}})
     assert run(sextant.sweep_untracked_things(hass, {"phone", "keys"})) == ["old_irk"]
+
+
+def test_a_robot_not_lined_up_yet_keeps_its_settings(tmp_path, monkeypatch):
+    hass = _hass(tmp_path, monkeypatch)
+    layout = st.get_layout_for_edit(hass)
+    layout["robots"]["vacuum.rocky"]["fit"] = None
+    run(st.save_layout(hass, layout))
+    _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
+    assert run(sextant.sweep_untracked_things(hass, {"phone"})) == []
+    assert "vacuum_rocky" in sextant._last_seen
 
 
 def _cycle_house(tmp_path, monkeypatch, tracked=("phone",), **robot):
@@ -197,6 +207,27 @@ def test_a_failed_thing_source_moves_no_settings(tmp_path, monkeypatch):
     assert st.get_layout(hass)["thing_names"]["vacuum_rocky"] == "Rocky"
     cycle()
     assert st.get_layout(hass)["thing_names"]["vacuum_rocky"] == "Rocky"
+
+
+def test_a_source_that_fails_only_before_the_carry_does_not_let_the_sweep_past_it(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch, tracked=("phone", "new_irk"))
+    layout = st.get_layout_for_edit(hass)
+    layout["thing_ids"] = {"old_irk": "irk_1"}
+    run(st.save_layout(hass, layout))
+    _stamp(hass, "old_irk", sextant.ORPHAN_GRACE_S * 10)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"new_irk": "irk_1"})
+    things, asked = sextant._engine.hooks["things"], []
+    works = things["vacuums"]
+
+    def fails_first(layout):
+        asked.append(1)
+        return _broken(layout) if len(asked) == 1 else works(layout)
+    monkeypatch.setitem(things, "vacuums", fails_first)
+    cycle()
+    assert st.get_layout(hass)["thing_owners"]["old_irk"] == "person.alex"
+    cycle()
+    owners = st.get_layout(hass)["thing_owners"]
+    assert owners.get("new_irk") == "person.alex" and "old_irk" not in owners
 
 
 def test_a_robot_not_lined_up_keeps_its_settings_and_gets_no_sensors(tmp_path, monkeypatch):

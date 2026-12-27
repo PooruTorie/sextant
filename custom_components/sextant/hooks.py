@@ -29,9 +29,11 @@ def things(hooks: dict, layout) -> dict[str, bool] | None:
         key = ("things", owner)
         try:
             own = function(layout)
-            if not isinstance(own, Mapping):
-                raise TypeError("not a mapping")
-            found.update(own)
+            if not isinstance(own, Mapping) or not all(
+                    isinstance(thing, str) and thing and isinstance(placeable, bool) for thing, placeable in own.items()):
+                raise TypeError("not a mapping of names to bools")
+            for thing, placeable in own.items():
+                found[thing] = found.get(thing, False) or placeable
             api._failing.discard(key)
         except (Exception, asyncio.CancelledError):  # noqa: BLE001 - as in api.run_after_cycle
             api._say_failed(key, function, "source of things")

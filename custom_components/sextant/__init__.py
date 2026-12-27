@@ -2739,12 +2739,9 @@ async def _cycle_once(hass):
                 await carry_renamed_thing_settings(hass, full_tracked, ids)
             # And what the sensors' reconcile cannot reach - the settings of
             # a slug Bermuda has left for good - goes too, once the grace in
-            # sweep_untracked_things has run out.
-            # Every robot counts there, lined up with a floor yet or not, but none makes an empty set a full one.
-            # Asked again: one may have been added while the carry above waited.
-            own_things = hooks.things(_engine.hooks, get_layout(hass))
-            if own_things is not None and full_tracked:
-                await sweep_untracked_things(hass, full_tracked | set(own_things))
+            # sweep_untracked_things has run out. Never without the carry above.
+            if own_things is not None:
+                await sweep_untracked_things(hass, full_tracked)
             unique_values = sorted(tracked_prefixes)
             # One snapshot for the whole cycle (bermuda_source.hold): released below.
             bermuda_source.hold(hass, True)
@@ -4828,8 +4825,9 @@ async def sweep_untracked_things(hass, tracked):
     sweep finishes what the Forget button does by hand (ws_thing_forget):
     settings, remembered sighting, history and learned gain all go.
 
-    ``tracked`` must be Bermuda's FULL tracked set plus Sextant's own robot
-    things (the caller unions them, as for prune_sensors_for_untracked). An
+    ``tracked`` must be Bermuda's FULL tracked set. The things the groups place
+    themselves are asked for here, after whatever the caller waited for; when
+    a source fails nothing is swept. An
     empty set sweeps nothing (a Bermuda reload reports nothing for a moment),
     nothing is swept while a configured FindMy accessory is still outside the
     set (_findmy_not_all_tracked), and each orphan is only forgotten once it has been outside the set for
@@ -4841,6 +4839,10 @@ async def sweep_untracked_things(hass, tracked):
     if not tracked:
         return []
     layout = get_layout(hass)
+    own_things = hooks.things(_engine.hooks, layout)
+    if own_things is None:
+        return []
+    tracked = tracked | set(own_things)   # every one of them, placeable yet or not
     candidates = {ent for ent in _last_seen if ent}
     if isinstance(layout, dict):
         candidates.update(ent for table in _thing_settings_tables(layout).values()

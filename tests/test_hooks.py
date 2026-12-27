@@ -38,12 +38,19 @@ def test_things_are_the_union_of_the_sources():
     assert hooks.things(made, {"name": "x"}) == {"x": True, "y": False, "z": True}
 
 
+def test_a_thing_any_source_calls_placeable_is_placeable():
+    yes, no = (lambda layout: {"x": True}), (lambda layout: {"x": False})
+    assert hooks.things(_hooks(a=yes, b=no), {}) == hooks.things(_hooks(a=no, b=yes), {}) == {"x": True}
+
+
 def test_no_source_is_an_empty_answer_not_a_failed_one():
     assert hooks.things(hooks.new(), {}) == {}
 
 
 @pytest.mark.parametrize("failed", [lambda layout: _raise(RuntimeError()), lambda layout: _raise(asyncio.CancelledError()), lambda layout: None,
-                                    lambda layout: []], ids=["raises", "cancelled", "none", "list"])
+                                    lambda layout: [], lambda layout: {"y": None}, lambda layout: {"y": 1}, lambda layout: {"": True},
+                                    lambda layout: {None: True}],
+                         ids=["raises", "cancelled", "none", "list", "value none", "value int", "key empty", "key none"])
 def test_one_failed_source_makes_the_answer_none(failed):
     works = lambda layout: {"x": True}  # noqa: E731
     assert hooks.things(_hooks(a=failed, b=works), {}) is None
