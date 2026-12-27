@@ -1,4 +1,5 @@
 """The election's state, a table per field, each keyed by thing. The engine holds one (``_engine`` in __init__.py)."""
+from . import hooks
 
 # The tables forget() empties of a thing.
 RELEASE = ("last_floor", "floor_since", "floor_probability", "floor_probability_at", "floor_challenge", "floor_dark_cycles", "floor_arrived",
@@ -12,7 +13,7 @@ class EngineState:
     __slots__ = ("last_floor", "floor_since", "floor_probability", "floor_probability_at", "floor_challenge", "floor_dark_cycles",
                  "floor_arrived", "last_r_values", "kf_position_state", "subzone_state", "anchor_state", "outside_state", "nearest_proxy",
                  "nearest_proxy_challenge", "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity",
-                 "activity_at", "still_since", "collar_run", "slot_runs", "tag_beacons", "tag_activity")
+                 "activity_at", "still_since", "collar_run", "slot_runs", "tag_beacons", "tag_activity", "hooks")
 
     def __init__(self) -> None:
         # Per-thing election state, all reset when the thing is pruned:
@@ -59,6 +60,7 @@ class EngineState:
         # Both emptied at the start of every cycle, so in neither RELEASE nor IDENTITY.
         self.tag_beacons = {}      # slug -> its latest advert's iBeacon minors (tag_battery.beacons_now), for the election log
         self.tag_activity = {}     # slug -> this cycle's _activity of that advert, read once at the start of the cycle
+        self.hooks = hooks.new()   # what the groups attached: no table, so clear() leaves it
 
     def forget(self, ent: str) -> None:
         for name in RELEASE:
@@ -71,4 +73,5 @@ class EngineState:
     def clear(self) -> None:
         """Empty every table in place."""
         for name in self.__slots__:
-            getattr(self, name).clear()
+            if name != "hooks":
+                getattr(self, name).clear()

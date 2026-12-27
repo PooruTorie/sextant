@@ -14,7 +14,7 @@ import pytest
 from shapely.geometry import Point, box
 
 import sextant
-from sextant import bermuda_source, engine_state, replay, ws
+from sextant import bermuda_source, engine_state, group_radar, group_vacuums, hooks, replay, ws
 from sextant import storage as st
 import test_replay_resolve
 from test_setup import _Entry, _full_hass
@@ -103,7 +103,9 @@ def _table(name):
     if name in engine_state.EngineState.__slots__:
         return getattr(sextant._engine, name)
     nested = {"thing_gain": lambda: sextant._fingerprint_db.thing_gain, "truth_buffer": lambda: sextant._truth_buffer._by_entity,
-              "radar_claims": lambda: sextant._radar_frame["claims"]}
+              "radar_claims": lambda: group_radar._radar_frame["claims"], "radar_still": lambda: group_radar._radar_still,
+              "radar_last_pin": lambda: group_radar._radar_last_pin, "auto_pin_declined": lambda: group_radar._auto_pin_declined,
+              "robot_state": lambda: group_vacuums._robot_state}
     return nested[name]() if name in nested else getattr(sextant, f"_{name}")
 
 
@@ -156,17 +158,17 @@ def _refill(table, content):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """The time, to move; every table empty; and after, all the module holds as it was: what each of its names is bound to,
+    """The time, to move; every table empty; and after, all the module and its groups hold as it was: what each of its names is bound to,
     what is in its collections, and the attributes of its functions."""
     tables = {name: copy.copy(_table(name)) for name in TABLES}
-    parts = [vars(sextant), vars(sextant._fingerprint_db), vars(sextant._truth_buffer)]
-    parts += [vars(function) for function in vars(sextant).values() if isinstance(function, types.FunctionType)]
+    parts = [vars(sextant), vars(group_radar), vars(group_vacuums), vars(sextant._fingerprint_db), vars(sextant._truth_buffer)]
+    parts += [vars(function) for module in (sextant, group_radar, group_vacuums) for function in vars(module).values() if isinstance(function, types.FunctionType)]
     before = [(part, dict(part), {name: copy.copy(value) for name, value in part.items()
                                    if type(value) in (dict, list, set, deque) and not name.startswith("__")})
               for part in parts]
     now = [NOW]
     monkeypatch.setattr(sextant.time, "time", lambda: now[0])
-    monkeypatch.setattr(sextant, "_radar_frame", {"t": 0.0, "targets": [], "claims": {}})
+    monkeypatch.setattr(group_radar, "_radar_frame", {"t": 0.0, "targets": [], "claims": {}})
     monkeypatch.setattr(sextant, "_runtime_saved_at", 0.0)
     monkeypatch.setattr(sextant, "apitricords", [])
     _empty()
@@ -314,9 +316,10 @@ def test_what_the_store_lacks_of_a_thing_it_holds_stays_as_it_is_in_memory(hass,
 # --- forgetting a thing ------------------------------------------------------ #
 
 NEVER = {"released", "tag_beacons", "tag_activity", "door_seen", "door_kept", "habits_last", "habits_step", "habits",
-         "last_charging", "watch_worn", "phone_use", "charging_asked", "together", "truth_buffer", "radar_claims"}
+         "last_charging", "watch_worn", "phone_use", "charging_asked", "together", "truth_buffer", "radar_claims",
+         "robot_state"}   # keyed by the vacuum's entity id, which no thing is called
 COLLAR = {"minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run", "slot_runs", "cat_activity"}
-SIGHTING = {"last_seen", "presence_published", "radar_still", "radar_last_pin", "auto_pin_declined", "robot_state", "thing_error_counts"}
+SIGHTING = {"last_seen", "presence_published", "radar_still", "radar_last_pin", "auto_pin_declined", "thing_error_counts"}
 # On disk, and what a restart reads back from it, when nothing is written at the time, and of what no way of forgetting clears.
 DISK = {"kf", "zone", "spot", "arrived", "floor", "anchor", "last", "collars", "activity", "charging", "doors.seen", "doors.in", "doors.out"} | GAINS
 DISK_NEVER, SAVED_NEVER = {"charging", "doors.seen"}, {"last_charging", "door_seen", "door_kept", "habits"}
@@ -480,10 +483,12 @@ FIELDS = ("last_floor", "floor_since", "floor_probability", "floor_probability_a
           "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run",
           "slot_runs", "tag_beacons", "tag_activity")
 # Who may name the live engine; every other function is handed one.
-ENTRY_POINTS = {"_cycle_once", "_radar_once", "_robot_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
+ENTRY_POINTS = {"_cycle_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
                 "_forget_thing_state", "release_thing", "forget_thing_settings", "carry_renamed_thing_settings", "_switch_frames",
-                "_update_people",
+                "_update_people", "drop_thing", "sweep_untracked_things",
                 "_elect_zone"}   # until the room election moves and it takes a state of its own
+# The same for code that runs at import: only the groups attaching their hooks.
+AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)"]
 
 
 def _source(module):
@@ -491,7 +496,7 @@ def _source(module):
 
 
 def test_the_engine_has_exactly_these_fields():
-    assert engine_state.EngineState.__slots__ == FIELDS
+    assert engine_state.EngineState.__slots__ == (*FIELDS, "hooks")
     assert set(engine_state.RELEASE) <= set(FIELDS)
     assert set(engine_state.IDENTITY) == COLLAR - {"cat_activity"}   # a table of the module
 
@@ -506,11 +511,11 @@ def test_forgetting_an_identity_empties_only_what_its_collar_said():
         assert getattr(engine, name) == ({"other": 2} if name in COLLAR else {"x": 1, "other": 2}), name
 
 
-def test_the_state_file_imports_only_the_standard_library():
+def test_the_state_file_imports_only_the_standard_library_and_the_hooks():
     for node in ast.walk(_source(engine_state)):
         if isinstance(node, ast.Import):
             assert all(alias.name.split(".")[0] in sys.stdlib_module_names for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
+        elif isinstance(node, ast.ImportFrom) and ast.unparse(node) != "from . import hooks":
             assert node.level == 0 and node.module.split(".")[0] in sys.stdlib_module_names
 
 
@@ -520,7 +525,7 @@ def test_no_moved_table_is_left_as_a_module_name():
 
 
 def test_only_entry_points_name_the_live_engine():
-    named = set()
+    named, at_import = set(), []
 
     def walk(node, function):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -532,8 +537,12 @@ def test_only_entry_points_name_the_live_engine():
         for child in ast.iter_child_nodes(node):
             walk(child, function)
 
-    walk(_source(sextant), None)
-    assert named and named <= ENTRY_POINTS
+    for statement in _source(sextant).body:
+        walk(statement, None)
+        if None in named:
+            named.remove(None)
+            at_import.append(ast.unparse(statement))
+    assert named and named <= ENTRY_POINTS and at_import == AT_IMPORT
 
 
 def test_two_engines_share_no_table():
@@ -542,6 +551,20 @@ def test_two_engines_share_no_table():
     assert a.floor_probability == {"e": {"F": 1.0}}
     assert [name for name in FIELDS if getattr(b, name)] == []
     assert [name for name in FIELDS if getattr(a, name) is getattr(b, name)] == []
+
+
+def test_clear_keeps_the_hooks():
+    engine = engine_state.EngineState()
+    hooks.add(engine.hooks, "things", "a", dict)
+    engine.last_floor["x"] = "F"
+    engine.clear()
+    assert engine.hooks == {**hooks.new(), "things": {"a": dict}} and engine.last_floor == {}
+
+
+def test_two_engines_share_no_hooks():
+    a, b = engine_state.EngineState(), engine_state.EngineState()
+    hooks.add(a.hooks, "things", "a", dict)
+    assert b.hooks == hooks.new() == {"things": {}, "adjust_fix": {}, "forget": {}, "floor_moved": {}}
 
 
 class _Poisoned:
