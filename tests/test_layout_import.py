@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import sextant
-from sextant import layout_import
+from sextant import group_radar, layout_import
 from sextant import storage as st
 
 from conftest import make_hass
@@ -532,6 +532,19 @@ def test_wifi_cells_and_mark_samples_on_the_service_path(tmp_path, monkeypatch):
     mark = run(st.load_truth(hass))["marks"][0]
     assert (mark["x"], mark["y"]) == (1000.0, 30.0) and mark["samples"][0]["floors"]["Ground"]["weighted"][0][:3] == [1000.0, 30.0, 10.0]
     assert list(heat["cells"]) == ["Ground|Annex|0|0"] and _ground(hass)["scale"] == 100.0
+
+
+def test_a_moved_floor_drops_the_radars_tracks_and_claims_on_it(tmp_path, monkeypatch):
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    here, up = {"id": 1, "floor": "Ground"}, {"id": 2, "floor": "Up"}
+    monkeypatch.setattr(group_radar, "_radar_frame", {"t": 1.0, "targets": [here, up], "claims": {"cat": here, "dog": up}})
+    monkeypatch.setattr(group_radar._radar_tracker, "tracks", [here, up])
+    told = []
+    monkeypatch.setitem(sextant._engine.hooks["floor_moved"], "test", lambda floor: told.append((floor, sextant.FRAME_LOCK.locked())))
+    run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
+    assert told == [("Ground", True)], "with no cycle running"
+    assert group_radar._radar_frame == {"t": 1.0, "targets": [up], "claims": {"dog": up}} and group_radar._radar_tracker.tracks == [up]
 
 
 def test_an_unreadable_truth_store_refuses_and_a_failed_mark_write_puts_the_layout_back(tmp_path, monkeypatch):
