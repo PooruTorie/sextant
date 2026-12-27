@@ -26,10 +26,11 @@ test("a missing list reads as empty", () => {
 
 test("a registration without its required function is skipped and warned once", () => {
   const required = { layers: ["draw"], tools: ["create"], thingsSections: ["create"], thingOptions: ["render", "read", "write"],
-    roomOptions: ["render"], liveBadges: ["render"], liveDetails: ["rows"], ownPlaces: ["applies", "words", "mark"], cardBadges: ["render"] };
+    roomOptions: ["render"], liveBadges: ["render"], liveDetails: ["rows"], ownPlaces: ["applies", "words", "mark"], cardBadges: ["render"],
+    liveOverlays: ["create"], proxySections: ["create"], personSections: ["render"] };
   assert.deepEqual(Object.keys(required), SLOTS);
   for (const [kind, fns] of Object.entries(required)) {
-    const whole = { id: "whole", ...Object.fromEntries(fns.map((f) => [f, () => f])) };
+    const whole = { id: "whole", toggle: { option: "o", label: "l" }, ...Object.fromEntries(fns.map((f) => [f, () => f])) };
     warnings = [];
     add(kind, ...fns.map((f) => ({ ...whole, id: `no-${f}`, [f]: "no" })), whole);
     assert.deepEqual(ids(kind), ["whole"]);

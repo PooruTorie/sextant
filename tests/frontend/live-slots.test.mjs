@@ -212,7 +212,7 @@ test("the row is copied once, however many badges a thing or a card picture has"
 test("Live's map follows a change of admin at once", () => {
   const el = live();
   let drawn = 0;
-  el._map = { isAdmin: true, invalidate: () => drawn++, setAreas() {}, setWifiHeat() {}, setLayerData() {} };
+  el._map = { isAdmin: true, invalidate: () => drawn++, setAreas() {}, setOverlays() {}, setLayerData() {} };
   const old = el.hass;
   el.hass = hass({ user: { is_admin: false }, areas: old.areas });
   el.updated(new Map([["hass", old]]));
@@ -379,8 +379,8 @@ test("a layer's data in Live follows the positions, and a broken one gets none",
   const here = { floor: "Ground", cords: [1, 2] };
   el.positions = { ...el.positions, radar_targets: [here, { floor: "Second", cords: [3, 4] }] };
   el._pushThings();
-  assert.deepEqual(given, { beams: ["Ground"], bad: null, late: null, secret: [1], radar_targets: [here] });
-  assert.deepEqual(asked, [{ positions: el.positions, data: el.data, floor: "Ground", selected: "phone" }]);
+  assert.deepEqual(given, { beams: ["Ground"], bad: null, late: null, secret: [1], radar_targets: [here], access_points: null, wifi_link: null });
+  assert.deepEqual(asked, [{ positions: el.positions, data: el.data, floor: "Ground", selected: "phone", scrubbed: false }]);
   assert.equal(warnings.length, 1);
   el._loadMarks = el._loadLinks = () => {};
   el._select("tablet");
@@ -399,10 +399,38 @@ test("a layer that arrives late, or that a new administrator may see, has its da
   el._map = new Proxy({ isAdmin: false, setLayerData: (id, value) => { given[id] = value; } }, { get: (t, k) => t[k] ?? (() => {}) });
   register("layers", { id: "beams", draw() {}, live: () => 1 }, { id: "secret", admin: true, draw() {}, live: () => 2 });
   events.dispatchEvent(new Event("sextant-addons"));
-  assert.deepEqual(given, { beams: 1, radar_targets: [] });
+  assert.deepEqual(given, { beams: 1, radar_targets: [], access_points: null, wifi_link: null });
   const old = el.hass;
   el.hass = hass({ areas: old.areas });
   el.updated(new Map([["hass", old]]));
   assert.equal(given.secret, 2);
   el.disconnectedCallback();
+});
+
+test("a Live overlay is made while its switch is on, and stopped when it goes off, the user loses admin or the page goes", () => {
+  const el = live(), told = [];
+  let shown = null;
+  el._map = { isAdmin: true, invalidate() {}, setAreas() {}, setLayerData() {}, setOptions() {}, setMarks() {}, destroy() {}, setOverlays: (l) => { shown = l.map((o) => o.reg.id); } };
+  register("liveOverlays", { id: "mine", admin: true, toggle: { option: "mine", label: "My map", tip: "", icon: "mdi:map" },
+    create: ({ host }) => { told.push("create"); return { update: ({ options, name }) => told.push(`update ${name} ${options.mine}`), render: () => `legend of ${host.options.mine}`, stop: () => told.push("stop") }; } });
+  const turn = (options) => { el._options = { ...el._options, ...options }; el._syncOverlays(); };
+  turn({});
+  assert.deepEqual([told, shown], [[], []]);
+  turn({ mine: true });
+  assert.deepEqual(told, ["create", `update ${el.floor} true`]);
+  assert.deepEqual(shown, ["mine"]);
+  assert.match(flat(el._renderOverlays()), /legend of true/);
+  const old = el.hass;
+  el.hass = hass({ user: { is_admin: false }, areas: old.areas });
+  assert.doesNotMatch(flat(el._renderOverlays()), /legend/, "gone from the page before the next look");
+  el.updated(new Map([["hass", old]]));
+  assert.deepEqual([told.at(-1), shown], ["stop", []]);
+  el.hass = old;
+  turn({});
+  told.length = 0;
+  turn({ mine: false });
+  assert.deepEqual(told, ["stop"]);
+  turn({ mine: true });
+  el.disconnectedCallback();
+  assert.equal(told.at(-1), "stop");
 });

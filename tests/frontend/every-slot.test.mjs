@@ -72,7 +72,8 @@ function pages() {
   const edit = element("sextant-edit", { floor: "F" });
   edit._map = { setSelection() {}, invalidate() {}, setTool() {}, cancelDraft() {}, setLayerData() {}, destroy() {}, toMap: (p) => p,
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) } };
-  return { live, card, things, edit };
+  const proxies = element("sextant-health");
+  return { live, card, things, edit, proxies };
 }
 
 const floorFor = (layers) => ({
@@ -81,7 +82,7 @@ const floorFor = (layers) => ({
 });
 
 /** Everything the slots give each page, run as the page runs it. */
-async function visit({ live, card, things, edit }) {
+async function visit({ live, card, things, edit, proxies }) {
   const out = {};
   const row = live.positions.positions[0];
   out.badges = said(live._renderRow(row));
@@ -95,7 +96,11 @@ async function visit({ live, card, things, edit }) {
 
   live._map = new Proxy({}, { get: () => () => {} });
   live._pushThings();
-  live._map = null;
+  let overlays = [];
+  live._map = new Proxy({}, { get: (t, k) => (k === "setOverlays" ? (l) => { overlays = l; } : () => {}) });
+  live._options = { ...live._options, ...Object.fromEntries(addons.slot("liveOverlays").map((r) => [r.toggle.option, r.id !== "wifi_heat"])) };
+  live._syncOverlays();
+  out.legends = said(live._renderOverlays());
 
   out.cardBadges = said(card._badges({ id: "sensor.meg", name: "Meg" }));
   out.badgeEntities = card._badgeEntities({ entity: "sensor.meg" });
@@ -105,6 +110,13 @@ async function visit({ live, card, things, edit }) {
   things._sections.load(true);
   await settle();
   out.sections = said(things._sections.render(true));
+  things._people = () => ["person.a"];
+  out.people = said(things._renderPeople());
+  proxies._sections.load(true);
+  await settle();
+  out.proxies = said(proxies._sections.render(true));
+  proxies._sections.stop();
+  proxies._sections.attach();
   things._track = async () => true;
   things._startTrack({ config_value: "AA", address: "AA", kind: "tile", name: "T" });
   out.options = said(things._renderWizard());
@@ -118,6 +130,7 @@ async function visit({ live, card, things, edit }) {
   edit._draft = { floor: [floor] };
   edit._floorObj = () => floor;
   edit._startTools(true);
+  edit._updateTools();
   const rows = edit._toolRows();
   out.toolbar = rows.map((t) => t.id);
   const drawnTools = [];
@@ -154,6 +167,14 @@ async function visit({ live, card, things, edit }) {
   map._fitted = true;
   map.invalidate = () => {};
   map.isAdmin = true;
+  map.setOverlays(overlays);
+  map.draw();
+  map._pointOverlays({ x: 1, y: 1 });
+  out.overlays = calls.filter((c) => typeof c === "string" && c.startsWith("overlay of")).join(" ");
+  calls.length = 0;
+  live._options = { ...live._options, ...Object.fromEntries(addons.slot("liveOverlays").map((r) => [r.toggle.option, false])) };
+  live._syncOverlays();
+  live._map = null;
   map.setMode("edit");
   map.draw();
   out.layers = calls.filter((c) => typeof c === "string" && c.startsWith("drawn by")).join(" ");
@@ -173,6 +194,7 @@ function checkBuiltins(out) {
   assert.match(out.badges, /batterybadge/);
   assert.match(out.details, /Placed from<\/dt>/);
   assert.match(out.sections, /Robot vacuums/);
+  for (const [kind, id] of [["liveOverlays", "wifi_heat"], ["proxySections", "wifi_rooms"], ["personSections", "wifi"], ["layers", "wifi_link"]]) assert.ok(addons.slot(kind).some((r) => r.id === id), id);
   assert.match(out.options, /Battery sensor/);
   assert.ok("battery_entity" in out.saved);
   assert.match(out.room, /Stays occupied for/);
@@ -194,6 +216,10 @@ function checkGood(out) {
   assert.ok(out.pictureEntities.includes("sensor.every_good"));
   assert.match(out.sections, /section of good/);
   assert.match(out.options, /option of good/);
+  assert.match(out.legends, /legend of good/);
+  assert.match(out.overlays, /overlay of good/);
+  assert.match(out.people, /row of good for/);
+  assert.match(out.proxies, /proxy section of good/);
   assert.equal(out.saved.color, "good");
   assert.match(out.room, /room option of good/);
   assert.match(out.tools, /picker of good/);

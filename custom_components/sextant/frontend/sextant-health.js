@@ -7,6 +7,10 @@
  *                        history retention.
  */
 import { LitElement, html, css, nothing } from "./lit.js";
+import * as lit from "./lit.js";
+import * as ui from "./sextant-ui.js";
+import { Sections } from "./sextant-settings.js";
+import "./sextant-section-wifi.js";
 import { pointInPolygon, SextantMap, errorRgb } from "./sextant-map.js";
 import { debugInfo, reportUrl, copyText } from "./sextant-debug.js";
 import { sharedStyles, widgetStyles, fmtAge, fmtNum, toast, callWS, confirmAsync, uiField, uiSelect, uiSwitch, uiButton, sortFloors, thingName, proxyName, fmtLen, isImperial, mapUrlFor } from "./sextant-ui.js";
@@ -221,10 +225,28 @@ class SextantHealth extends LitElement {
     this._tuning = {};
     this._tfilter = "";
     this._open = new Set();   // expanded floor/room groups
+    this._sections = new Sections(() => this._sectionContext(), "proxySections");
+    this._onAddons = () => this.requestUpdate();   // an add-on can arrive after the page is open
+  }
+
+  /** What a proxySections registration is made with. */
+  _sectionContext() {
+    const page = this;
+    return { lit, ui, host: {
+      get hass() { return page.hass; },
+      get data() { return page.data; },
+      get renderRoot() { return page.renderRoot; },   // where ui.toast(host, ...) puts its message
+      callWS: (message) => callWS(page, page.hass, message),
+      refresh: () => page.requestUpdate(),
+      busy: (v) => { page._busy = v; },
+      layoutChanged: () => page.dispatchEvent(new CustomEvent("layout-changed", { bubbles: true, composed: true })),
+    } };
   }
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener("sextant-addons", this._onAddons);
+    this._sections.attach();
     this._refresh();
     this._timer = setInterval(() => { if (document.visibilityState === "visible") this._poll(); }, 10000);
     this._onVisible = () => { if (document.visibilityState === "visible") this._poll(); };
@@ -233,6 +255,8 @@ class SextantHealth extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener("sextant-addons", this._onAddons);
+    this._sections.stop();
     clearInterval(this._timer);
     document.removeEventListener("visibilitychange", this._onVisible);
     this._errMap?.destroy();
@@ -240,9 +264,9 @@ class SextantHealth extends LitElement {
   }
 
   willUpdate(changed) {
-    // The signal map is admin only: a user who loses admin while the page is
-    // open loses the copy already shown too.
-    if (changed.has("hass") && !this._isAdmin()) this._wifiHeat = null;
+    // A user who loses admin while the page is open loses the administrators'
+    // sections, and what they had loaded, too.
+    if (changed.has("hass") && !this._isAdmin()) this._sections.sync(false);
   }
 
   updated(changed) {
@@ -297,23 +321,7 @@ class SextantHealth extends LitElement {
     if (!this.hass) return;
     this._receivers = await this.hass.callWS({ type: "sextant/receivers" }).catch(() => null);
     this._loadBaselines();
-    this._loadWifiHeat();
-  }
-
-  async _loadWifiHeat() {
-    if (!this.hass || !this._isAdmin()) { this._wifiHeat = null; return; }
-    const r = await this.hass.callWS({ type: "sextant/wifi/heat", field: true }).catch(() => null);
-    // Asked again after the answer: admin may have gone while it was on its way.
-    this._wifiHeat = this._isAdmin() ? r : null;
-    this.requestUpdate();
-  }
-
-  async _clearWifiHeat() {
-    if (!(await confirmAsync("Start the Wi-Fi signal map over? Every sample so far is dropped. Do this after moving or replacing access points.", { ok: "Start over", danger: true }))) return;
-    const r = await callWS(this, this.hass, { type: "sextant/wifi/heat/clear" });
-    if (!r) return;   // callWS has said what went wrong; the samples are still there
-    toast(this, "Wi-Fi signal map cleared");
-    this._loadWifiHeat();
+    this._sections.load(this._isAdmin());
   }
 
   async _poll() {
@@ -439,7 +447,7 @@ class SextantHealth extends LitElement {
         return html`<div class="page"><div class="cols">${this._renderAdvice()}${this._isAdmin() ? this._renderPinHealth() : nothing}</div></div>`;
       default:
         return html`<div class="page"><div class="cols">${this._renderReceivers()}${this._renderProblem()}
-          <details class="fold" ?hidden=${!this.expert}><summary>Diagnostics: proxy self-test, proxies against real fixes, Wi-Fi signal by room</summary><div class="cols">${this._renderSelftest()}${this._renderReport()}${this._renderWifiRooms()}</div></details></div></div>`;
+          <details class="fold" ?hidden=${!this.expert}><summary>Diagnostics: proxy self-test, proxies against real fixes, Wi-Fi signal by room</summary><div class="cols">${this._renderSelftest()}${this._renderReport()}${this._sections.render(this._isAdmin())}</div></details></div></div>`;
     }
   }
 
@@ -786,31 +794,6 @@ class SextantHealth extends LitElement {
     </section>`;
   }
 
-  // --- Wi-Fi signal by room --------------------------------------------------------
-
-  /** A signal level as a pill: good from -60 dBm up, weak below -70. */
-  _dbmPill(dbm) {
-    return html`<span class="pill ${dbm >= -60 ? "ok" : dbm >= -70 ? "warn" : "bad"}">${fmtNum(dbm, 0)} dBm</span>`;
-  }
-
-  _renderWifiRooms() {
-    // (the dBm cells stay on one line: a pill split over two is unreadable)
-    const h = this._wifiHeat;
-    if (!h || !this._isAdmin()) return nothing;
-    const rooms = h.rooms || [];
-    const offsets = Object.entries(h.bias || {}).filter(([, v]) => Math.abs(v) >= 0.5);
-    return html`<section class="card">
-      <h3>Wi-Fi signal by room</h3>
-      <p class="small muted">What phones, watches and the proxies on the Wi-Fi actually get, where Sextant has placed them: the median of each room's one-metre squares, weakest first. It is the signal to the access point each one is on. The map itself is on the Live page (the Wi-Fi signal switch).</p>
-      ${rooms.length ? html`<div class="wrap"><table class="p-5">
-        <tr><th>Room</th><th class="num">Median</th><th class="num">Weakest</th><th>Mostly on</th><th class="num">Squares</th></tr>
-        ${rooms.map((r) => html`<tr><td>${r.room} <span class="muted small">${r.floor}<span class="ponly"> · ${r.cells} sq</span></span></td><td class="num nowrap">${this._dbmPill(r.dbm)}</td><td class="num nowrap">${fmtNum(r.worst, 0)} dBm</td><td>${h.aps?.[r.ap] || r.ap}</td><td class="num">${r.cells}</td></tr>`)}
-      </table></div>` : html`<p class="small">No room has enough samples yet. The proxies on the Wi-Fi fill their own squares within minutes; phones and watches fill the rooms people use over a few days.</p>`}
-      ${Object.keys(h.field?.models || {}).length ? html`<p class="small muted">The Live page's estimate between the measured squares is a model of each placed access point fitted to them, each Wi-Fi band on its own once it has a dozen squares: ${Object.entries(h.field.models).map(([b, m]) => `${b === "mixed" ? "all bands together" : `${b} GHz`}, walls ${fmtNum(m.wall, 1)} dB and a floor ${fmtNum(m.floor, 0)} dB, typically ${fmtNum(m.rms, 0)} dB off (${m.used} squares)`).join("; ")}. Most of what is left is the devices: a proxy's own transmit strength differs from the next by as much, and one that never moves cannot be told apart from where it is. Phones and watches walking about pin it down.</p>` : nothing}
-      <div class="row small muted">${fmtNum(h.samples || 0, 0)} samples so far${offsets.length ? html` · learned offsets: ${offsets.map(([n, v]) => `${n} ${v > 0 ? "+" : ""}${fmtNum(v, 1)} dB`).join(", ")}` : nothing}
-        <span class="grow"></span>${uiButton({ label: "Start over", kind: "text", onClick: () => this._clearWifiHeat(), title: "Drop every sample: after moving or replacing access points" })}</div>
-    </section>`;
-  }
 
   // --- Tuning --------------------------------------------------------------------
 

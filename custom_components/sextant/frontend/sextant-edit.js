@@ -314,7 +314,6 @@ class SextantEdit extends LitElement {
     // change - the tool in hand, and what the tools show (the radars' devices).
     this._map.setTool(mapTool(this._tool));
     this._map.setAreas(this.hass?.areas);
-    this._map.setAccessPoints(Array.isArray(this.data?.access_points) ? this.data.access_points : null);
     this._startTools(true);
     if (!first) this._loadBiasView();
     if (!first && this._keptDraft) { this._map.draft = this._keptDraft; this._map.invalidate(); }
@@ -387,7 +386,7 @@ class SextantEdit extends LitElement {
     if (changed.has("data")) this._syncDraft(!this._dirty);
     if (changed.has("floor")) { this._pushFloor(); this._proposal = null; }
     if (changed.has("hass")) this._map.setAreas(this.hass?.areas);
-    if (changed.has("data")) this._map.setAccessPoints(Array.isArray(this.data?.access_points) ? this.data.access_points : null);
+    if (changed.has("data")) this._updateTools();
     if (changed.has("floor") || changed.has("data")) this._loadBiasView();
     if (changed.has("spots") || changed.has("floor")) this._map.setSuggestions((this.spots || []).filter((s) => s.floor === this.floor).map((s) => ({ x: s.x, y: s.y, label: s.label || `add a proxy here · ${s.room}` })));
     if (changed.has("_tool")) { this._map.setTool(mapTool(this._tool)); }
@@ -609,6 +608,11 @@ class SextantEdit extends LitElement {
       made.started = true;
       answered(reg, "start", () => tool?.start?.());
     }
+  }
+
+  /** Tell the started tools that the page's data changed. */
+  _updateTools() {
+    for (const { reg, tool, started } of this._made.values()) if (started) answered(reg, "update", () => tool?.update?.());
   }
 
   /** The tap a tool asked for, while that registration is still the one in use. */

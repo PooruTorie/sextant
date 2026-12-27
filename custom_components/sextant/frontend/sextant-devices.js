@@ -11,11 +11,12 @@
 import { LitElement, html, css, nothing } from "./lit.js";
 import * as lit from "./lit.js";
 import * as ui from "./sextant-ui.js";
-import { Sections, thingDraft, optionRows, saveSettings } from "./sextant-settings.js";
+import { Sections, thingDraft, optionRows, saveSettings, personRows } from "./sextant-settings.js";
 import "./sextant-section-robots.js";
+import "./sextant-person-wifi.js";
 import "./sextant-option-battery.js";
 import { pointInPolygon, thingColor } from "./sextant-map.js";
-import { PET_CLASSES, wifiPills } from "./sextant-groups.js";
+import { PET_CLASSES } from "./sextant-groups.js";
 
 // Mirrors persons.LOCATES_BY_DEFAULT: classes whose place is their owner's place.
 const LOCATES_BY_DEFAULT = new Set(["watch", "phone", "person", "man", "woman", "child", "cat", "dog", "paw"]);
@@ -108,7 +109,7 @@ class SextantDevices extends LitElement {
 
   _isAdmin() { return this.hass?.user?.is_admin !== false; }
 
-  /** What a thingsSections registration is made with. */
+  /** What a thingsSections registration is made with, and a personSections one is drawn with. */
   _sectionContext() {
     const page = this;
     const host = {
@@ -990,26 +991,11 @@ class SextantDevices extends LitElement {
     if (r) { toast(this, "Saved; the person's location follows on the next cycle"); this.dispatchEvent(new CustomEvent("layout-changed")); }
   }
 
-  /** The Wi-Fi client trackers (phones, watches on the house's access points) not yet given to anyone. */
-  _wifiTrackerOptions(takenAll) {
-    const w = this.data?.wifi || {};
-    return Object.entries(w.candidates || {})
-      .filter(([e]) => !takenAll.has(e))
-      // Several clients share a name ("iPhone" three times): the entity id and the network tell them apart.
-      .map(([e, c]) => ({ value: e, label: `${c.name || e} (${e.replace("device_tracker.", "")})${c.ssid ? ` · ${c.ssid}` : ""}${c.ap && w.aps?.[c.ap] ? ` · on ${w.aps[c.ap].name || w.aps[c.ap].room || c.ap}` : c.home ? "" : " · away"}` }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }
-
-  /** `ignore`: a tracker removed from the person, which Sextant then stops matching to anyone. */
-  async _setPersonWifi(person, trackers, ignore) {
-    const r = await callWS(this, this.hass, { type: "sextant/person/wifi/set", person, trackers, ...(ignore ? { ignore: [ignore] } : {}) });
-    if (r) { toast(this, ignore ? "Removed; Sextant will not match it by itself again. Pick it from the list to bring it back" : "Saved; Wi-Fi says home for this person from the next cycle"); this.dispatchEvent(new CustomEvent("layout-changed")); }
-  }
-
   _renderPeople() {
     const people = this._people();
     if (!people.length) return nothing;
     const table = this.data?.layout?.person_trackers || {};
+    const section = this._sectionContext();
     return html`<section class="card wide">
       <h3>People <span class="muted small">placed by what they carry, then Wi-Fi, then GPS</span></h3>
       ${people.map((p) => {
@@ -1019,13 +1005,7 @@ class SextantDevices extends LitElement {
         const a = loc?.attributes || {};
         const chosen = Array.isArray(table[p]) ? table[p] : [];
         const ignored = Array.isArray(a.gps_ignored) ? a.gps_ignored : [];
-        const wifiTable = this.data?.layout?.person_wifi || {};
-        const wifiAssigned = wifiPills(this.data?.layout, this.data?.wifi, p);
-        const wifiManual = wifiAssigned.filter((w) => w.how === "manual").map((w) => w.entity);
-        const wifiTaken = new Set(Object.keys({ ...wifiTable, ...(this.data?.wifi?.assigned || {}) }).flatMap((q) => wifiPills(this.data?.layout, this.data?.wifi, q).map((x) => x.entity)));
-        const wcands = this.data?.wifi?.candidates || {};
-        const wifiLabel = (e) => wcands[e]?.name || this.hass?.states?.[e]?.attributes?.friendly_name || e;
-        // A pet is a person to Home Assistant, but carries no phone: no Wi-Fi row.
+        // A pet is a person to Home Assistant, but carries no phone.
         const ownersAll = this.data?.layout?.thing_owners || {}, classesAll = this.data?.layout?.thing_classes || {};
         const owned = Object.keys(ownersAll).filter((t) => ownersAll[t] === p);
         const isPet = owned.length > 0 && owned.every((t) => ["cat", "dog", "paw"].includes(classesAll[t]));
@@ -1040,13 +1020,7 @@ class SextantDevices extends LitElement {
             ${uiSelect({ label: chosen.length ? "Add another" : "Add a source", value: "", options: [{ value: "", label: "…" }, ...this._gpsTrackerOptions(chosen)], onChange: (v) => { if (v) this._setPersonTrackers(p, [...chosen, v]); }, style: "width: 280px" })}
           </div>
           ${ignored.length ? html`<div class="muted small">Ignored now: ${ignored.map((g) => `${this.hass?.states?.[g.entity]?.attributes?.friendly_name || g.entity} (${g.reason})`).join(", ")}</div>` : nothing}
-          ${!isPet && (Object.keys(wcands).length || wifiAssigned.length) ? html`<div class="row"><span class="muted small" title="A Wi-Fi client tracker with an access point (UniFi Network's, for a phone or a watch). Sextant matches them to people by itself from where you are when they are on each access point; pick one here to decide, or remove one that says nothing about them (a laptop left at home) and Sextant stops matching it.">Wi-Fi keeps them home</span>
-            ${wifiAssigned.map((w) => html`<span class="pill" title=${w.how === "manual" ? "Chosen here" : w.how === "name" ? "Matched by its name" : `Matched by where ${name} is when it is on each access point (${Math.round((w.confidence || 0) * 100)} %)`}>${wifiLabel(w.entity)}${w.how === "manual" ? "" : html` <span class="muted">· ${w.how === "name" ? "by name" : "learned"}</span>`}
-              ${w.how === "manual" ? nothing
-                : html`<button class="iconbtn" title="Keep: make Sextant's match the choice" aria-label=${`Keep ${wifiLabel(w.entity)}`} @click=${() => this._setPersonWifi(p, [...wifiManual, w.entity])}><ha-icon icon="mdi:check" style="--mdc-icon-size: 14px"></ha-icon></button>`}
-              <button class="iconbtn" title="Remove: Sextant stops matching it to anyone" aria-label=${`Remove ${wifiLabel(w.entity)}`} @click=${() => this._setPersonWifi(p, wifiManual.filter((x) => x !== w.entity), w.entity)}><ha-icon icon="mdi:close" style="--mdc-icon-size: 14px"></ha-icon></button></span>`)}
-            ${uiSelect({ label: wifiAssigned.length ? "Add another" : "Pick a tracker", value: "", options: [{ value: "", label: "…" }, ...this._wifiTrackerOptions(wifiTaken)], onChange: (v) => { if (v) this._setPersonWifi(p, [...wifiManual, v]); }, style: "width: 280px" })}
-          </div>` : nothing}
+          ${personRows(this._isAdmin(), { ...section, person: p, name, pet: isPet, expert: !!this.expert })}
         </div>`;
       })}
     </section>`;
