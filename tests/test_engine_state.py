@@ -14,7 +14,7 @@ import pytest
 from shapely.geometry import Point, box
 
 import sextant
-from sextant import bermuda_source, engine_state, replay, ws
+from sextant import bermuda_source, engine_state, hooks, replay, ws
 from sextant import storage as st
 import test_replay_resolve
 from test_setup import _Entry, _full_hass
@@ -491,7 +491,7 @@ def _source(module):
 
 
 def test_the_engine_has_exactly_these_fields():
-    assert engine_state.EngineState.__slots__ == FIELDS
+    assert engine_state.EngineState.__slots__ == (*FIELDS, "hooks")
     assert set(engine_state.RELEASE) <= set(FIELDS)
     assert set(engine_state.IDENTITY) == COLLAR - {"cat_activity"}   # a table of the module
 
@@ -506,11 +506,11 @@ def test_forgetting_an_identity_empties_only_what_its_collar_said():
         assert getattr(engine, name) == ({"other": 2} if name in COLLAR else {"x": 1, "other": 2}), name
 
 
-def test_the_state_file_imports_only_the_standard_library():
+def test_the_state_file_imports_only_the_standard_library_and_the_hooks():
     for node in ast.walk(_source(engine_state)):
         if isinstance(node, ast.Import):
             assert all(alias.name.split(".")[0] in sys.stdlib_module_names for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
+        elif isinstance(node, ast.ImportFrom) and ast.unparse(node) != "from . import hooks":
             assert node.level == 0 and node.module.split(".")[0] in sys.stdlib_module_names
 
 
@@ -542,6 +542,20 @@ def test_two_engines_share_no_table():
     assert a.floor_probability == {"e": {"F": 1.0}}
     assert [name for name in FIELDS if getattr(b, name)] == []
     assert [name for name in FIELDS if getattr(a, name) is getattr(b, name)] == []
+
+
+def test_clear_keeps_the_hooks():
+    engine = engine_state.EngineState()
+    hooks.add(engine.hooks, "things", "a", dict)
+    engine.last_floor["x"] = "F"
+    engine.clear()
+    assert engine.hooks == {"things": {"a": dict}} and engine.last_floor == {}
+
+
+def test_two_engines_share_no_hooks():
+    a, b = engine_state.EngineState(), engine_state.EngineState()
+    hooks.add(a.hooks, "things", "a", dict)
+    assert b.hooks == hooks.new() == {"things": {}}
 
 
 class _Poisoned:
