@@ -3,7 +3,7 @@ import math
 import types
 
 import sextant  # noqa: F401
-from sextant import heat
+from sextant import group_wifi, heat
 
 SCALE = 100.0   # px per metre: a cell is 100 px across
 KITCHEN, GARAGE = "aa:bb:cc:00:01:01", "aa:bb:cc:00:01:02"
@@ -122,11 +122,9 @@ def _hass(clients):
 
 
 def test_the_collector_samples_placed_proxies_and_each_persons_phone(monkeypatch):
-    import sextant as core
-
     now = 10_000.0
-    monkeypatch.setattr(core, "_wifi_heat", heat.new_store())
-    monkeypatch.setattr(core, "_wifi_heat_tick", 0.0)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", heat.new_store())
+    monkeypatch.setattr(group_wifi, "_wifi_heat_tick", 0.0)
     clients = [
         {"mac": "aa:bb:cc:00:02:78", "ap_mac": KITCHEN, "signal": -48, "last_seen": now - 5},        # the proxy
         {"mac": "aa:bb:cc:00:04:91", "ap_mac": KITCHEN, "signal": -61, "last_seen": now - 5},        # Alex's phone
@@ -144,73 +142,66 @@ def test_the_collector_samples_placed_proxies_and_each_persons_phone(monkeypatch
     rows = {"alex_phone": {"floor": "Ground", "cords": [350, 360], "updated": now - 2},
             "watch_a": {"floor": "Ground", "cords": [10, 10], "updated": now - 2},
             "watch_b": {"floor": "Ground", "cords": [20, 20], "updated": now - 2}}
-    core._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now)
-    cells = core._wifi_heat["cells"]
+    group_wifi._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now)
+    cells = group_wifi._wifi_heat["cells"]
     assert cells["Ground|1|1"]["aps"][KITCHEN] == [1.0, -48.0, 1.0, -48.0]   # the proxy: a reference sample
     assert cells["Ground|3|3"]["aps"][KITCHEN] == [1.0, -61.0, 0.0, 0.0]     # the phone where its fix is
     assert len(cells) == 2
     # Sampled at most every WIFI_HEAT_EVERY_S, and each client every SAMPLE_EVERY_S.
-    core._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now + 1)
-    core._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now + 15)
+    group_wifi._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now + 1)
+    group_wifi._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now + 15)
     assert cells["Ground|1|1"]["aps"][KITCHEN][0] == 1.0
     # A stale controller reading, or a stale fix, is not a sample.
     for c in clients:
         c["last_seen"] = now + 40 - 600
-    core._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now + 40)
+    group_wifi._wifi_heat_cycle(_hass(clients), layout, view, by_person, rows, classes, now + 40)
     assert cells["Ground|1|1"]["aps"][KITCHEN][0] == 1.0
 
 
 def test_no_unifi_hub_means_no_samples_and_an_empty_report(monkeypatch):
-    import sextant as core
-
     class Hass:
         config_entries = types.SimpleNamespace(async_entries=lambda domain: [])
-    monkeypatch.setattr(core, "_wifi_heat", heat.new_store())
-    monkeypatch.setattr(core, "_wifi_heat_tick", 0.0)
-    assert core._unifi_clients(Hass()) is None
-    core._wifi_heat_cycle(Hass(), {"floor": []}, {}, {}, {}, {}, 1000.0)
-    assert core._wifi_heat["cells"] == {}
-    report = core.wifi_heat_report(Hass(), {"floor": [{"name": "Ground", "scale": SCALE}]}, "Ground")
+    monkeypatch.setattr(group_wifi, "_wifi_heat", heat.new_store())
+    monkeypatch.setattr(group_wifi, "_wifi_heat_tick", 0.0)
+    assert group_wifi._unifi_clients(Hass()) is None
+    group_wifi._wifi_heat_cycle(Hass(), {"floor": []}, {}, {}, {}, {}, 1000.0)
+    assert group_wifi._wifi_heat["cells"] == {}
+    report = group_wifi.wifi_heat_report(Hass(), {"floor": [{"name": "Ground", "scale": SCALE}]}, "Ground")
     assert report["cells"] == [] and report["rooms"] == [] and report["samples"] == 0
 
 
 def test_the_report_gives_the_floors_cells_and_ranks_rooms(monkeypatch):
-    import sextant as core
-
     s = heat.new_store()
     for _ in range(3):
         heat.add(s, "Ground", 50, 50, SCALE, KITCHEN, -55, "p", 0, reference=True)
         heat.add(s, "Ground", 450, 50, SCALE, GARAGE, -78, "q", 0, reference=True)
-    monkeypatch.setattr(core, "_wifi_heat", s)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", s)
     square = lambda x0: [{"x": x0, "y": 0}, {"x": x0 + 300, "y": 0}, {"x": x0 + 300, "y": 300}, {"x": x0, "y": 300}]   # noqa: E731
     layout = {"floor": [{"name": "Ground", "scale": SCALE, "zones": [
         {"entity_id": "Kitchen", "cords": square(0), "poly": True}, {"entity_id": "Garage", "cords": square(400), "poly": True}]}]}
 
     class Hass:
         config_entries = types.SimpleNamespace(async_entries=lambda domain: [])
-    report = core.wifi_heat_report(Hass(), layout, "Ground")
+    report = group_wifi.wifi_heat_report(Hass(), layout, "Ground")
     assert len(report["cells"]) == 2 and report["samples"] == 6
     assert [(r["floor"], r["room"], r["dbm"]) for r in report["rooms"]] == [("Ground", "Garage", -78.0), ("Ground", "Kitchen", -55.0)]
-    assert core.wifi_heat_report(Hass(), layout)["cells"] == []
+    assert group_wifi.wifi_heat_report(Hass(), layout)["cells"] == []
 
 
 def test_offsets_are_named_by_whose_device_it_is(monkeypatch):
-    import sextant as core
-
     s = heat.new_store()
     s["bias"] = {"aa:bb:cc:00:05:b4": -4.4, "aa:aa:aa:aa:aa:aa": 1.0}
-    monkeypatch.setattr(core, "_wifi_heat", s)
-    monkeypatch.setattr(core, "_wifi_now", {"candidates": {"device_tracker.watch_2": {"name": "Watch", "mac": "aa:bb:cc:00:05:b4"}},
+    monkeypatch.setattr(group_wifi, "_wifi_heat", s)
+    monkeypatch.setattr(group_wifi, "_wifi_now", {"candidates": {"device_tracker.watch_2": {"name": "Watch", "mac": "aa:bb:cc:00:05:b4"}},
                                             "assigned": {"person.sam_smith": [{"entity": "device_tracker.watch_2"}]}})
 
     class Hass:
         config_entries = types.SimpleNamespace(async_entries=lambda domain: [])
         states = types.SimpleNamespace(get=lambda e: types.SimpleNamespace(attributes={"friendly_name": "Sam Smith"}) if e == "person.sam_smith" else None)
-    assert core.wifi_heat_report(Hass(), {"floor": []})["bias"] == {"Sam's Watch": -4.4}
+    assert group_wifi.wifi_heat_report(Hass(), {"floor": []})["bias"] == {"Sam's Watch": -4.4}
 
 
 def test_the_field_is_fitted_once_and_reused_until_the_plan_changes(monkeypatch):
-    import sextant as core
     from sextant import field as field_mod
 
     room = [{"x": 0, "y": 0}, {"x": 500, "y": 0}, {"x": 500, "y": 500}, {"x": 0, "y": 500}]
@@ -220,25 +211,25 @@ def test_the_field_is_fitted_once_and_reused_until_the_plan_changes(monkeypatch)
     for x in (50, 150, 350, 450):
         for _ in range(3):
             heat.add(s, "Ground", x, 250, SCALE, KITCHEN, -45 - abs(x - 250) / 20, f"p{x}", 0, reference=True, band="2.4")
-    monkeypatch.setattr(core, "_wifi_heat", s)
-    monkeypatch.setattr(core, "_wifi_field_cache", {"at": 0.0, "key": None, "model": None})
+    monkeypatch.setattr(group_wifi, "_wifi_heat", s)
+    monkeypatch.setattr(group_wifi, "_wifi_field_cache", {"at": 0.0, "key": None, "model": None})
     calls = []
     real_fit = field_mod.fit
     monkeypatch.setattr(field_mod, "fit", lambda *a: calls.append(1) or real_fit(*a))
-    squares = core.wifi_field_squares(layout)
+    squares = group_wifi.wifi_field_squares(layout)
     assert len(squares) == 4 and squares[0][0] == "Ground" and squares[0][3] == KITCHEN and squares[0][6] == "2.4"
-    out = core.wifi_field(layout, "Ground", squares, now=1000.0)
+    out = group_wifi.wifi_field(layout, "Ground", squares, now=1000.0)
     # Four squares are too few for a band of their own: fitted together.
     assert list(out["models"]) == ["mixed"] and out["models"]["mixed"]["used"] == 4
     assert out["grid"]["aps"] == [f"{KITCHEN}|mixed"]
-    core.wifi_field(layout, "Ground", squares, now=1100.0)
+    group_wifi.wifi_field(layout, "Ground", squares, now=1100.0)
     assert len(calls) == 1                                   # reused within five minutes
-    core.wifi_field(layout, "Ground", squares, now=1000.0 + core.WIFI_FIELD_EVERY_S + 1)
+    group_wifi.wifi_field(layout, "Ground", squares, now=1000.0 + group_wifi.WIFI_FIELD_EVERY_S + 1)
     assert len(calls) == 2                                   # refitted after
     layout["floor"][0]["access_points"][0]["cords"] = {"x": 100, "y": 100}
-    core.wifi_field(layout, "Ground", squares, now=1000.0 + core.WIFI_FIELD_EVERY_S + 2)
+    group_wifi.wifi_field(layout, "Ground", squares, now=1000.0 + group_wifi.WIFI_FIELD_EVERY_S + 2)
     assert len(calls) == 3                                   # and when an access point moves
-    assert core.wifi_field(layout, None, squares, now=2000.0)["grid"] is None
+    assert group_wifi.wifi_field(layout, None, squares, now=2000.0)["grid"] is None
 
 
 
@@ -267,16 +258,14 @@ def test_each_reading_keeps_its_band_and_the_views_filter_by_it():
 
 
 def test_the_collector_records_the_band_the_controller_reports(monkeypatch):
-    import sextant as core
-
     now = 10_000.0
-    monkeypatch.setattr(core, "_wifi_heat", heat.new_store())
-    monkeypatch.setattr(core, "_wifi_heat_tick", 0.0)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", heat.new_store())
+    monkeypatch.setattr(group_wifi, "_wifi_heat_tick", 0.0)
     clients = [{"mac": "aa:bb:cc:00:02:78", "ap_mac": KITCHEN, "signal": -48, "last_seen": now - 5, "radio": "ng", "channel": 6}]
     layout = {"floor": [{"name": "Ground", "scale": SCALE, "receivers": [
         {"entity_id": "kitchen_proxy", "address": "aa:bb:cc:00:02:7a", "cords": {"x": 120, "y": 130}}]}]}
-    core._wifi_heat_cycle(_hass(clients), layout, {}, {}, {}, {}, now)
-    assert list(core._wifi_heat["cells"]["Ground|1|1"]["aps"]) == [f"{KITCHEN}|2.4"]
+    group_wifi._wifi_heat_cycle(_hass(clients), layout, {}, {}, {}, {}, now)
+    assert list(group_wifi._wifi_heat["cells"]["Ground|1|1"]["aps"]) == [f"{KITCHEN}|2.4"]
 
 
 

@@ -488,7 +488,8 @@ ENTRY_POINTS = {"_cycle_once", "_start_engine", "async_unload_entry", "_save_run
                 "_forget_thing_state", "release_thing", "forget_thing_settings", "carry_renamed_thing_settings", "_switch_frames",
                 "_update_people", "drop_thing", "sweep_untracked_things"}
 # The same for code that runs at import: only the groups attaching their hooks.
-AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)"]
+AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)",
+             "group_wifi.attach(_engine.hooks)"]
 
 
 def _source(module):
