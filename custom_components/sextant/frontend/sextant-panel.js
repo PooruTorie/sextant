@@ -1507,10 +1507,15 @@ class SextantLive extends LitElement {
     const thing = this._frozen(p);
     for (const reg of this._slot("ownPlaces")) {
       if (!answered(reg, "applies", () => reg.applies(thing), false)) continue;
-      const words = answered(reg, "words", () => reg.words({ name: this._label(ent), floor: this.floor }), null);
-      const missing = words && OWN_WORDS.filter((k) => typeof words[k] !== "string");
-      if (missing?.length) guarded(reg, "words", () => { throw new Error(`no ${missing.join(", ")}`); });
-      else if (words) return { reg, thing, words };
+      const words = answered(reg, "words", () => {
+        const got = reg.words({ name: this._label(ent), floor: this.floor });
+        if (typeof got?.then === "function") return got;
+        const texts = Object.fromEntries(OWN_WORDS.map((k) => [k, got[k]]));
+        const missing = OWN_WORDS.filter((k) => typeof texts[k] !== "string");
+        if (missing.length) throw new Error(`no ${missing.join(", ")}`);
+        return texts;
+      }, null);
+      if (words) return { reg, thing, words };
     }
     return null;
   }
@@ -1520,9 +1525,10 @@ class SextantLive extends LitElement {
     let done = null;
     try {
       done = await reg.mark({ thing, floor: this.floor, x, y, call: (message) => callWS(this, this.hass, message) });
-    } catch (err) { guarded(reg, "mark", () => { throw err; }); }
+      if (done && typeof done !== "string") throw new Error("mark answers a text");
+    } catch (err) { done = null; guarded(reg, "mark", () => { throw err; }); }
     if (!done) return false;
-    toast(this, String(done));
+    toast(this, done);
     this.dispatchEvent(new CustomEvent("layout-changed"));
     return true;
   }

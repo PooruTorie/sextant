@@ -116,8 +116,9 @@
 //   liveDetails  { applies(thing), rows({ lit, ui, thing, hass, data }) -> [{ label, value }] }: rows of the selected
 //                thing's details. applies is optional: without it, every thing.
 //   ownPlaces    { applies(thing), words({ name, floor }), mark({ thing, floor, x, y, call }) }: things that place
-//                themselves (a robot vacuum, from its own map). The first that applies is used: Live leaves out what
-//                is about proxies, and its button to say where the thing really is marks this place (a dock) instead.
+//                themselves (a robot vacuum, from its own map), while they have a row in positions. The first that
+//                applies is used: Live leaves out what is about proxies, and its button to say where the thing really
+//                is marks this place (a dock) instead.
 //                words answers texts, all of them needed: icon, label and tip (the button), prompt (while the plan
 //                waits for the tap), title and marking (the details' button, before and while), and for a phone
 //                where (the question), ring (what the ring goes on) and place (the button). mark is told the spot

@@ -335,3 +335,37 @@ test("a broken own place leaves an ordinary thing, and a mark that throws is rep
   await settle();
   assert.deepEqual([seen.changed, warnings.length], [0, 4]);
 });
+
+test("words are read once, and what mark answers must be a text", async () => {
+  let reads = 0;
+  const own = (more) => Object.defineProperties({ ...OWN }, Object.getOwnPropertyDescriptors(more));
+  register("ownPlaces", { id: "once", applies: () => true, mark: () => "x", words: () => { reads = 0; return own({ get label() { return reads++ ? {} : "Own"; } }); } });
+  assert.match(flat(live()._renderQuick({ ent: "phone" })), /<span>Own<\/span>/);
+  register("ownPlaces", { id: "a", applies: () => true, mark: () => "x", words: () => own({ get tip() { throw new Error("boom"); } }) });
+  assert.match(flat(live({ selected: "phone" }).render()), /<dt>Proxies<\/dt>/);
+  assert.equal(warnings.length, 1);
+  for (const [n, answer] of [{}, true, { toString() { throw new Error("boom"); } }].entries()) {
+    register("ownPlaces", { id: `m${n}`, applies: () => true, words: () => OWN, mark: () => answer });
+    const { el, seen } = marking({}, null);
+    el._pinUnderRing = () => ({ m: { x: 3, y: 4 }, room: "Office" });
+    const pin = el._pin = { step: "where", ent: "phone" };
+    await el._pinPlace();
+    assert.deepEqual([seen.changed, el._pin === pin, !!el._pin.busy, warnings.length], [0, true, false, n + 2]);
+  }
+});
+
+test("a mark that answers late leaves a wizard started since alone", async () => {
+  for (const fails of [false, true]) {
+    let finish;
+    register("ownPlaces", { id: `late${fails}`, applies: () => true, words: () => OWN, mark: () => new Promise((ok, no) => { finish = () => (fails ? no(new Error("no")) : ok("done")); }) });
+    const { el } = marking({}, null);
+    el._pinUnderRing = () => ({ m: { x: 3, y: 4 }, room: "Office" });
+    el._pin = { step: "where", ent: "phone" };
+    const placing = el._pinPlace();
+    assert.equal(el._pin.busy, true);
+    const other = el._pin = { step: "who" };
+    finish();
+    await placing;
+    assert.equal(el._pin, other);
+  }
+});
