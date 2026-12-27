@@ -45,6 +45,7 @@ from .storage import (
     load_truth, save_truth,
     save_layout,
 )
+from .tuning_page import PAGE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,8 +69,11 @@ def _safe(func, fallback):
 
 
 def _tuning_spec_json(spec):
+    """The settings as the panel gets them, in the order the Tuning page draws them; those in no group come last."""
+    page = {key: (group, text) for group, rows in PAGE.items() for key, text in rows.items()}
     out = {}
-    for key, entry in spec.items():
+    for key in [*page, *(k for k in spec if k not in page)]:
+        entry = spec[key]
         kind = entry[1]
         if kind is bool:
             out[key] = {"default": entry[0], "type": "bool"}
@@ -79,6 +83,11 @@ def _tuning_spec_json(spec):
             out[key] = {"default": entry[0], "type": "map", "min": entry[2], "max": entry[3]}
         else:
             out[key] = {"default": entry[0], "type": "int" if kind is int else "float", "min": entry[2], "max": entry[3]}
+        group, text = page.get(key, (None, None))
+        if group:
+            out[key]["group"] = group
+        if text:
+            out[key]["label"], out[key]["help"] = text
     return out
 
 

@@ -33,6 +33,8 @@ function tuningChanged(value, def) {
   if (value === "" || value == null) return false;
   return typeof def === "number" ? Number(value) !== def : value !== def;
 }
+/** A setting's label and help as the server sends them; without a label it goes by its key. */
+const tuningText = (key, s) => [s?.label || key, s?.help || ""];
 /** Help line for a tuning key: the meaning, an imperial equivalent for metre keys, then the default. */
 function tuningHelpLine(key, help, def, imperial) {
   const ft = (m) => `${Math.round(m * 3.28084 * 10) / 10} ft`;
@@ -41,108 +43,9 @@ function tuningHelpLine(key, help, def, imperial) {
   return `${help ? help + " " : ""}Default ${d}.`;
 }
 
-/** Plain labels for the tuning keys, with a one-line meaning; the key itself is shown under the field. */
 // The settings the room election reads (replay.ROOM_KEYS): the ones a replay can try.
 const REPLAY_KEYS = ["zone_switch_secs", "zone_switch_margin", "zone_prob_smoothing", "stationary_speed", "stationary_secs", "zone_lock_warmup_secs",
   "zone_unlock_margin", "zone_unlock_secs", "far_move_margin", "far_move_secs", "zone_anchor_inset_m", "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs", "habit_margin_gain", "motion_settle_secs", "motion_hold_release_m", "motion_hold_release_secs"];
-const TUNING_LABELS = {
-  position_estimator: ["Position estimator", "geometric = trilateration alone; fingerprint = proxy references alone; fused = a blend of both"],
-  fingerprint_weight: ["Fingerprint share of the fix", "0 is the trilateration alone, 1 the fingerprint alone"],
-  fingerprint_floor_weight: ["Fingerprint share of floor confidence", "how much the fingerprint match counts in the floor election"],
-  fingerprint_k: ["References averaged per fix", "the best-matching proxies whose positions are averaged"],
-  fingerprint_missing_m: ["Not heard counts as (m)", "a proxy that does not hear the thing is treated as this far away"],
-  fingerprint_ref_gain: ["Reference gain", "probe beacons hotter (<1) or cooler (>1) than the things"],
-  fingerprint_auto_gain: ["Learn reference gain from things", "walk the gain in from every match, published per fix as fp.gain"],
-  range_auto_scale: ["Apply learned range scale", "multiply each thing's ranges by the scale learned from its own fits, published per fix as range_scale"],
-  fingerprint_marks: ["Location pins as references", "each pin from the Live page is also a fingerprint reference at that point"],
-  distance_estimator: ["Distance estimator", "bermuda = Bermuda's smoothed distance; median = the median of the recent raw RSSI samples"],
-  median_window_secs: ["Median window (s)", "only samples newer than this feed the median"],
-  stale_interval_factor: ["Stale after (× heard gap)", "a reading is dropped this many times the gap its proxy usually hears the thing at (10 s floor, reading_max_age cap); 0 uses reading_max_age alone"],
-  median_min_samples: ["Median minimum samples", "fewer than this falls back to Bermuda's distance"],
-  solver_max_receivers: ["Nearest proxies per solve", "0 uses every proxy that hears the thing"],
-  solver_max_range: ["Drop readings beyond (m)", "once three proxies remain; 0 never drops"],
-  solver_near_always: ["Always use proxies within (m)", "proxies this close count whatever the cap"],
-  zone_hysteresis: ["Room hysteresis", "off publishes the instantaneous room every cycle"],
-  zone_prob_smoothing: ["Room share smoothing", "weight on the previous cycle's room shares"],
-  zone_switch_margin: ["Room switch margin", "the lead a challenger room needs"],
-  zone_switch_secs: ["Room switch dwell (s)", "held that long before the room changes"],
-  motion_hold: ["Hold a still collar's room", "a collar with motion slots that says still keeps its room"],
-  motion_settle_secs: ["Still before holding (s)", "how long the collar must say still first, so a walk is followed"],
-  motion_hold_release_m: ["Walked off a still hold (m)", "a fix this far from where the collar last said moving ends the hold; 0 = off"],
-  motion_hold_release_secs: ["Walked off after (s)", "how long the fix must stay that far first"],
-  far_move_margin: ["Far move margin", "the lead a room that is not next door needs (the larger of this and the switch margin)"],
-  far_move_secs: ["Far move dwell (s)", "held that long before jumping to a room that is not next door; 0 = no longer than any move"],
-  stationary_speed: ["Stationary below (m/s)", "slower than this counts as still"],
-  stationary_secs: ["Stationary after (s)", "still this long locks the room"],
-  outside_margin_m: ["Outside beyond (m)", "a fix this far beyond every room reads Outside; 0 turns it off"],
-  outside_secs: ["Outside after (s)", "for this long before it reads Outside, and back inside"],
-  outside_faint_prox: ["Dog outside: heard by at most", "a dog heard by no more than this many proxies, with the nearest at least the distance below away, reads Outside even when its fix lands in a room; 0 turns it off"],
-  outside_faint_m: ["Dog outside: nearest at least (m)", "the nearest proxy this far or farther, with few hearing it, is a dog in the garden"],
-  outside_near_m: ["Dog inside: nearest within (m)", "a proxy this close means the dog is back in the house"],
-  zone_unlock_margin: ["Unlock outside room by (m)", "the fix must sit this far outside the locked room"],
-  zone_unlock_secs: ["Unlock after (s)", "for this long before the lock releases"],
-  zone_clear_secs: ["Clear move after (s)", "a fix wholly and well inside another room for this long moves the room at once, lock or not; 0 turns it off"],
-  zone_clear_inset_m: ["Clear move depth (m)", "how far in from that room's walls the fix has to be"],
-  park_move_m: ["Parked move distance (m)", "a bag, laptop or case whose room has locked leaves it only when its point stays this far from where it parked; a creep over the room line no longer moves it. 0 turns it off"],
-  zone_agree_secs: ["Agreed move after (s)", "a phone or watch changes room once its fix and its nearest proxy have both been in the new room this long; 0 turns it off"],
-  nearest_proxy_secs: ["Nearest proxy sensor holds for (s)", "another proxy takes over the nearest-proxy sensor only after it has been the closest (by 20% if the one shown is heard too) this long without a break, or once the one shown has not been heard this long; 0 turns the hold off"],
-  park_move_secs: ["Parked move after (s)", "how long the point must stay that far away before a parked thing changes room"],
-  unattended_move_secs: ["Put-down move after (s)", "a bag, laptop or case with no person's phone or watch on its floor changes room only after another room leads this long without a break; 0 turns it off"],
-  subzone_switch_secs: ["Spot switch dwell (s)", "a spot change waits this long"],
-  subzone_enter_prob: ["Spot entry share", "the smoothed share of the fix inside a spot needed to enter it"],
-  subzone_unlock_margin: ["Leave spot outside by (m)", "the fix must sit this far outside a spot before leaving it"],
-  anchor_max_m: ["Anchor within (m)", "one proxy reading closer than this can anchor the thing; 0 turns anchoring off"],
-  anchor_ratio: ["Others at least × farther", "every other proxy must read at least this many times farther"],
-  anchor_secs: ["Anchor after (s)", "the condition must hold this long"],
-  anchor_release_m: ["Release beyond (m)", "the anchor lets go once the reading opens past this"],
-  zone_anchor_inset_m: ["Anchor moves the room (m)", "an anchored thing's room is its proxy's room at once when the proxy is this far inside it; 0 turns it off"],
-  floor_switch_secs: ["Floor switch dwell (s)", "a challenger floor must lead this long"],
-  floor_switch_margin: ["Floor switch margin", "the lead a challenger floor needs before that dwell starts; 0.10 holds a still thing between two near-tied floors"],
-  floor_tenure_bonus: ["Tenure bonus", "extra margin an incumbent floor earns at full tenure"],
-  floor_collar_still_secs: ["Still collar keeps its floor (s)", "a pet whose collar has said still this long keeps its floor against a small lead from the proxies of another floor; a clear lead still wins after the dwell; a collar unheard for a minute does not hold; 0 = off"],
-  door_pet_out_secs: ["Walking pet let out of a shut room (s)", "a pet shut in a room is let out once, over this long, its position was out of the room or another floor outvoted the room's on most cycles and its collar moved; a still collar never lets one out; 0 = off"],
-  floor_companion_secs: ["Still beside the other device", "a phone or watch still this long keeps its floor against a small lead while its owner's other phone or watch stays there; 0 = off"],
-  floor_tenure_full_secs: ["Full tenure after (s)", "tenure is counted up to this"],
-  floor_proximity_weight: ["Proximity weight", "how much nearest-proxy proximity scales a floor's score; 0 judges the fit alone"],
-  wifi_floor_weight: ["Wi-Fi floor hint", "how much the access point a person's phone or watch is on sways their floor: a floor it never means scores this much less; 0 = off"],
-  habit_floor_weight: ["Floor routine", "how much the floor a thing is usually on at this hour counts in its floor election (per class on the Things page); 0 = off"],
-  habit_floor_min_share: ["Floor routine gate", "the floor routine applies only at an hour when one floor has at least this share of the thing's time; 0 = always"],
-  floor_proximity_k: ["Proxies averaged for proximity", "the k nearest proxies whose distances are averaged"],
-  floor_proximity_near_m: ["Nearest proxy alone under (m)", "a floor whose nearest proxy reads under this, and at most half the nearest reading on any other floor, is scored on that proxy alone, not the average; 0 = off"],
-  floor_proximity_blend: ["Proximity blend", "gated = fit × ((1 − w) + w × proximity), a poor fit caps the floor; geometric = fit^(1 − w) × proximity^w, the nearest proxies can carry a floor whose fit is poor (a fix over a void)"],
-  subzone_lock_release_m: ["Spot lock release (m)", "how far a still thing's fix must leave its spot before the room lock stops holding it there"],
-  away_after_secs: ["Away after (s)", "unheard this long, the Live list stops waiting for a thing and calls it away; between ghost and this it is shown where it was last seen"],
-  restore_state_secs: ["Resume after a restart within (s)", "a restart shorter than this resumes the elections; longer starts cold (raise before a host reboot)"],
-  gps_stale_secs: ["GPS source stale after (s)", "a person's GPS tracker that has not reported for this long is passed over for the next one"],
-  exit_door_secs: ["Outside door opened within (s)", "where a room's outside door has a contact sensor (Edit page), someone quiet there has gone out only if an outside door was open within this long of when they were last heard; 0 = doors not asked"],
-  watch_still_secs: ["Watch left behind after (s)", "a watch that had been still this long when its owner's phone went to another room was left behind, and the phone places them; 0 = off"],
-  together_m: ["Phone with watch within (m)", "a phone this close to its owner's worn watch places them instead of the watch, because more proxies hear it; a phone shut in a room and this close to the worn watch outside it for 30 s is let out; 0 = the worn watch always places them"],
-  together_wait_secs: ["Phone left behind after (s)", "a phone further than that from the worn watch for this long was left behind, and the watch places them"],
-  together_hold: ["Watch holds the room", "while the phone and the worn watch name neighbouring rooms, the watch's room stands if they were already in it; they move once the two agree"],
-  exit_quiet_secs: ["Gone out after (s)", "a person last heard in a room with an outside door reads Outside once quiet this long; 0 = off"],
-  gps_leave_m: ["GPS ends the hold beyond (m)", "a person gone quiet is held in their last room until Away after runs out, unless a GPS fix made since the last sighting puts them outside the home zone and at least this far from home; 0 = off"],
-  robot_poll_secs: ["Robot position every (s)", "how often a robot vacuum that is out is asked where it is; Roborock fetches its map and Ecovacs uses ecovacs.raw_get_positions"],
-  mmwave_fusion: ["Place things on mmWave targets", "a thing whose Bluetooth fix is near a radar target is placed on the target"],
-  mmwave_auto_pins: ["Pins from mmWave", "one still target and one still thing make a location pin (at most one per thing per half hour)"],
-  mmwave_pair_m: ["Claim a target within (m)", "how near a thing's Bluetooth fix must be to an mmWave target to be placed on it"],
-  mmwave_merge_m: ["One person within (m)", "two mmWave sensors' targets this close are one person seen by both, counted and claimed once"],
-  mmwave_tick_s: ["Read mmWave every (s)", "how often the radars are read and their tracks followed, on their own clock between cycles"],
-  mmwave_verify_s: ["Count a target after (s)", "a target is drawn at once but counted, and claimed for a room, only once seen this long: a reflection flickers and is gone"],
-  mmwave_hold_s: ["Keep a lost target for (s)", "where a radar loses someone they stay, counted and their room occupied, this long; a room's own 'Stays occupied for' on the Edit page overrides it"],
-  mmwave_rooms: ["Rooms from mmWave", "a room's occupancy sensor is on while a radar track is in it, device or no device"],
-  election_log_hours: ["Election log (hours)", "keep every floor election on disk for this long (config/sextant_election_log, ~6 MB an hour for twenty things, gzipped to about a sixth once the hour is over) for tools/replay_floors.py; 0 = off"],
-  stale_after_secs: ["Ghost after (s)", "a thing unheard this long is drawn faded on Live, with how long ago it was heard"],
-  spot_proxy_near_m: ["Spot proxy: full within (m)", "a spot's own proxy hearing a thing this close counts fully as the thing being on the spot"],
-  spot_proxy_far_m: ["Spot proxy: nothing from (m)", "from this far the spot's proxy says nothing; between the two it fades"],
-  spot_proxy_ratio: ["Spot proxy: clearly nearest ×", "every other proxy must read this many times farther for full weight (none within 1.25×)"],
-  zone_lock_warmup_secs: ["Lock warm-up (s)", "no stationary lock until a thing has been tracked this long since a start or a floor change"],
-  fingerprint_marks_scope: ["Pins guide", "whose location pins place a thing: own = only its own; class = also those of things of its class (the cats share one another's); all = everyone's"],
-  history_hours: ["History kept (hours)", "how far back the history scrubber, the timeline and Activity reach (1 to 168)"],
-  calibration_target: ["Calibration writes to", "sextant = a per-proxy factor in the layout; bermuda = per-scanner RSSI offsets in Bermuda"],
-  correction_close_fade: ["Fade stretch up close", "a proxy calibration stretches (factor above 1) pushes a thing lying right beside it away; fade that stretch out at short range"],
-  correction_fade_near_m: ["No stretch within (m)", "a reading this close gets none of its proxy's stretch"],
-  correction_fade_far_m: ["Full stretch from (m)", "from this far out the proxy's stretch applies in full; between the two it fades in"],
-};
 
 // The self-test and the advice take seconds to compute and are worth keeping:
 // switching to another page tears this element down, so the last result is
@@ -906,29 +809,14 @@ class SextantHealth extends LitElement {
 
   _renderTuning() {
     const spec = this.data?.tuning_spec || {};
-    const groups = [
-      ["Estimator", ["position_estimator", "fingerprint_weight", "fingerprint_floor_weight", "fingerprint_k", "fingerprint_missing_m", "fingerprint_ref_gain", "fingerprint_auto_gain", "fingerprint_marks", "fingerprint_marks_scope", "distance_estimator", "median_window_secs", "median_min_samples", "stale_interval_factor", "range_auto_scale"]],
-      ["Solver", ["solver_max_receivers", "solver_max_range", "solver_near_always"]],
-      ["Rooms", ["zone_hysteresis", "zone_prob_smoothing", "zone_switch_margin", "zone_switch_secs", "motion_hold", "motion_settle_secs", "motion_hold_release_m", "motion_hold_release_secs", "far_move_margin", "far_move_secs", "stationary_speed", "stationary_secs", "zone_unlock_margin", "zone_unlock_secs", "zone_lock_warmup_secs", "zone_clear_secs", "zone_clear_inset_m", "zone_agree_secs", "unattended_move_secs", "park_move_m", "park_move_secs", "outside_margin_m", "outside_secs", "outside_faint_prox", "outside_faint_m", "outside_near_m"]],
-      ["Spots", ["subzone_switch_secs", "subzone_enter_prob", "subzone_unlock_margin", "subzone_lock_release_m", "spot_proxy_near_m", "spot_proxy_far_m", "spot_proxy_ratio"]],
-      ["Near-field anchor", ["anchor_max_m", "anchor_ratio", "anchor_secs", "anchor_release_m", "zone_anchor_inset_m"]],
-      ["Floors", ["floor_switch_secs", "floor_switch_margin", "floor_tenure_bonus", "floor_tenure_full_secs", "floor_companion_secs", "floor_collar_still_secs", "floor_proximity_weight", "floor_proximity_blend", "floor_proximity_k", "floor_proximity_near_m", "wifi_floor_weight", "habit_floor_weight", "habit_floor_min_share"]],
-      ["People", ["gps_stale_secs", "gps_leave_m", "exit_quiet_secs", "exit_door_secs", "watch_still_secs", "together_m", "together_wait_secs", "together_hold", "wifi_confirm_secs", "person_log_hours"]],
-      ["Occupancy", ["room_hold_secs", "room_extended_secs", "room_sleep_hold_secs", "room_extended_hold_secs", "room_force_max_secs", "sleep_start_hour", "sleep_end_hour",
-        "door_hold_max_secs", "door_settle_secs", "door_entry_grace_secs", "door_arrival_secs", "door_leave_secs", "door_pet_out_secs", "door_floor_margin", "sensor_gone_secs", "sensor_stuck_secs"]],
-      ["Robots and mmWave", ["robot_poll_secs", "mmwave_fusion", "mmwave_auto_pins", "mmwave_rooms", "mmwave_pair_m", "mmwave_merge_m", "mmwave_tick_s", "mmwave_verify_s", "mmwave_hold_s"]],
-      ["Calibration", ["calibration_target", "correction_close_fade", "correction_fade_near_m", "correction_fade_far_m"]],
-      ["History and display", ["history_hours", "nearest_proxy_secs", "stale_after_secs", "away_after_secs", "restore_state_secs", "election_log_hours"]],
-    ];
-    const known = new Set(groups.flatMap((g) => g[1]));
-    const rest = Object.keys(spec).filter((k) => !known.has(k));
-    if (rest.length) groups.push(["Other", rest]);
+    const groups = new Map();
+    for (const [key, s] of Object.entries(spec)) groups.set(s.group || "Other", [...(groups.get(s.group || "Other") || []), key]);
     const field = (key) => {
       const s = spec[key];
       if (!s) return nothing;
       const v = this._tuning[key];
       const set = (value) => { this._tuning = { ...this._tuning, [key]: value }; };
-      const [label, help] = TUNING_LABELS[key] || [key, ""];
+      const [label, help] = tuningText(key, s);
       if (!tuningMatches(key, label, help, this._tfilter)) return nothing;
       const changed = tuningChanged(v, s.default);
       let control;
@@ -940,11 +828,11 @@ class SextantHealth extends LitElement {
         <code class="hint">${key}${changed ? html` <span class="chg">changed</span> <a class="treset" href="#" @click=${(e) => { e.preventDefault(); reset(); }}>reset</a>` : nothing}</code>
         <span class="thelp">${tuningHelpLine(key, help, s.default, isImperial(this.hass))}${key === "election_log_hours" && this._logUse?.files ? ` On disk now: ${fmtNum(this._logUse.bytes / 1048576, 0)} MB in ${this._logUse.files} files.` : ""}</span></div>`;
     };
-    const shown = (keys) => keys.filter((k) => spec[k] && tuningMatches(k, (TUNING_LABELS[k] || [k, ""])[0], (TUNING_LABELS[k] || [k, ""])[1], this._tfilter));
+    const shown = (keys) => keys.filter((k) => spec[k] && tuningMatches(k, ...tuningText(k, spec[k]), this._tfilter));
     return html`<section class="card wide">
       <h3>Tuning <span class="muted small">applies live, no restart · distances here are metres, the solver's own unit</span></h3>
       <div class="row"><input class="tfilter" type="search" placeholder="Filter by key, label or help" aria-label="Filter tuning keys" .value=${this._tfilter} @input=${(e) => { this._tfilter = e.target.value; }}></div>
-      ${groups.map(([name, keys]) => {
+      ${[...groups].map(([name, keys]) => {
         const vis = shown(keys);
         if (!vis.length) return nothing;
         const chg = vis.filter((k) => tuningChanged(this._tuning[k], spec[k].default)).length;
@@ -965,7 +853,7 @@ class SextantHealth extends LitElement {
     return html`<section class="card wide">
       <h3>Try a room setting <span class="muted small">replays the election log, changes nothing</span></h3>
       <div class="row">
-        ${uiSelect({ label: "Setting", value: this._replayKey, options: keys.map((k) => ({ value: k, label: (TUNING_LABELS[k] || [k])[0] })), onChange: (v) => { this._replayKey = v; this._replay = null; }, style: "min-width: 240px" })}
+        ${uiSelect({ label: "Setting", value: this._replayKey, options: keys.map((k) => ({ value: k, label: tuningText(k, spec[k])[0] })), onChange: (v) => { this._replayKey = v; this._replay = null; }, style: "min-width: 240px" })}
         ${uiField({ label: `Value to try (now ${now ?? "default"})`, value: this._replayValue, onChange: (v) => { this._replayValue = v; }, style: "width: 180px" })}
         ${uiSelect({ label: "Window", value: this._replayHours, options: [1, 3, 6, 12, 24, 48].map((h) => ({ value: h, label: `${h} h` })), onChange: (v) => { this._replayHours = Number(v); }, style: "min-width: 110px" })}
         ${uiButton({ label: this._busy === "replay" ? "Replaying…" : "Replay", kind: "primary", disabled: !!this._busy, onClick: () => this._runReplay() })}

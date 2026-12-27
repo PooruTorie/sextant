@@ -249,11 +249,12 @@ def test_a_setting_that_never_existed_is_still_refused(tmp_path):
 
 
 def test_every_removed_setting_is_gone_from_the_spec_and_the_replay_keys():
-    from sextant import replay
+    from sextant import replay, tuning_page
     assert sextant.REMOVED_TUNING >= {"zone_cross_secs", "zone_cross_floor", "zone_cross_stay_secs", "zone_cross_still_secs",
                                       "zone_circle_exit_m", "zone_circle_exit_secs"}
     assert not sextant.REMOVED_TUNING & set(sextant.TUNING_SPEC) and not sextant.REMOVED_TUNING & set(replay.ROOM_KEYS)
     health = (Path(sextant.__file__).parent / "frontend" / "sextant-health.js").read_text()
-    assert not [k for k in sextant.REMOVED_TUNING if k in health]   # no label, group entry or replay key left on the Tuning page
+    assert not [k for k in sextant.REMOVED_TUNING if k in health]   # no replay key left on the Tuning page
+    assert not [k for k in sextant.REMOVED_TUNING if any(k in rows for rows in tuning_page.PAGE.values())]   # nor a row
     docs = (Path(sextant.__file__).parents[2] / "docs" / "tuning.md").read_text()
     assert "`zone_switch_secs`" in docs and not [k for k in sextant.REMOVED_TUNING if f"`{k}`" in docs]   # nor a row in the docs
