@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import time
 import types
 
@@ -547,3 +548,56 @@ def test_submitted_overrides_must_be_for_the_active_map(tmp_path):
 def test_a_robot_row_outlives_a_slow_poll():
     assert sextant._robot_timeout({"tuning": {"robot_poll_secs": 300}}) >= 300 + sextant.ROBOT_TICK_SECS
     assert sextant._robot_timeout({}) >= 3 * sextant.ROBOT_TICK_SECS
+
+
+def test_start_places_a_docked_robot_on_the_timer_and_stops_in_order(tmp_path, monkeypatch):
+    hass, states, attrs, _layout, _tasks, _calls, _action_response = _runtime_setup(tmp_path)
+    states["vacuum.eco"].state = "docked"
+    monkeypatch.setattr(group_vacuums, "_robot_rows_pushed", [])
+    monkeypatch.setattr(group_vacuums, "_robot_tick_busy", [])
+    pushes, wired, unload, stopped, passes = [], {}, [], [], []
+    monkeypatch.setattr(group_vacuums, "async_dispatcher_send", lambda _hass, signal, _payload: pushes.append(signal))
+
+    def wire(name, callback):
+        wired[name] = callback
+        # With what the running pass has been asked so far: it is to be cancelled only after both.
+        return lambda: stopped.append((name, wired["pass"].cancelling()))
+
+    def every(_hass, callback, interval):
+        assert interval.total_seconds() == sextant.ROBOT_TICK_SECS
+        return wire("timer", callback)
+
+    monkeypatch.setattr(sys.modules["homeassistant.helpers.event"], "async_track_time_interval", every)
+    hass.bus = types.SimpleNamespace(async_listen=wire)
+
+    def cords():
+        return [r["cords"] for r in sextant.apitricords if r["ent"] == "vacuum_eco"]
+
+    async def blocked(_hass):
+        passes.append(1)
+        if len(passes) == 1:   # a second pass comes back, so that a missing guard fails here and does not hang
+            await asyncio.Event().wait()
+
+    async def scenario():
+        group_vacuums.start(hass, types.SimpleNamespace(async_on_unload=unload.append))
+        await wired["timer"](None)
+        await wired["timer"](None)
+        assert cords() == [[150.0, -150.0]] and pushes == [sextant.SIGNAL_BPS_UPDATE], "one push: the second pass changed nothing"
+
+        attrs["positions"][1].update(x=1200, y=1000)   # the dock was moved
+        await wired["state_changed"](types.SimpleNamespace(data={"entity_id": "sensor.eco_map_geometry"}))
+        assert cords() == [[120.0, -100.0]] and len(pushes) == 2
+
+        monkeypatch.setattr(group_vacuums, "_robot_once", blocked)
+        wired["pass"] = asyncio.ensure_future(wired["timer"](None))
+        await asyncio.sleep(0)
+        await wired["timer"](None)
+        assert passes == [1]
+
+        hass.data["sextant_robot_tick_stop"]()
+        unload[0]()   # the backstop finds it stopped
+        assert stopped == [("state_changed", 0), ("timer", 0)] and wired["pass"].cancelling() == 1
+        await asyncio.wait([wired["pass"]])
+        assert wired["pass"].cancelled() and len(pushes) == 2
+
+    _run(scenario())
