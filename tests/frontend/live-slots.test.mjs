@@ -369,3 +369,25 @@ test("a mark that answers late leaves a wizard started since alone", async () =>
     assert.equal(el._pin, other);
   }
 });
+
+test("a layer's data in Live follows the positions, and a broken one gets none", async () => {
+  const asked = [], el = live({ selected: "phone" }), given = {};
+  register("layers", { id: "beams", draw() {}, live: (m) => { asked.push(m); return [m.floor]; } }, { id: "plain", draw() {} },
+    { id: "bad", draw() {}, live: () => { throw new Error("boom"); } }, { id: "late", draw() {}, live: async () => [1] },
+    { id: "secret", admin: true, draw() {}, live: () => [1] });
+  el._map = new Proxy({ setLayerData: (id, value) => { given[id] = value; } }, { get: (t, k) => t[k] || (() => {}) });
+  const here = { floor: "Ground", cords: [1, 2] };
+  el.positions = { ...el.positions, radar_targets: [here, { floor: "Second", cords: [3, 4] }] };
+  el._pushThings();
+  assert.deepEqual(given, { beams: ["Ground"], bad: null, late: null, secret: [1], radar_targets: [here] });
+  assert.deepEqual(asked, [{ positions: el.positions, data: el.data, floor: "Ground", selected: "phone" }]);
+  assert.equal(warnings.length, 1);
+  el._loadMarks = el._loadLinks = () => {};
+  el._select("tablet");
+  assert.equal(asked.at(-1).selected, "tablet");
+  el.positions = null;
+  el.hass = hass({ user: { is_admin: false } });
+  delete given.secret;
+  el._pushThings();
+  assert.deepEqual([given.radar_targets, "secret" in given], [[], false]);
+});

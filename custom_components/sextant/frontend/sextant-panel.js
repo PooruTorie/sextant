@@ -20,6 +20,7 @@ import { sharedStyles, widgetStyles, fmtAge, fmtNum, toast, confirmAsync, ensure
 import { personGroups, petBattery, PET_CLASSES } from "./sextant-groups.js";
 import { batteryLevel, BATTERY_LOW, BATTERY_CRITICAL } from "./sextant-live-battery.js";
 import "./sextant-live-robot.js";
+import "./sextant-layer-radars.js";
 import { spotInRoom, askStrimmer } from "./sextant-occupancy-data.js";
 import { panelTabs, allowed, shown, tabTag, said, slot, guarded, answered, drawn } from "./sextant-addons.js";
 import "./sextant-addon-box.js";
@@ -724,6 +725,7 @@ class SextantLive extends LitElement {
     if (ent !== this._selected) { this._truth = null; this._marking = false; this._blend = null; this._heat = null; }
     this._selected = ent;
     this._pushFocusWifi();
+    this._pushLayers();
     if (ent) {
       this._mapOpen = true; // a phone: the map opens under this thing's details
       // The quick actions open inside the selected row, so keep that row in
@@ -1302,8 +1304,14 @@ class SextantLive extends LitElement {
     this._map.setThings(things);
     this._pushFocusWifi();
     this._map.setOffline(this.positions?.offline_receivers || []);
-    // mmWave targets on this floor: the map draws the ones no thing claimed.
-    this._map.setRadarTargets((this.positions?.radar_targets || []).filter((t) => t.floor === this.floor));
+    this._pushLayers();
+  }
+
+  /** What each layer that asks for it shows of the last positions (its live). */
+  _pushLayers() {
+    if (!this._map) return;
+    const about = { positions: this.positions, data: this.data, floor: this.floor, selected: this._selected };
+    for (const l of this._slot("layers")) if (l.live) this._map.setLayerData(l.id, answered(l, "live", () => l.live(about), null));
   }
 
   _label(ent) { return thingName(this.data, ent); }

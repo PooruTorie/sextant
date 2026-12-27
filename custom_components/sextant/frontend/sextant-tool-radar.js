@@ -1,6 +1,37 @@
 // The Edit page's mmWave tool (sextant-addons.js "tools").
 import { builtin } from "./sextant-addons.js";
-import { radarCalibration } from "./sextant-map.js";
+import { PX_PER_M_FALLBACK } from "./sextant-map.js";
+import "./sextant-layer-radars.js";
+
+const CALIB_BOX = "display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(240,140,0,0.45); background: rgba(240,140,0,0.06);";
+
+/** Lining an mmWave sensor up from one target: where it put you (`frozen`)
+ * and where you were (`at`), both on the plan, the sensor at `from`.
+ *
+ * The turn between the two lines out from the sensor is how far its facing
+ * is off: turning the marker by it moves every target by the same angle,
+ * flipped or not. The two distances say whether it reads long or short; for
+ * a 2D sensor on the wall that is the mounting height (the slant to a chest
+ * 1 m up), so a height that makes `x_m`/`y_m` reach `at` is suggested.
+ * Returns {tooClose} when either point is too near the sensor to judge, else
+ * {turn, heading, reportedM, actualM, height}. */
+export function radarCalibration({ from, frozen, at, heading = 0, scale, x_m, y_m, mount, has_z }) {
+  const s = scale || PX_PER_M_FALLBACK;
+  const reportedM = Math.hypot(frozen[0] - from[0], frozen[1] - from[1]) / s;
+  const actualM = Math.hypot(at[0] - from[0], at[1] - from[1]) / s;
+  if (reportedM < 0.5 || actualM < 0.5) return { tooClose: true, reportedM, actualM };
+  const raw = (Math.atan2(at[1] - from[1], at[0] - from[0]) - Math.atan2(frozen[1] - from[1], frozen[0] - from[0])) * 180 / Math.PI;
+  const turn = ((raw % 360) + 540) % 360 - 180;
+  let height = null;
+  if (mount !== "ceiling" && !has_z && x_m != null && y_m != null && Math.abs(reportedM / actualM - 1) > 0.05) {
+    const slant = Math.hypot(x_m, y_m);
+    if (actualM < slant) {
+      const h = 1.0 + Math.sqrt(slant * slant - actualM * actualM);
+      if (h <= 4.0) height = Math.round(h * 20) / 20;
+    }
+  }
+  return { turn: Math.round(turn), heading: Math.round((((heading + turn) % 360) + 360) % 360), reportedM, actualM, height };
+}
 
 function create({ lit: { html, nothing }, ui, editor }) {
   const { uiButton, uiIconButton, uiSelect, uiSwitch, uiField, fmtLen, lenUnit, toDisplayLen, fromDisplayLen, isImperial } = ui;
@@ -145,25 +176,25 @@ function create({ lit: { html, nothing }, ui, editor }) {
       }
       const cancel = uiButton({ label: "Cancel", onClick: () => this.calibCancel() });
       if (c.stage === "freeze") {
-        return html`<div class="calib"><div class="small"><b>1.</b> Stand still a couple of metres out, off to one side of its centre line, and freeze the dot that's you - hollow or not: while it faces the wrong way, you may be shown outside the room.</div>
+        return html`<div style=${CALIB_BOX}><div class="small"><b>1.</b> Stand still a couple of metres out, off to one side of its centre line, and freeze the dot that's you - hollow or not: while it faces the wrong way, you may be shown outside the room.</div>
           <div class="row">${live.length ? live.map((t) => uiButton({ label: `Freeze ${t.index}${t.outside ? " (outside the room)" : ""}`, icon: "mdi:snowflake", onClick: () => this.calibFreeze(t) })) : html`<span class="muted small">No target yet - step into its view.</span>`}
           <span class="grow"></span>${cancel}</div></div>`;
       }
       if (c.stage === "place") {
         // Choosing another tool drops a waiting tap, and this card still asks for one.
         editor.awaitTap((pt) => this.calibAt(pt));
-        return html`<div class="calib"><div class="small"><b>2.</b> Now tap the plan where you were standing (the orange dot is where it put you).</div>
+        return html`<div style=${CALIB_BOX}><div class="small"><b>2.</b> Now tap the plan where you were standing (the orange dot is where it put you).</div>
           <div class="row"><span class="grow"></span>${cancel}</div></div>`;
       }
       const r = c.result || {};
       if (r.tooClose) {
-        return html`<div class="calib"><div class="small">That's too close to the sensor to judge the direction. Stand at least a metre and a half out and try again.</div>
+        return html`<div style=${CALIB_BOX}><div class="small">That's too close to the sensor to judge the direction. Stand at least a metre and a half out and try again.</div>
           <div class="row">${uiButton({ label: "Again", onClick: () => this.calibStart() })}<span class="grow"></span>${cancel}</div></div>`;
       }
       const pct = Math.round((r.reportedM / r.actualM - 1) * 100);
       // Two places in the user's unit: fmtLen rounds feet past five to whole ones, and a few inches is the point here.
       const len = (m) => `${Number(toDisplayLen(m, editor.hass)).toFixed(2)} ${lenUnit(editor.hass)}`;
-      return html`<div class="calib">
+      return html`<div style=${CALIB_BOX}>
         <div class="small">${r.turn === 0 ? html`It's facing the right way.` : html`Turn it <b>${Math.abs(r.turn)}° ${r.turn > 0 ? "clockwise" : "anticlockwise"}</b>, to ${r.heading}°.`}
           ${Math.abs(pct) >= 5 ? html` It read the distance ${Math.abs(pct)} % ${pct > 0 ? "long" : "short"} (${len(r.reportedM)} against ${len(r.actualM)}).` : nothing}
           ${r.height != null ? html` A mount height of <b>${len(r.height)}</b> (now ${item.height_m != null ? len(item.height_m) : "unset"}) would account for that.` : Math.abs(pct) >= 10 ? html` Check the floor's scale${(item.mount || "wall") === "wall" && !dev?.has_z ? " and the mount height" : ""}.` : nothing}</div>

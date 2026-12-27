@@ -7,7 +7,8 @@ globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};
 globalThis.window = globalThis.window || { devicePixelRatio: 1 };
-const { radarCalibration, radarFloorReach } = await import("../../custom_components/sextant/frontend/sextant-map.js");
+const { radarCalibration } = await import("../../custom_components/sextant/frontend/sextant-tool-radar.js");
+const { radarFloorReach } = await import("../../custom_components/sextant/frontend/sextant-layer-radars.js");
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
