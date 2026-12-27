@@ -36,6 +36,8 @@ from . import robots as robots_mod
 from . import ecovacs as ecovacs_mod
 from . import group_radar
 from . import group_vacuums
+from . import group_wifi
+from . import heat as heat_mod
 from . import radars as radars_mod
 from .storage import (
     maps_dir,
@@ -249,17 +251,17 @@ async def ws_layout_get(hass, connection, msg):
         # the access points it knows, and whose each tracker is - set by hand
         # or learned - for the People card.
         "wifi": _safe(lambda: {
-            "candidates": {e: {"name": c["name"], "home": c["home"], "ap": c["ap"], "ssid": c.get("ssid")} for e, c in (core._wifi_now.get("candidates") or {}).items()},
-            "aps": {m: {"name": a.get("name"), "floor": a.get("floor"), "room": a.get("room")} for m, a in (core._wifi_now.get("aps") or {}).items()},
-            "assigned": core._wifi_now.get("assigned") or {},
+            "candidates": {e: {"name": c["name"], "home": c["home"], "ap": c["ap"], "ssid": c.get("ssid")} for e, c in (group_wifi._wifi_now.get("candidates") or {}).items()},
+            "aps": {m: {"name": a.get("name"), "floor": a.get("floor"), "room": a.get("room")} for m, a in (group_wifi._wifi_now.get("aps") or {}).items()},
+            "assigned": group_wifi._wifi_now.get("assigned") or {},
             "footprints": {m: {"floors": fp.get("floors") or {}, "cycles": round(sum((fp.get("floors") or {}).values()))}
-                           for m, fp in (core._wifi_store.get("aps") or {}).items()},
+                           for m, fp in (group_wifi._wifi_store.get("aps") or {}).items()},
         }, {"candidates": {}, "aps": {}, "assigned": {}, "footprints": {}}),
         # Every access point the UniFi controller knows, for the Edit page's
         # Wi-Fi tool to place and the Live map to name: [{mac, name, model,
         # clients, online, area_id}]. None while no UniFi hub is set up: not
         # known, so nothing placed is marked as gone.
-        "access_points": _safe(lambda: core._unifi_access_points(hass), None),
+        "access_points": _safe(lambda: group_wifi._unifi_access_points(hass), None),
         "running_version": RUNNING_VERSION,
         "restart_needed": RUNNING_CODE is not None and await hass.async_add_executor_job(code_signature) != RUNNING_CODE,
         "scanners": {
@@ -2059,14 +2061,13 @@ async def ws_wifi_heat(hass, connection, msg):
     estimated field for that floor and the models behind it (field.py).
     ``band`` ("2.4", "5", "6") keeps to one Wi-Fi band throughout. Admin
     only, like the history: the cells are where people's phones have been."""
-    core = _core()
     layout = get_layout(hass)
     layout = layout if isinstance(layout, dict) else {}
-    out = core.wifi_heat_report(hass, layout, msg.get("floor"), msg.get("band"))
+    out = group_wifi.wifi_heat_report(hass, layout, msg.get("floor"), msg.get("band"))
     if msg["field"]:
-        squares = core.wifi_field_squares(layout)
+        squares = group_wifi.wifi_field_squares(layout)
         try:
-            out["field"] = await hass.async_add_executor_job(core.wifi_field, layout, msg.get("floor"), squares, None, msg.get("band"))
+            out["field"] = await hass.async_add_executor_job(group_wifi.wifi_field, layout, msg.get("floor"), squares, None, msg.get("band"))
         except Exception as e:  # noqa: BLE001 - the measured map still stands without the estimate
             _LOGGER.warning("Wi-Fi signal field not computed: %s", e)
             out["field"] = None
@@ -2079,10 +2080,9 @@ async def ws_wifi_heat(hass, connection, msg):
 async def ws_wifi_heat_clear(hass, connection, msg):
     """Start the signal map over: after moving or replacing access points,
     the old cells describe a network that is gone."""
-    core = _core()
-    core._wifi_heat.clear()
-    core._wifi_heat.update(core.heat_mod.new_store())
-    await core.save_heat(hass)
+    group_wifi._wifi_heat.clear()
+    group_wifi._wifi_heat.update(heat_mod.new_store())
+    await group_wifi.save_heat(hass)
     connection.send_result(msg["id"], {"cleared": True})
 
 
