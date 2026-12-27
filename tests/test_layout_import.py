@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import sextant
-from sextant import group_radar, layout_import
+from sextant import api, group_radar, hooks, layout_import
 from sextant import storage as st
 
 from conftest import make_hass
@@ -545,6 +545,17 @@ def test_a_moved_floor_drops_the_radars_tracks_and_claims_on_it(tmp_path, monkey
     run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
     assert told == [("Ground", True)], "with no cycle running"
     assert group_radar._radar_frame == {"t": 1.0, "targets": [up], "claims": {"dog": up}} and group_radar._radar_tracker.tracks == [up]
+
+
+def test_a_moved_floor_loses_its_signal_map_cells_and_no_other_floors(monkeypatch):
+    monkeypatch.setattr(api, "_failing", set())
+    cells = {"Ground|0|0": {}, "Ground|-1|2": {}, "Ground|Annex|0|0": {}, "Up|0|0": {}}
+    monkeypatch.setattr(sextant, "_wifi_heat", {"cells": cells, "bias": {"phone": 1.0}, "last": {"phone": 5.0}})
+    hooks.floor_moved(sextant._engine.hooks, "Ground")
+    assert sextant._wifi_heat == {"cells": {"Ground|Annex|0|0": {}, "Up|0|0": {}}, "bias": {"phone": 1.0}, "last": {"phone": 5.0}}
+    monkeypatch.setattr(sextant, "_wifi_heat", {})
+    hooks.floor_moved(sextant._engine.hooks, "Ground")
+    assert sextant._wifi_heat == {} and api._failing == set()
 
 
 def test_an_unreadable_truth_store_refuses_and_a_failed_mark_write_puts_the_layout_back(tmp_path, monkeypatch):

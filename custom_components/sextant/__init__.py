@@ -5255,6 +5255,7 @@ _wifi_store = wifi_mod.new_store()
 # The Wi-Fi signal map (heat.py): samples pooled per metre cell, saved on its own.
 _wifi_heat = heat_mod.new_store()
 _wifi_heat_saved_at = 0.0
+WIFI_HEAT_SAVE_EVERY_S = 600.0
 _wifi_heat_tick = 0.0
 _wifi_now = {}
 
@@ -5708,7 +5709,7 @@ async def _save_runtime(hass, final=False):
     if final or now - _wifi_heat_saved_at >= WIFI_HEAT_SAVE_EVERY_S:
         _wifi_heat_saved_at = now
         try:
-            await save_wifi_heat(hass, _wifi_heat)
+            await save_heat(hass)
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Could not save the Wi-Fi signal map: %s", e)
     try:
@@ -5986,7 +5987,6 @@ def _wifi_access_points_uncached(hass, layout, macs):
     return out
 
 
-WIFI_HEAT_SAVE_EVERY_S = 600.0
 # How fresh a thing's BLE fix must be to place its Wi-Fi reading, and the
 # controller's reading itself; and how often the map is sampled at all.
 WIFI_HEAT_FIX_S = 15.0
@@ -6270,6 +6270,39 @@ def _wifi_for(person, view, skip=()):
     return None
 
 
+def begin(hass, layout, by_person) -> dict:
+    """Build this cycle's view (see _wifi_now) and make it the one everybody reads: an empty one when it cannot be built.
+    The person cycle adds each person's Wi-Fi word to its "by_person"."""
+    global _wifi_now
+    try:
+        view = _wifi_cycle(hass, layout, by_person)
+    except Exception as e:  # noqa: BLE001 - Wi-Fi is a help, never a stop
+        _LOGGER.debug("Wi-Fi view not built: %s", e)
+        view = {}
+    view["by_person"] = {}
+    _wifi_now = view
+    return view
+
+
+async def load_heat(hass) -> None:
+    global _wifi_heat
+    _wifi_heat = heat_mod.clean(await load_wifi_heat(hass))
+
+
+async def save_heat(hass) -> None:
+    await save_wifi_heat(hass, _wifi_heat)
+
+
+def _wifi_floor_moved(floor):
+    """The signal map's cells are squares of the floor's old frame: dropped."""
+    cells = _wifi_heat.get("cells") or {}
+    for k in [k for k in cells if k.rsplit("|", 2)[0] == floor]:   # "floor|ix|iy"
+        del cells[k]
+
+
+hooks.add(_engine.hooks, "floor_moved", "wifi", _wifi_floor_moved)
+
+
 def _carried(hass, layout, entity):
     """Whether a thing may be on its owner now: not charging, and not a watch off a wrist
     (either sits where it was put)."""
@@ -6476,14 +6509,7 @@ def _update_person_sensors(state, hass):
         tracker_mod.ensure_person_trackers(hass, list(by_person), pets)
     except Exception as e:  # noqa: BLE001 - the sensors do not depend on the trackers
         _LOGGER.debug("Person trackers not ensured: %s", e)
-    global _wifi_now
-    try:
-        view = _wifi_cycle(hass, layout, by_person)
-    except Exception as e:  # noqa: BLE001 - Wi-Fi is a help, never a stop
-        _LOGGER.debug("Wi-Fi view not built: %s", e)
-        view = {}
-    view["by_person"] = {}
-    _wifi_now = view
+    view = begin(hass, layout, by_person)
     try:
         wifi_clients = _unifi_clients(hass) or {}
     except Exception:  # noqa: BLE001 - no last-seen times: Wi-Fi stands as it reads
@@ -9634,7 +9660,7 @@ def _register_calibration_services(hass) -> None:
                 await hass.async_add_executor_job(_drop_backups, undo)
         if transforms and not dry and any(v["wifi_map_cells_dropped"] for v in kept.values()):
             try:
-                await save_wifi_heat(hass, _wifi_heat)
+                await save_heat(hass)
             except Exception as e:  # noqa: BLE001 - kept in memory; the next periodic save writes it
                 _LOGGER.warning("sextant.import_layout: Wi-Fi map not saved: %s", e)
         for entry in report["floors"]:
@@ -9688,7 +9714,6 @@ def _register_calibration_services(hass) -> None:
         if marks is not None:
             _set_truth_marks(marks["marks"])
         moved_at = time.time()
-        cells = _wifi_heat.get("cells") or {}
         for name, t in transforms:
             _frame_epoch[name] = _frame_epoch.get(name, 0) + 1
             _frame_moved_at[name] = moved_at
@@ -9699,7 +9724,6 @@ def _register_calibration_services(hass) -> None:
             for st in _zone_state.values():
                 if isinstance(st, dict) and st.get("floor") == name:
                     st.pop("dot", None), st.pop("with_watch", None)   # metres in the old frame
-            hooks.floor_moved(_engine.hooks, name)
             for row in apitricords:
                 if isinstance(row, dict) and row.get("floor") == name:
                     for key in ("cords", "raw"):
@@ -9707,8 +9731,7 @@ def _register_calibration_services(hass) -> None:
                         if isinstance(p, list) and len(p) == 2 and all(layout_import._num(v) for v in p):
                             row[key] = list(layout_import.move_point(t, *p))
                     row["radii"], row["fp"] = [], None   # the Live page's circles and matches, until the next solve
-            for k in [k for k in cells if k.rsplit("|", 2)[0] == name]:
-                del cells[k]
+            hooks.floor_moved(_engine.hooks, name)
 
     _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
            vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}
@@ -10670,8 +10693,7 @@ async def _start_engine(hass):
         _LOGGER.warning("Truth marks or learned gains not loaded: %s", e)
     # Its own step: a failure above must not leave the saved references unread and overwritable.
     _set_pending_fp_refs(await load_fp_refs(hass))
-    global _wifi_heat
-    _wifi_heat = heat_mod.clean(await load_wifi_heat(hass))
+    await load_heat(hass)
     global _habits, _local_tz
     _habits = habits_mod.clean(await load_habits(hass))
     try:

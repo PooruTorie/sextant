@@ -1,6 +1,11 @@
 """Wi-Fi association (wifi.py): candidates, footprints, matching, the floor hint."""
+import asyncio
+import json
+
 import sextant  # noqa: F401
-from sextant import persons, wifi
+from sextant import heat, persons, storage, wifi
+
+from conftest import make_hass
 
 
 def _states():
@@ -311,3 +316,40 @@ def test_a_watch_listed_first_falls_through_to_the_phone(monkeypatch):
     monkeypatch.setattr(s, "_wifi_now", view)
     assert s._wifi_floor_factor("w", layout, "Upstairs") == 1.0   # the phone's hall access point
     assert s._wifi_floor_factor("w", layout, "Ground") == 0.5
+
+
+def test_the_runtime_file_keeps_its_wifi_key(tmp_path, monkeypatch):
+    old = {"aps": {"aa:bb:cc:00:01:01": {"floors": {"Ground": 12.0}, "rooms": {"Kitchen": 12.0}}},
+           "matches": {"device_tracker.iphone": {"person.alex": {"agree": 10.0, "cycles": 12.0}}},
+           "clients": {"device_tracker.iphone": {"mac": "aa:bb:cc:00:04:91"}}}
+    hass, store = make_hass(tmp_path), sextant._wifi_store
+    monkeypatch.setattr(sextant, "_wifi_heat_saved_at", 0.0)
+    before = dict(store)
+    try:
+        store.clear()
+        hass._store_backing[storage.STORAGE_KEY_RUNTIME] = {"saved_at": 1000.0, "things": {}, "wifi": json.loads(json.dumps(old))}
+        for _ in range(2):   # the file as it was, then the one just written
+            asyncio.run(sextant._restore_runtime(hass))
+            assert sextant._wifi_store is store and store == old
+            asyncio.run(sextant._save_runtime(hass))
+            assert json.dumps(hass._store_backing[storage.STORAGE_KEY_RUNTIME]["wifi"]) == json.dumps(old)
+            store.clear()
+    finally:
+        store.clear()
+        store.update(before)
+
+
+def test_the_signal_map_is_loaded_and_saved_as_it_lies_on_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(sextant, "_wifi_heat", {"cells": {"gone": {}}})
+    monkeypatch.setattr(sextant, "_wifi_heat_saved_at", 0.0)
+    hass, stored = make_hass(tmp_path), heat.new_store()
+    assert heat.add(stored, "Ground", 10, 10, 100.0, "aa:bb:cc:00:01:01", -50, "proxy", 0, reference=True)
+    stored["last"] = {}   # not kept over a restart
+    hass._store_backing[storage.STORAGE_KEY_WIFI_HEAT] = json.loads(json.dumps(stored))
+    asyncio.run(sextant._start_engine(hass))
+    assert sextant._wifi_heat == stored
+    hass._store_backing.pop(storage.STORAGE_KEY_WIFI_HEAT)
+    asyncio.run(sextant._save_runtime(hass))
+    assert hass._store_backing[storage.STORAGE_KEY_WIFI_HEAT] == stored
+    asyncio.run(sextant._start_engine(make_hass(tmp_path / "new")))
+    assert sextant._wifi_heat == heat.new_store()

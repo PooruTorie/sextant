@@ -8,6 +8,8 @@ import time
 import types
 from datetime import datetime, timezone
 
+import pytest
+
 import sextant
 from sextant import sensor as sensor_mod, storage as st
 from conftest import make_hass
@@ -231,6 +233,23 @@ def test_a_locked_watch_still_counts_when_it_is_all_they_have(tmp_path, monkeypa
     monkeypatch.setattr(watch_adverts, "worn_now", lambda *a: False)
     states, cycle = _house(tmp_path, monkeypatch, watch=True, cls="tag", tuning={"away_after_secs": 120.0})
     assert cycle()[0] != "away"
+
+
+def test_the_view_is_empty_when_wifi_fails(tmp_path, monkeypatch):
+    _states, cycle = _house(tmp_path, monkeypatch, wifi_view={"candidates": {ROUTER: {"home": False}}})
+    cycle()
+    last = sextant._wifi_now
+    assert last == {"candidates": {ROUTER: {"home": False}}, "by_person": {PERSON: None}}
+    with monkeypatch.context() as broken:   # the person cycle stops half way: this cycle's view, with nobody in it yet
+        broken.setattr(sextant.persons_mod, "exit_doors", lambda layout: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            cycle()
+    assert sextant._wifi_now == {"candidates": {ROUTER: {"home": False}}, "by_person": {}} and sextant._wifi_now is not last
+    monkeypatch.setattr(sextant, "_wifi_cycle", lambda *a: 1 / 0)
+    view = sextant.begin(None, {}, {PERSON: ["phone"]})
+    assert view == {"by_person": {}} and sextant._wifi_now is view, "last cycle's view is gone"
+    cycle()
+    assert sextant._wifi_now == {"by_person": {PERSON: None}}, "and the people are placed without it"
 
 
 def test_a_quiet_person_whose_phone_joined_a_neighbours_wifi_is_away(tmp_path, monkeypatch):

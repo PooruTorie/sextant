@@ -2082,7 +2082,7 @@ async def ws_wifi_heat_clear(hass, connection, msg):
     core = _core()
     core._wifi_heat.clear()
     core._wifi_heat.update(core.heat_mod.new_store())
-    await core.save_wifi_heat(hass, core._wifi_heat)
+    await core.save_heat(hass)
     connection.send_result(msg["id"], {"cleared": True})
 
 
