@@ -2787,7 +2787,7 @@ async def _cycle_once(hass):
         ensure_sensors_for_things(hass, unique_values)
         async with FRAME_LOCK:
             # Use a separate copy per entity to avoid cross-entity mutation side effects.
-            layout, version = get_layout(hass), get_layout_version(hass)
+            layout, version = get_layout(hass) or {}, get_layout_version(hass)   # a list until a plan is drawn
             epochs = dict(_frame_epoch)   # the frames this layout copy is in (sextant.import_layout's transform)
             _refresh_fingerprint_references(hass, layout, now_ts)
             new_global_data = [{"entity": ent, "data": _thing_layout(layout), "epochs": epochs} for ent in unique_values]

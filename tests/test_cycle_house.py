@@ -82,3 +82,14 @@ def test_a_quiet_pass_says_it_has_waited(tmp_path, monkeypatch, tracked, recordi
 
 async def _at_once(_secs, result=None):
     return result
+
+
+def test_a_fresh_install_without_a_floor_plan_runs_its_cycles(tmp_path, monkeypatch, caplog):
+    async def live():
+        hass, _bermuda, _asked = await house.open_house(tmp_path, monkeypatch)
+        hass._store_backing.pop(house.storage.STORAGE_KEY_LAYOUT)
+        await house.start(hass)
+        assert not house.storage.get_layout(hass), "nothing drawn yet"
+        assert not await sextant._cycle_once(hass)
+    asyncio.run(live())
+    assert [r.getMessage() for r in caplog.records if r.levelname in ("WARNING", "ERROR")] == []

@@ -366,7 +366,10 @@ class SextantEdit extends LitElement {
     const msg = this._dirty
       ? `${what} without saving? The changes to this floor plan will be lost.`
       : `${what}? The shape you are drawing is not finished and will be lost.`;
-    return confirmAsync(msg, { ok: "Leave", danger: true });
+    if (!(await confirmAsync(msg, { ok: "Leave", danger: true }))) return false;
+    // One draft holds every floor, so it would come along to the next one. A save on its way is keeping it.
+    if (this._dirty && !this._busy) this._syncDraft(true);
+    return true;
   }
 
   // Before the render, which starts what the new selection needs (a radar's live targets).
