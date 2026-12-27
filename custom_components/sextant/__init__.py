@@ -8471,6 +8471,19 @@ def _floor_held_by_door(state, entity, floor):
     return floor is not None and tuple(state.shut_in.get(entity) or ())[:2] == (floor, (state.zone_state.get(entity) or {}).get("zone"))
 
 
+def _run_steps(steps, c):
+    """Run an election's steps in order. None goes on to the next; anything else ends it and is the answer."""
+    for step in steps:
+        answer = step(c)
+        if answer is not None:
+            return answer
+
+
+def _release_shut_in(state, entity):
+    """Let a thing out of the room it was shut in: that same shutting does not hold it again."""
+    state.let_out[entity] = state.shut_in.pop(entity)
+
+
 def _door_let_out(state, entity, floor, scores, now):
     """Let a thing out of the room it was shut in when another floor's raw score began leading
     its own after the door shut, within DOOR_OUT_START_S, and has led every cycle since for
@@ -8485,7 +8498,7 @@ def _door_let_out(state, entity, floor, scores, now):
     if (shut and len(shut) > 2 and isinstance(shut[2], (int, float)) and shut[0] == floor and behind
             and behind[0] == floor and shut[2] <= behind[1] <= shut[2] + DOOR_OUT_START_S
             and now - behind[1] >= DOOR_OUT_LEAD_S):
-        state.let_out[entity] = state.shut_in.pop(entity)
+        _release_shut_in(state, entity)
 
 
 def _phone_with_watch_out(state, layout, entity, shutting, at, room_poly, scale, now, gap):
@@ -8979,7 +8992,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         elsewhere = instant_zone not in (None, "unknown", home[1]) and instant_zone in valid
         if _pet_door_out(state, entity, home, now, elsewhere or (lead > 0 and lead >= margin),
                          state.tag_activity.get(entity) not in (None, "still"), _tuning(layout, "door_pet_out_secs")):
-            state.let_out[entity] = state.shut_in.pop(entity)   # this shutting does not hold it again
+            _release_shut_in(state, entity)   # this shutting does not hold it again
             state.door_out.pop(entity, None)
             home = None
     # A phone shut in a room, outside it beside its owner's worn watch (outside too) for
@@ -8997,7 +9010,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         moved = bool(kept_on and with_watch[3]) or st.get("moving_since") is not None
         st["with_watch"] = ((home, watch), with_watch[1] if kept_on else now, now, moved)
         if moved and now - st["with_watch"][1] >= DOOR_WITH_WATCH_S:
-            state.let_out[entity] = state.shut_in.pop(entity)   # this shutting does not hold it again
+            _release_shut_in(state, entity)   # this shutting does not hold it again
             st["probs"] = {instant_zone: 1.0}
             st.update(zone=instant_zone, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       entering=False, still_since=None, away_since=None, outvoted_since=None, with_watch=None)
@@ -9116,7 +9129,7 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
         az = next((zid for zid, p, _b, no_go in zone_polys if not no_go and p.covers(anchor_point)), None)
         if az is not None and az != incumbent and az not in closed and _inset_m(zone_polys, az, anchor_point, scale) >= inset:
             if incumbent == home:
-                state.let_out[entity] = state.shut_in.pop(entity)   # it left as the door shut: this shutting does not hold it again
+                _release_shut_in(state, entity)   # it left as the door shut: this shutting does not hold it again
             st["probs"] = {az: 1.0}
             st.update(zone=az, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
                       still_since=None, away_since=None, outvoted_since=None)
