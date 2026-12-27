@@ -358,6 +358,18 @@ def test_a_vacuum_does_not_let_setup_delete_sensors_while_bermuda_reports_nothin
     assert (reg.async_get("sensor.dog_sextant_room") is not None) is kept
 
 
+def test_setup_deletes_no_sensors_while_bermuda_cannot_be_asked(tmp_path, monkeypatch):
+    # Bermuda failed to load: only the distance sensors the user enabled are left to go by, and the dog has none.
+    hass = _hass(tmp_path, tracked=None)
+    _patch_bermuda(monkeypatch, hass)
+    monkeypatch.setattr(sn, "get_filtered_entities", lambda h: ["cat"])
+    reg = er.async_get(hass)
+    reg.add("sensor.dog_sextant_room", unique_id="sextant_room_dog")
+    run(sn.async_setup_entry(hass, None, _added()[1]))
+    assert "sensor.cat_sextant_room" in hass.data["sextant_sensors"]
+    assert reg.async_get("sensor.dog_sextant_room") is not None
+
+
 def test_a_list_layout_and_a_deleted_vacuum_do_not_break_robot_sensors(tmp_path, monkeypatch):
     hass = _hass(tmp_path, tracked={"cat"})
     _patch_bermuda(monkeypatch, hass)
