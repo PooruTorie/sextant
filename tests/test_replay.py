@@ -179,6 +179,14 @@ def test_a_replay_learns_no_habit(monkeypatch):
     assert habits == was and learned == []
 
 
+def test_a_replay_works_on_its_own_copy_of_the_habits():
+    habits = {"keys": {"wd14": {"at": 900.0, "z": {"F|Hall": 100.0}}}}
+    mine = replay._state(sextant, habits).habits
+    assert mine == habits
+    mine["keys"]["wd14"]["z"]["F|Hall"] = 0.0
+    assert habits["keys"]["wd14"]["z"]["F|Hall"] == 100.0
+
+
 def test_the_replay_clones_no_code():
     source = pathlib.Path(replay.__file__).read_text(encoding="utf-8")
     assert [name for name in ("FunctionType", "__code__", "__globals__") if name in source] == []
