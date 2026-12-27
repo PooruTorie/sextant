@@ -8982,194 +8982,267 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
     if new_floor:
         st["entering"] = True   # kept until an open room wins the first pick
 
+    c = _RoomCase(
+        state=state, entity=entity, floor_name=floor_name, instant_zone=instant_zone, point=point, kf_state=kf_state,
+        zone_polys=zone_polys, scale=scale, layout=layout, now=now, hold=hold, anchor_point=anchor_point, closed=closed,
+        # doors_shut, not closed: the entry grace must not leave a thing just shut in free to blip out.
+        doors_shut=closed if doors_shut is None else doors_shut,
+        still=still, unattended=unattended, parks=parks, slot=slot, near_point=near_point, st=st, valid=valid)
+    return _run_steps(ROOM_STEPS, c)
+
+
+class _RoomCase:
+    """One thing's room election this cycle: what it was given, then what its steps found. Never kept."""
+    __slots__ = (
+        "state", "entity", "floor_name", "instant_zone", "point", "kf_state", "zone_polys", "scale", "layout", "now", "hold",
+        "anchor_point", "closed", "doors_shut", "still", "unattended", "parks", "slot", "near_point",
+        "st", "valid", "incumbent", "center", "metres", "speed", "shares", "probs",
+        "shut",             # its shut_in entry: (floor, room, shut at)
+        "fresh", "same_shutting",
+        "home",             # that entry's room, when on this floor
+        "barred", "kept",   # the closed rooms without home: with the one it was held out of, and before that
+        "best", "contends", "lone_secs", "park_px", "parked", "challenge_since")
+
+    def __init__(self, **given):
+        for name, value in given.items():
+            setattr(self, name, value)
+
+
+def _at_of(v):
+    """A door's shutting time, or None when nobody saw it."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _take_room(c, room, **more):
+    """Put the thing in this room now: the election's answer."""
+    c.st["probs"] = {room: 1.0}
+    c.st.update(zone=room, since=c.now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
+                still_since=None, away_since=None, outvoted_since=None, **more)
+    c.state.habits_last[c.entity] = c.now
+    return room, False, c.speed
+
+
+def _room_evidence(c):
+    """The smoothed share per room, the dot, the speed, and the still and moving clocks."""
     # 1. Membership, smoothed.
-    center = (point.x, point.y) if isinstance(point, Point) else (point[0], point[1])
-    metres = (center[0] / scale, center[1] / scale) if isinstance(scale, (int, float)) and scale > 0 else None
-    st["dot"] = metres and (*metres, now)   # for its owner's phone (_phone_with_watch_out)
-    speed = None
-    if kf_state is not None and kf_state.get("floor") == floor_name:
-        samples = _covariance_samples(center, kf_state["P"][:2, :2])
-        if isinstance(scale, (int, float)) and scale > 0:
-            speed = math.hypot(float(kf_state["x"][2]), float(kf_state["x"][3])) / scale
+    c.center = (c.point.x, c.point.y) if isinstance(c.point, Point) else (c.point[0], c.point[1])
+    c.metres = (c.center[0] / c.scale, c.center[1] / c.scale) if isinstance(c.scale, (int, float)) and c.scale > 0 else None
+    c.st["dot"] = c.metres and (*c.metres, c.now)   # for its owner's phone (_phone_with_watch_out)
+    c.speed = None
+    if c.kf_state is not None and c.kf_state.get("floor") == c.floor_name:
+        samples = _covariance_samples(c.center, c.kf_state["P"][:2, :2])
+        if isinstance(c.scale, (int, float)) and c.scale > 0:
+            c.speed = math.hypot(float(c.kf_state["x"][2]), float(c.kf_state["x"][3])) / c.scale
     else:
-        samples = [(center[0], center[1], 1.0)]
-    shares = _zone_membership(zone_polys, samples)
-    if not shares and instant_zone in valid:
-        shares = {instant_zone: 1.0}
-    alpha = _step_weight(_tuning(layout, "zone_prob_smoothing"), st.get("probs_at") if st["probs"] else None, now)
-    st["probs_at"] = now
-    probs = st["probs"]
-    for z in set(probs) | set(shares):
-        probs[z] = alpha * probs.get(z, 0.0) + (1.0 - alpha) * shares.get(z, 0.0)
-    for z in [z for z, p in probs.items() if p < 0.01 or z not in valid]:
-        del probs[z]
-    norm = sum(probs.values())
+        samples = [(c.center[0], c.center[1], 1.0)]
+    c.shares = _zone_membership(c.zone_polys, samples)
+    if not c.shares and c.instant_zone in c.valid:
+        c.shares = {c.instant_zone: 1.0}
+    alpha = _step_weight(_tuning(c.layout, "zone_prob_smoothing"), c.st.get("probs_at") if c.st["probs"] else None, c.now)
+    c.st["probs_at"] = c.now
+    c.probs = c.st["probs"]
+    for z in set(c.probs) | set(c.shares):
+        c.probs[z] = alpha * c.probs.get(z, 0.0) + (1.0 - alpha) * c.shares.get(z, 0.0)
+    for z in [z for z, p in c.probs.items() if p < 0.01 or z not in c.valid]:
+        del c.probs[z]
+    norm = sum(c.probs.values())
     if norm > 0:
-        for z in probs:
-            probs[z] /= norm
+        for z in c.probs:
+            c.probs[z] /= norm
 
     # 3a. Stillness / motion clocks.
-    if speed is not None:
-        if speed < _tuning(layout, "stationary_speed"):
-            st["still_since"] = st["still_since"] or now
-            st["moving_since"] = None
+    if c.speed is not None:
+        if c.speed < _tuning(c.layout, "stationary_speed"):
+            c.st["still_since"] = c.st["still_since"] or c.now
+            c.st["moving_since"] = None
         else:
-            st["still_since"] = None
-            st["moving_since"] = st["moving_since"] or now
+            c.st["still_since"] = None
+            c.st["moving_since"] = c.st["moving_since"] or c.now
     else:
-        st["still_since"] = st["moving_since"] = None
+        c.st["still_since"] = c.st["moving_since"] = None
 
-    incumbent = st["zone"]
+    c.incumbent = c.st["zone"]
+
+
+def _room_shut_in_ends(c):
+    """Whether the room it was shut in still holds it."""
     # A thing in a room when its door shut is inside: it may always come back to
     # that room, and leaves it only on a long clear lead (door_leave_secs), so a
     # blip cannot put it outside a shut door. Kept apart from zone_state, which
     # a floor blip drops; the door opening forgets it.
-    # doors_shut, not closed: the entry grace must not leave a thing just shut in free to blip out.
-    doors_shut = closed if doors_shut is None else doors_shut
-    home = state.shut_in.get(entity)
-    at_of = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-    now_at = at_of(doors_shut.get(home[1])) if home is not None and isinstance(doors_shut, dict) else None
-    shut_at = at_of(home[2]) if home is not None and len(home) > 2 else None
+    c.shut = c.state.shut_in.get(c.entity)
+    now_at = _at_of(c.doors_shut.get(c.shut[1])) if c.shut is not None and isinstance(c.doors_shut, dict) else None
+    shut_at = _at_of(c.shut[2]) if c.shut is not None and len(c.shut) > 2 else None
     # The door opening forgets it, and so does an opening missed: it shut again since (another last_changed).
-    if home is not None and home[0] == floor_name and (home[1] not in doors_shut or None not in (shut_at, now_at) and shut_at != now_at):
-        state.shut_in.pop(entity, None)
-        home = None
+    if c.shut is not None and c.shut[0] == c.floor_name and (c.shut[1] not in c.doors_shut or None not in (shut_at, now_at) and shut_at != now_at):
+        c.state.shut_in.pop(c.entity, None)
+        c.shut = None
     # Out of that room (or off its floor) for DOOR_BACK_S: it left, and the room is shut to it too.
-    if home is None or (home[0] == floor_name and incumbent == home[1]):
-        state.away_since.pop(entity, None)
+    if c.shut is None or (c.shut[0] == c.floor_name and c.incumbent == c.shut[1]):
+        c.state.away_since.pop(c.entity, None)
     # From when it was placed outside (st["since"]), not from this cycle: readings may pause.
-    elif now - state.away_since.setdefault(entity, (st.get("since") if home[0] == floor_name else None) or now) >= DOOR_BACK_S:
-        state.shut_in.pop(entity, None)
-        state.away_since.pop(entity, None)
-        home = None
+    elif c.now - c.state.away_since.setdefault(c.entity, (c.st.get("since") if c.shut[0] == c.floor_name else None) or c.now) >= DOOR_BACK_S:
+        c.state.shut_in.pop(c.entity, None)
+        c.state.away_since.pop(c.entity, None)
+        c.shut = None
+
+
+def _room_pet_out(c):
+    """A pet let out of the room it is shut in."""
     # A pet walking about outside the room it is shut in is let out (see door_pet_out_secs).
-    if entity in state.door_out and state.door_out[entity][0] != home:
-        state.door_out.pop(entity, None)   # that shutting ended: an unseen one later has the same key, not its evidence
-    if (home is not None and home[0] == floor_name and incumbent == home[1]
-            and thing_class(layout, entity) in rooms_mod.PET_CLASSES):
-        floor_shares = state.floor_probability.get(entity) or {}
-        margin = _class_tuning(layout, entity, "floor_switch_class_margin", _tuning(layout, "floor_switch_margin"))
-        lead = max((v for f, v in floor_shares.items() if f != floor_name), default=0.0) - floor_shares.get(floor_name, 0.0)
+    if c.entity in c.state.door_out and c.state.door_out[c.entity][0] != c.shut:
+        c.state.door_out.pop(c.entity, None)   # that shutting ended: an unseen one later has the same key, not its evidence
+    if (c.shut is not None and c.shut[0] == c.floor_name and c.incumbent == c.shut[1]
+            and thing_class(c.layout, c.entity) in rooms_mod.PET_CLASSES):
+        floor_shares = c.state.floor_probability.get(c.entity) or {}
+        margin = _class_tuning(c.layout, c.entity, "floor_switch_class_margin", _tuning(c.layout, "floor_switch_margin"))
+        lead = max((v for f, v in floor_shares.items() if f != c.floor_name), default=0.0) - floor_shares.get(c.floor_name, 0.0)
         # A dot in another room, not one in no room: a cat by an outside wall reads "unknown".
-        elsewhere = instant_zone not in (None, "unknown", home[1]) and instant_zone in valid
-        if _pet_door_out(state, entity, home, now, elsewhere or (lead > 0 and lead >= margin),
-                         state.tag_activity.get(entity) not in (None, "still"), _tuning(layout, "door_pet_out_secs")):
-            _release_shut_in(state, entity)   # this shutting does not hold it again
-            state.door_out.pop(entity, None)
-            home = None
+        elsewhere = c.instant_zone not in (None, "unknown", c.shut[1]) and c.instant_zone in c.valid
+        if _pet_door_out(c.state, c.entity, c.shut, c.now, elsewhere or (lead > 0 and lead >= margin),
+                         c.state.tag_activity.get(c.entity) not in (None, "still"), _tuning(c.layout, "door_pet_out_secs")):
+            _release_shut_in(c.state, c.entity)   # this shutting does not hold it again
+            c.state.door_out.pop(c.entity, None)
+            c.shut = None
+
+
+def _room_phone_out(c):
+    """A phone carried out of the room it is shut in. May decide."""
     # A phone shut in a room, outside it beside its owner's worn watch (outside too) for
     # DOOR_WITH_WATCH_S and moving at least once meanwhile, was carried out: it takes the room
     # its dot is in. One left on the desk does not go with the watch.
     # A gap of two cycles (or CROSS_GAP_S) is no break: the watch is placed before or after it.
-    with_watch, watch = st.get("with_watch"), None
+    with_watch, watch = c.st.get("with_watch"), None
     gap = max(CROSS_GAP_S, 2.0 * float(secToUpdate))
-    room_poly = next((p for zid, p, _b, _n in zone_polys if home is not None and zid == home[1]), None)
-    if (home is not None and home[0] == floor_name and incumbent == home[1] and thing_class(layout, entity) == "phone"
-            and room_poly is not None and instant_zone in valid and instant_zone != home[1] and instant_zone not in closed):
-        watch = _phone_with_watch_out(state, layout, entity, home, metres, room_poly, scale, now, gap)
+    room_poly = next((p for zid, p, _b, _n in c.zone_polys if c.shut is not None and zid == c.shut[1]), None)
+    if (c.shut is not None and c.shut[0] == c.floor_name and c.incumbent == c.shut[1] and thing_class(c.layout, c.entity) == "phone"
+            and room_poly is not None and c.instant_zone in c.valid and c.instant_zone != c.shut[1] and c.instant_zone not in c.closed):
+        watch = _phone_with_watch_out(c.state, c.layout, c.entity, c.shut, c.metres, room_poly, c.scale, c.now, gap)
     if watch is not None:
-        kept_on = with_watch and with_watch[0] == (home, watch) and now - with_watch[2] <= gap
-        moved = bool(kept_on and with_watch[3]) or st.get("moving_since") is not None
-        st["with_watch"] = ((home, watch), with_watch[1] if kept_on else now, now, moved)
-        if moved and now - st["with_watch"][1] >= DOOR_WITH_WATCH_S:
-            _release_shut_in(state, entity)   # this shutting does not hold it again
-            st["probs"] = {instant_zone: 1.0}
-            st.update(zone=instant_zone, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
-                      entering=False, still_since=None, away_since=None, outvoted_since=None, with_watch=None)
-            state.habits_last[entity] = now
-            return instant_zone, False, speed
+        kept_on = with_watch and with_watch[0] == (c.shut, watch) and c.now - with_watch[2] <= gap
+        moved = bool(kept_on and with_watch[3]) or c.st.get("moving_since") is not None
+        c.st["with_watch"] = ((c.shut, watch), with_watch[1] if kept_on else c.now, c.now, moved)
+        if moved and c.now - c.st["with_watch"][1] >= DOOR_WITH_WATCH_S:
+            _release_shut_in(c.state, c.entity)   # this shutting does not hold it again
+            return _take_room(c, c.instant_zone, entering=False, with_watch=None)
     else:
-        st.pop("with_watch", None)
-    if incumbent is not None and incumbent in doors_shut and not st.get("entering"):
+        c.st.pop("with_watch", None)
+
+
+def _room_shut_in(c):
+    """A thing in a room whose door is shut is shut in it."""
+    if c.incumbent is not None and c.incumbent in c.doors_shut and not c.st.get("entering"):
         # The door's last_changed: an opening and shutting between two cycles is a new shutting.
-        at = doors_shut.get(incumbent) if isinstance(doors_shut, dict) else None
+        at = c.doors_shut.get(c.incumbent) if isinstance(c.doors_shut, dict) else None
         at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else None
-        if state.let_out.get(entity) != (floor_name, incumbent, at):
-            state.shut_in[entity] = home = (floor_name, incumbent, at)
+        if c.state.let_out.get(c.entity) != (c.floor_name, c.incumbent, at):
+            c.state.shut_in[c.entity] = c.shut = (c.floor_name, c.incumbent, at)
+
+
+def _room_barred(c):
+    """The rooms it cannot walk into."""
     # Just shut (door_settle_secs): an anchor on a proxy in a room outside still moves it. Willow,
     # 2026-12-02 22:53: out as the door shut, on a Catwalk proxy 5 min, published inside throughout.
-    fresh = (home is not None and home[0] == floor_name and isinstance(home[2], (int, float))
-             and 0 <= now - home[2] <= _tuning(layout, "door_settle_secs")
-             and not (state.anchor_state.get(entity) or {}).get("away_since"))   # an anchor being let go is no evidence
+    c.fresh = (c.shut is not None and c.shut[0] == c.floor_name and isinstance(c.shut[2], (int, float))
+               and 0 <= c.now - c.shut[2] <= _tuning(c.layout, "door_settle_secs")
+               and not (c.state.anchor_state.get(c.entity) or {}).get("away_since"))   # an anchor being let go is no evidence
     # A shutting seen, and still the same one: an unseen one (False) cannot tell a reopening missed.
-    shut_at = at_of(home[2]) if home is not None and len(home) > 2 else None   # home may have been set anew above
-    same_shutting = shut_at is not None and shut_at == (at_of(doors_shut.get(home[1])) if isinstance(doors_shut, dict) else None)
-    home = home[1] if home is not None and home[0] == floor_name else None
-    closed = set(closed) - {home}
-    kept = set(closed)   # shut past the entry grace: what being held at a door is counted against
-    held = state.held_out.get(entity)
-    shut_at = doors_shut.get(held[1]) if held and isinstance(doors_shut, dict) else None
-    if (held and held[0] == floor_name and held[1] != home and held[3] - held[2] >= DOOR_HELD_MIN_S
+    shut_at = _at_of(c.shut[2]) if c.shut is not None and len(c.shut) > 2 else None   # shut may have been set anew above
+    c.same_shutting = shut_at is not None and shut_at == (_at_of(c.doors_shut.get(c.shut[1])) if isinstance(c.doors_shut, dict) else None)
+    c.home = c.shut[1] if c.shut is not None and c.shut[0] == c.floor_name else None
+    c.barred = set(c.closed) - {c.home}
+    c.kept = set(c.barred)   # shut past the entry grace: what being held at a door is counted against
+    held = c.state.held_out.get(c.entity)
+    shut_at = c.doors_shut.get(held[1]) if held and isinstance(c.doors_shut, dict) else None
+    if (held and held[0] == c.floor_name and held[1] != c.home and held[3] - held[2] >= DOOR_HELD_MIN_S
             and isinstance(shut_at, (int, float)) and not isinstance(shut_at, bool)
             and 0 <= shut_at - held[3] <= DOOR_HELD_OUT_S):
-        closed.add(held[1])   # at the door until just before this shutting, not through it: no entry grace
+        c.barred.add(held[1])   # at the door until just before this shutting, not through it: no entry grace
+
+
+def _room_let_in(c):
+    """Into a shut room it has sat in long enough. May decide."""
     # Kept out of a shut room the fix has sat in for door_let_in_secs: it is in there (see the tuning).
     # Strictly inside (a point on the wall is not), no anchor on a proxy outside, the same shutting
     # throughout, and not a room this shutting already let it out of.
-    let_in_secs = _tuning(layout, "door_let_in_secs")
+    let_in_secs = _tuning(c.layout, "door_let_in_secs")
     inside = None
-    if (let_in_secs > 0 and not hold   # no incumbent too: just up from another floor, it waits at "unknown"
-            and (layout.get("thing_classes") or {}).get(entity) in ("phone", "watch")):
-        here = Point(center[0], center[1])
-        for zid, p, _b, no_go in zone_polys:
-            if zid in closed and zid != incumbent and not no_go and p.contains(here):
-                shutting = (floor_name, zid, at_of(doors_shut.get(zid)) if isinstance(doors_shut, dict) else None)
-                if state.let_out.get(entity) != shutting and (anchor_point is None or p.contains(anchor_point)):
+    if (let_in_secs > 0 and not c.hold   # no incumbent too: just up from another floor, it waits at "unknown"
+            and (c.layout.get("thing_classes") or {}).get(c.entity) in ("phone", "watch")):
+        here = Point(c.center[0], c.center[1])
+        for zid, p, _b, no_go in c.zone_polys:
+            if zid in c.barred and zid != c.incumbent and not no_go and p.contains(here):
+                shutting = (c.floor_name, zid, _at_of(c.doors_shut.get(zid)) if isinstance(c.doors_shut, dict) else None)
+                if c.state.let_out.get(c.entity) != shutting and (c.anchor_point is None or p.contains(c.anchor_point)):
                     inside = shutting
                 break
-    was = st.get("let_in")
-    if was is not None and (now - was[2] > DOOR_LET_IN_GAP_S or let_in_secs <= 0 or hold or inside not in (None, was[0])
-                            or was[0][1] not in closed):   # opened (or unreadable) meanwhile: a closing unseen has no time of its own
+    was = c.st.get("let_in")
+    if was is not None and (c.now - was[2] > DOOR_LET_IN_GAP_S or let_in_secs <= 0 or c.hold or inside not in (None, was[0])
+                            or was[0][1] not in c.barred):   # opened (or unreadable) meanwhile: a closing unseen has no time of its own
         was = None
     if inside is not None:
-        was = (inside, was[1] if was else now, now)
-    st["let_in"] = was
-    if inside is not None and now - was[1] >= let_in_secs:
-        room = inside[1]
-        st["probs"] = {room: 1.0}
-        st.update(zone=room, since=now, challenge=None, locked=False, clear=None, agree=None, left_at=None,
-                  still_since=None, away_since=None, outvoted_since=None, let_in=None, entering=False)
-        state.habits_last[entity] = now
-        return room, False, speed
-    if not probs:
-        return (incumbent if incumbent is not None else instant_zone), False, speed
-    best = max(probs, key=probs.get)
-    if best != incumbent and best in kept:
-        held = state.held_out.get(entity)
-        if held and held[:2] == [floor_name, best] and now - held[3] <= CROSS_GAP_S:
-            held[3] = now
+        was = (inside, was[1] if was else c.now, c.now)
+    c.st["let_in"] = was
+    if inside is not None and c.now - was[1] >= let_in_secs:
+        return _take_room(c, inside[1], let_in=None, entering=False)
+
+
+def _room_best(c):
+    """The best room, and which may contend. Ends without evidence."""
+    if not c.probs:
+        return (c.incumbent if c.incumbent is not None else c.instant_zone), False, c.speed
+    c.best = max(c.probs, key=c.probs.get)
+    if c.best != c.incumbent and c.best in c.kept:
+        held = c.state.held_out.get(c.entity)
+        if held and held[:2] == [c.floor_name, c.best] and c.now - held[3] <= CROSS_GAP_S:
+            held[3] = c.now
         else:
-            state.held_out[entity] = [floor_name, best, now, now]
+            c.state.held_out[c.entity] = [c.floor_name, c.best, c.now, c.now]
     # A room whose shutting nobody saw (closed at start, back from unavailable) may be wrong either
     # way, so a long clear lead lets a thing in, as one lets a thing out. So may any shut room for a
     # thing shut in another: it is behind one of the two doors, and the evidence says which. Michelle,
     # 2026-12-01: placed in Eilee's Room as that door shut, she walked into the Master Bedroom and
     # shut that door too, and was held in Eilee's Room all night. Not a pet: one is read through
     # walls, and a steady split would carry a cat shut in one room into the next.
-    unseen = {z for z, seen in (doors_shut.items() if isinstance(doors_shut, dict) else ()) if not seen}
-    either = incumbent == home and (layout.get("thing_classes") or {}).get(entity) not in rooms_mod.PET_CLASSES
-    contends = lambda z: z == incumbent or z not in closed or z in unseen or either
-    if incumbent is None:
-        if home is not None and same_shutting and home in valid:
-            # Back from a silence or a floor blip behind the door it was shut in: it is still inside, and
-            # leaves only as one shut in does. David's phone, 2026-12-04 05:08: quiet 7 min by the bed, its
-            # first fix back (4 proxies, none in the room) put it on the Catwalk, kept out 37 min.
-            best = home
-        elif st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
-            best = max((z for z in probs if z not in closed), key=probs.get, default=None)
-            if home in probs:   # nor out of the one it was shut in: back from a floor blip, it is still there
-                best = home
-            if best is None:   # only shut rooms have evidence: no room until an open one does,
-                # or one shut unseen (see unseen below) has led alone for door_leave_secs
-                lead = max((z for z in probs if z in doors_shut and isinstance(doors_shut, dict) and not doors_shut[z]),
-                           key=probs.get, default=None)
-                if lead is None or (st.get("unseen") or (None,))[0] != lead:
-                    st["unseen"] = (lead, now)
-                if lead is None or now - st["unseen"][1] < _tuning(layout, "door_leave_secs"):
-                    return "unknown", False, speed
-                best = lead
-        st.update(zone=best, since=now, challenge=None, locked=False, away_since=None, entering=False, agree=None, left_at=None)
-        return best, False, speed
+    unseen = {z for z, seen in (c.doors_shut.items() if isinstance(c.doors_shut, dict) else ()) if not seen}
+    either = c.incumbent == c.home and (c.layout.get("thing_classes") or {}).get(c.entity) not in rooms_mod.PET_CLASSES
+    incumbent, barred = c.incumbent, c.barred   # a lambda holding c would be a cycle for the garbage collector
+    c.contends = lambda z: z == incumbent or z not in barred or z in unseen or either
+
+
+def _room_first_pick(c):
+    """Its first room. Ends when it had none."""
+    if c.incumbent is not None:
+        return None
+    best = c.best
+    if c.home is not None and c.same_shutting and c.home in c.valid:
+        # Back from a silence or a floor blip behind the door it was shut in: it is still inside, and
+        # leaves only as one shut in does. David's phone, 2026-12-04 05:08: quiet 7 min by the bed, its
+        # first fix back (4 proxies, none in the room) put it on the Catwalk, kept out 37 min.
+        best = c.home
+    elif c.st.get("entering"):   # a thing arriving from another floor cannot walk into a shut room either
+        best = max((z for z in c.probs if z not in c.barred), key=c.probs.get, default=None)
+        if c.home in c.probs:   # nor out of the one it was shut in: back from a floor blip, it is still there
+            best = c.home
+        if best is None:   # only shut rooms have evidence: no room until an open one does,
+            # or one shut unseen (see unseen below) has led alone for door_leave_secs
+            lead = max((z for z in c.probs if z in c.doors_shut and isinstance(c.doors_shut, dict) and not c.doors_shut[z]),
+                       key=c.probs.get, default=None)
+            if lead is None or (c.st.get("unseen") or (None,))[0] != lead:
+                c.st["unseen"] = (lead, c.now)
+            if lead is None or c.now - c.st["unseen"][1] < _tuning(c.layout, "door_leave_secs"):
+                return "unknown", False, c.speed
+            best = lead
+    c.st.update(zone=best, since=c.now, challenge=None, locked=False, away_since=None, entering=False, agree=None, left_at=None)
+    return best, False, c.speed
+
+
+def _room_rest(c):
+    """The rest of the election, still to be split."""
+    state, entity, floor_name, point, zone_polys, scale, layout, now = c.state, c.entity, c.floor_name, c.point, c.zone_polys, c.scale, c.layout, c.now
+    hold, anchor_point, still, unattended, parks, slot, near_point = c.hold, c.anchor_point, c.still, c.unattended, c.parks, c.slot, c.near_point
+    st, incumbent, center, speed, shares, probs = c.st, c.incumbent, c.center, c.speed, c.shares, c.probs
+    home, closed, fresh, best, contends = c.home, c.barred, c.fresh, c.best, c.contends
     # Anchored: the thing sits on a proxy (one reads it within anchor_max_m,
     # every other at least anchor_ratio farther, for anchor_secs), so its room
     # is that proxy's room - no smoothing lag, dwell or lock to wait out. Only
@@ -9391,6 +9464,10 @@ def _elect_zone(state, entity, floor_name, instant_zone, point, kf_state, zone_p
     # its clock, so a challenge that lapses costs the room switch nothing.
     st["challenge"] = {"zone": best, "since": since, "own_since": own_since, **({"still": True} if still else {}), **({"home": shutting} if carry else {})}
     return incumbent, bool(st["locked"]), speed
+
+
+ROOM_STEPS = (_room_evidence, _room_shut_in_ends, _room_pet_out, _room_phone_out, _room_shut_in,
+              _room_barred, _room_let_in, _room_best, _room_first_pick, _room_rest)
 
 
 def _inset_m(zone_polys, zone, point, scale):
