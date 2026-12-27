@@ -39,9 +39,9 @@ export function register(how = "throws") {
     id: `every-${id}`, picture: () => (id === "good" ? "/local/good.png" : null), entities: () => [`sensor.every_${id}`], ...bad,
   }));
 
-  each("layers", ["draw", "radius", "itemId"], (id, bad) => ({
+  each("layers", ["draw", "radius", "itemId", "live"], (id, bad) => ({
     id: `every-${id}`, list: `every_${id}`, kind: `every-${id}`, toggle: { option: `every_${id}`, label: `Every ${id}` },
-    draw: (ctx) => ctx.fillText(`drawn by ${id}`, 0, 0), radius: () => 10, itemId: (item) => item.id, ...bad,
+    draw: (ctx) => ctx.fillText(`drawn by ${id}`, 0, 0), radius: () => 10, itemId: (item) => item.id, live: () => [], ...bad,
   }));
 
   // A tool is what its create() answers: the good one, and one for each method that fails. Each bad one has a layer

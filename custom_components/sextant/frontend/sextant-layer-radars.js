@@ -1,8 +1,8 @@
-// mmWave sensors and their targets on the map, as layers (sextant-addons.js). No imports of the map: it imports this.
+// mmWave sensors and their targets on the map, as layers (sextant-addons.js).
 import { builtin } from "./sextant-addons.js";
+import { PX_PER_M_FALLBACK } from "./sextant-map.js";
 
 const RADAR_SIZE = 11;           // an mmWave sensor's marker
-export const PX_PER_M_FALLBACK = 40; // an unscaled floor: 2000 px frame at ~50 m
 
 /** How far across the floor an mmWave sensor covers, in metres
  * (radars.floor_reach_m): on the wall its range less the slant from its
@@ -166,6 +166,9 @@ builtin("layers", {
   id: "radars", order: 10, place: "plan", modes: ["edit"], draw: drawRadars,
   list: "radars", kind: "radar", radius: () => RADAR_SIZE * 1.3, itemId: (r) => r.radar_id,
 });
-builtin("layers", { id: "radar_targets", order: 30, place: "live", modes: ["live"], draw: drawTargets });
+builtin("layers", {
+  id: "radar_targets", order: 30, place: "live", modes: ["live"], draw: drawTargets,
+  live: ({ positions, floor }) => (positions?.radar_targets || []).filter((t) => t.floor === floor),
+});
 builtin("layers", { id: "radar_live", order: 31, place: "live", modes: ["edit"], draw: drawLive });
 builtin("layers", { id: "radar_calib", order: 32, place: "live", modes: ["edit"], draw: drawCalib });

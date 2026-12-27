@@ -17,6 +17,7 @@ globalThis.Path2D = class {
   constructor() { this.ops = []; for (const n of ["moveTo", "lineTo", "arc", "closePath", "rect"]) this[n] = (...a) => this.ops.push([n, ...a.map(round)]); }
 };
 const { SextantMap } = await import("../../custom_components/sextant/frontend/sextant-map.js");
+await import("../../custom_components/sextant/frontend/sextant-layer-radars.js");
 const { slot } = await import("../../custom_components/sextant/frontend/sextant-addons.js");
 
 const FIXTURE = new URL("./fixtures/layer-calls.json", import.meta.url);
@@ -80,7 +81,7 @@ function scene(mode) {
   map.setOptions({ access_points: true, labels: true });
   map.setAccessPoints([{ mac: "aa", name: "Hall AP", clients: 3, online: true }, { mac: "bb", online: false }, { mac: "dd", clients: 1 }]);
   map.setLayerData("radars", { wall: { name: "Wall one", range_m: 4, fov_deg: 100 }, ceil: { range_m: 5 } });
-  map.setRadarTargets([
+  map.setLayerData("radar_targets", [
     { cords: [150, 450], state: "new" }, { cords: [250, 450], state: "held" }, { cords: [350, 450] }, { cords: [450, 450], thing: "phone" },
   ]);
   map.setLayerData("radar_live", { radar_id: "r0", targets: [{ index: 1, cords: [120, 160] }, { index: 2, cords: [140, 180], outside: true, heightLabel: "1.2 m" }] });
@@ -172,7 +173,7 @@ test("a Shift room drag carries every layer's items and any unregistered point l
   map.floor.beacons = [{ cords: { x: 20, y: 20 } }, { cords: { x: 900, y: 900 } }, { name: "nowhere" }];
   map.floor.walls = [{ cords: rect(0, 0, 10, 10) }];
   const carried = map._roomContents(0, true);
-  assert.deepEqual([...new Set(carried.map((c) => c.list))], ["receivers", "radars", "access_points", "remarks", "beacons"]);
+  assert.deepEqual([...new Set(carried.map((c) => c.list))].sort(), ["access_points", "beacons", "radars", "receivers", "remarks"]);
   assert.deepEqual(carried.filter((c) => c.list === "beacons").map((c) => c.index), [0]);
   assert.deepEqual(map._roomContents(0, false), []);
 });

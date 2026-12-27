@@ -85,6 +85,9 @@
 //   itemId(item)  its id
 //   hit     "before": found before the notes, as access points are; else after them, as mmWave sensors are
 // toggle: { option, label, tip, icon } gives it a switch in Live; there it is drawn and found only while on.
+// live({ positions, data, floor, selected }), optional: its answer, given at once (a promise counts as nothing), becomes the layer's
+//         data in Live, at every new set of positions (each cycle, and each half second while an mmWave sensor sees
+//         someone move) and change of floor or thing, also while its toggle is off. positions is the last sextant/subscribe message, floor the name of the one shown, selected a thing or null.
 // A registered layer is not drawn in the 2.5D view.
 //
 // A tool is one of the editor's toolbar buttons: { id, order, admin, label, icon, tip, kind, noun, basic,
@@ -221,7 +224,7 @@ const MAP_KINDS = ["thing", "receiver", "pin", "remark", "zone", "subzone"];
 function checkLayer(d) {
   const ok = (v, is) => v == null || is(v);
   if (!(ok(d.modes, Array.isArray) && ok(d.list, text) && ok(d.kind, text) && ok(d.radius, (v) => typeof v === "function")
-    && ok(d.itemId, (v) => typeof v === "function") && ok(d.place, (v) => v === "plan" || v === "live") && ok(d.hit, (v) => v === "before"))) {
+    && ok(d.itemId, (v) => typeof v === "function") && ok(d.live, (v) => typeof v === "function") && ok(d.place, (v) => v === "plan" || v === "live") && ok(d.hit, (v) => v === "before"))) {
     throw new Error("a field is wrong");
   }
   if (d.toggle == null) return;

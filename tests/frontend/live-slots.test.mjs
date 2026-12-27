@@ -212,7 +212,7 @@ test("the row is copied once, however many badges a thing or a card picture has"
 test("Live's map follows a change of admin at once", () => {
   const el = live();
   let drawn = 0;
-  el._map = { isAdmin: true, invalidate: () => drawn++, setAreas() {}, setWifiHeat() {} };
+  el._map = { isAdmin: true, invalidate: () => drawn++, setAreas() {}, setWifiHeat() {}, setLayerData() {} };
   const old = el.hass;
   el.hass = hass({ user: { is_admin: false }, areas: old.areas });
   el.updated(new Map([["hass", old]]));
@@ -368,4 +368,41 @@ test("a mark that answers late leaves a wizard started since alone", async () =>
     await placing;
     assert.equal(el._pin, other);
   }
+});
+
+test("a layer's data in Live follows the positions, and a broken one gets none", async () => {
+  const asked = [], el = live({ selected: "phone" }), given = {};
+  register("layers", { id: "beams", draw() {}, live: (m) => { asked.push(m); return [m.floor]; } }, { id: "plain", draw() {} },
+    { id: "bad", draw() {}, live: () => { throw new Error("boom"); } }, { id: "late", draw() {}, live: async () => [1] },
+    { id: "secret", admin: true, draw() {}, live: () => [1] });
+  el._map = new Proxy({ setLayerData: (id, value) => { given[id] = value; } }, { get: (t, k) => t[k] || (() => {}) });
+  const here = { floor: "Ground", cords: [1, 2] };
+  el.positions = { ...el.positions, radar_targets: [here, { floor: "Second", cords: [3, 4] }] };
+  el._pushThings();
+  assert.deepEqual(given, { beams: ["Ground"], bad: null, late: null, secret: [1], radar_targets: [here] });
+  assert.deepEqual(asked, [{ positions: el.positions, data: el.data, floor: "Ground", selected: "phone" }]);
+  assert.equal(warnings.length, 1);
+  el._loadMarks = el._loadLinks = () => {};
+  el._select("tablet");
+  assert.equal(asked.at(-1).selected, "tablet");
+  el.positions = null;
+  el.hass = hass({ user: { is_admin: false } });
+  delete given.secret;
+  el._pushThings();
+  assert.deepEqual([given.radar_targets, "secret" in given], [[], false]);
+});
+
+test("a layer that arrives late, or that a new administrator may see, has its data at once", () => {
+  const el = live({ admin: false }), given = {};
+  el._setup = () => {};
+  el.connectedCallback();
+  el._map = new Proxy({ isAdmin: false, setLayerData: (id, value) => { given[id] = value; } }, { get: (t, k) => t[k] ?? (() => {}) });
+  register("layers", { id: "beams", draw() {}, live: () => 1 }, { id: "secret", admin: true, draw() {}, live: () => 2 });
+  events.dispatchEvent(new Event("sextant-addons"));
+  assert.deepEqual(given, { beams: 1, radar_targets: [] });
+  const old = el.hass;
+  el.hass = hass({ areas: old.areas });
+  el.updated(new Map([["hass", old]]));
+  assert.equal(given.secret, 2);
+  el.disconnectedCallback();
 });

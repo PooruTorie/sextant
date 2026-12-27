@@ -93,6 +93,10 @@ async function visit({ live, card, things, edit }) {
     out.marked.push(own && await live._markOwn(own, { x: 1, y: 1 }));
   }
 
+  live._map = new Proxy({}, { get: () => () => {} });
+  live._pushThings();
+  live._map = null;
+
   out.cardBadges = said(card._badges({ id: "sensor.meg", name: "Meg" }));
   out.badgeEntities = card._badgeEntities({ entity: "sensor.meg" });
   out.pictures = addons.pictureFrom({ entity: "sensor.meg" }, {});

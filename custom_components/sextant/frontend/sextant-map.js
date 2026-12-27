@@ -14,9 +14,8 @@
 
 import { slot, answered, guarded } from "./sextant-addons.js";
 import "./sextant-layer-wifi.js";
-import { PX_PER_M_FALLBACK } from "./sextant-layer-radars.js";
 
-export { radarFloorReach } from "./sextant-layer-radars.js";
+export const PX_PER_M_FALLBACK = 40; // an unscaled floor: 2000 px frame at ~50 m
 
 export const MAP_FRAME_WIDTH = 2000;
 const RECEIVER_SIZE = 10;
@@ -312,36 +311,12 @@ export const WALL_SNAP_M = 0.25;
 export const WALL_RELEASE_M = 0.6;
 export const WALL_INSET_M = 0.05;
 
-/** Lining an mmWave sensor up from one target: where it put you (`frozen`)
- * and where you were (`at`), both on the plan, the sensor at `from`.
- *
- * The turn between the two lines out from the sensor is how far its facing
- * is off: turning the marker by it moves every target by the same angle,
- * flipped or not. The two distances say whether it reads long or short; for
- * a 2D sensor on the wall that is the mounting height (the slant to a chest
- * 1 m up), so a height that makes `x_m`/`y_m` reach `at` is suggested.
- * Returns {tooClose} when either point is too near the sensor to judge, else
- * {turn, heading, reportedM, actualM, height}. */
-export function radarCalibration({ from, frozen, at, heading = 0, scale, x_m, y_m, mount, has_z }) {
-  const s = scale || PX_PER_M_FALLBACK;
-  const reportedM = Math.hypot(frozen[0] - from[0], frozen[1] - from[1]) / s;
-  const actualM = Math.hypot(at[0] - from[0], at[1] - from[1]) / s;
-  if (reportedM < 0.5 || actualM < 0.5) return { tooClose: true, reportedM, actualM };
-  const raw = (Math.atan2(at[1] - from[1], at[0] - from[0]) - Math.atan2(frozen[1] - from[1], frozen[0] - from[0])) * 180 / Math.PI;
-  const turn = ((raw % 360) + 540) % 360 - 180;
-  let height = null;
-  if (mount !== "ceiling" && !has_z && x_m != null && y_m != null && Math.abs(reportedM / actualM - 1) > 0.05) {
-    const slant = Math.hypot(x_m, y_m);
-    if (actualM < slant) {
-      const h = 1.0 + Math.sqrt(slant * slant - actualM * actualM);
-      if (h <= 4.0) height = Math.round(h * 20) / 20;
-    }
-  }
-  return { turn: Math.round(turn), heading: Math.round((((heading + turn) % 360) + 360) % 360), reportedM, actualM, height };
-}
 // The Edit page floats its toolbar over the top of the canvas, and Live its
 // option chips; a label drawn this close to the top would sit behind them.
 const TOP_OVERLAY_PX = 120;
+
+/** The floor's lists of points: proxies, pins, notes, and add-ons' own, also one whose layer is not registered. */
+const pointLists = (f) => Object.keys(f).filter((key) => Array.isArray(f[key]) && !["zones", "subzones"].includes(key));
 
 function projectOnSegment(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -982,8 +957,7 @@ export class SextantMap {
     // No image yet: size to the content so an image-less floor still renders.
     let maxX = 0, maxY = 0;
     const f = this.floor || {};
-    const lists = new Set(["receivers", "pins", "remarks", "radars", "access_points", ...slot("layers").map((l) => l.list)]);
-    for (const r of [...lists].flatMap((list) => (Array.isArray(f[list]) ? f[list] : []))) {
+    for (const r of pointLists(f).flatMap((list) => f[list])) {
       if (Number.isFinite(r?.cords?.x) && Number.isFinite(r.cords.y)) { maxX = Math.max(maxX, r.cords.x); maxY = Math.max(maxY, r.cords.y); }
     }
     for (const list of [f.zones || [], f.subzones || []]) for (const z of list) for (const p of z.cords || []) { maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
@@ -1158,9 +1132,8 @@ export class SextantMap {
     });
     if (everything) {
       // Every list of points on the floor, also one whose layer is not registered. Pins are anchors.
-      const others = Object.keys(f).filter((key) => Array.isArray(f[key]) && !["zones", "subzones", "pins"].includes(key));
-      for (const list of new Set(["receivers", "radars", "access_points", "remarks", ...others])) {
-        (f[list] || []).forEach((it, i) => { if (it?.cords && pointInPolygon(it.cords, ring)) out.push({ list, index: i, origin: { ...it.cords } }); });
+      for (const list of pointLists(f).filter((key) => key !== "pins")) {
+        f[list].forEach((it, i) => { if (it?.cords && pointInPolygon(it.cords, ring)) out.push({ list, index: i, origin: { ...it.cords } }); });
       }
     }
     return out;
@@ -1912,8 +1885,6 @@ export class SextantMap {
   /** Where the other floors say this floor's pins are, in this floor's px. */
   setPinGhosts(ghosts) { this.pinGhosts = ghosts || []; this.invalidate(); }
   setLayerData(layerId, value) { this.layerData.set(layerId, value); this.invalidate(); }
-  /** mmWave targets on this floor: [{cords, thing, room, radar_name}]. */
-  setRadarTargets(list) { this.setLayerData("radar_targets", list || []); }
   /** The Advice page's error map for this floor, or null: {grid: {x0, y0
    * (first cell centre), step, w, h}, err, err_after (metres, row-major),
    * bad: [{x, y, size}], stars: [{x, y}], after (draw err_after)}. */
