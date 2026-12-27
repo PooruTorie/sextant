@@ -7,7 +7,7 @@ import types
 import pytest
 
 import sextant
-from sextant import ws
+from sextant import group_wifi, heat, ws
 from sextant import storage as st
 
 from conftest import make_hass
@@ -117,6 +117,46 @@ def test_layout_get_gives_each_proxy_its_wifi_mac(tmp_path, monkeypatch):
     conn = _Conn()
     run(ws.ws_layout_get(hass, conn, {"id": 1, "type": "sextant/layout/get"}))
     assert conn.results[0][1]["scanners"]["aa:bb:cc:dd:ee:01"]["wifi_mac"] == "aa:bb:cc:dd:ee:00"
+
+
+def test_layout_get_and_the_cards_show_what_wifi_knows(tmp_path, monkeypatch):
+    hass, phone, ap = _hass_with_layout(tmp_path, _layout()), "device_tracker.iphone", "aa:bb:cc:00:01:01"
+    placed = {"name": "Hall AP", "floor": "F", "room": "Hall"}
+    assigned = {"person.alex": [{"entity": phone, "how": "name"}]}
+    monkeypatch.setattr(group_wifi, "_wifi_now", {
+        "candidates": {phone: {"name": "iPhone", "home": True, "ap": ap, "mac": "aa:bb:cc:00:04:91"}}, "aps": {ap: {**placed, "area_id": "hall"}},
+        "assigned": assigned, "by_person": {}})
+    monkeypatch.setitem(group_wifi._wifi_store, "aps", {ap: {"floors": {"F": 3.0}, "rooms": {}}})
+    raw = {"type": "uap", "mac": ap, "name": "Hall AP", "num_sta": 2, "state": 1}
+    hub = types.SimpleNamespace(api=types.SimpleNamespace(devices={"a": types.SimpleNamespace(raw=raw)}))
+    hass.config_entries = types.SimpleNamespace(async_entries=lambda domain=None: [types.SimpleNamespace(runtime_data=hub)] if domain == "unifi" else [])
+    conn = _Conn()
+    run(ws.ws_layout_get(hass, conn, {"id": 1, "type": "sextant/layout/get"}))
+    result = conn.results[0][1]
+    assert result["wifi"] == {"candidates": {phone: {"name": "iPhone", "home": True, "ap": ap, "ssid": None}}, "aps": {ap: placed},
+                              "assigned": assigned, "footprints": {ap: {"floors": {"F": 3.0}, "cycles": 3}}}
+    assert [(a["mac"], a["clients"]) for a in result["access_points"]] == [(ap, 2)]
+    assert sextant._push_payload(hass)["wifi_aps"] == {phone: ap}
+
+
+def test_the_signal_map_is_shown_with_its_field_and_cleared(tmp_path, monkeypatch):
+    ap, kept = "aa:bb:cc:00:01:01", heat.new_store()
+    layout = _layout()
+    layout["floor"][0]["access_points"] = [{"mac": ap, "cords": {"x": 250, "y": 250}}]
+    for x in (50, 150, 350, 450):
+        for _ in range(3):
+            heat.add(kept, "F", x, 250, 100.0, ap, -45 - abs(x - 250) / 20, f"p{x}", 0, reference=True)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", kept)
+    monkeypatch.setattr(group_wifi, "_wifi_now", {})
+    monkeypatch.setattr(group_wifi, "_wifi_field_cache", {"at": 0.0, "key": None, "model": None})
+    hass, conn = _hass_with_layout(tmp_path, layout), _Conn()
+    hass.config_entries = types.SimpleNamespace(async_entries=lambda domain=None: [])
+    run(ws.ws_wifi_heat(hass, conn, {"id": 1, "floor": "F", "field": True}))
+    shown = conn.results[0][1]
+    assert len(shown["cells"]) == 4 and shown["field"]["models"]["mixed"]["used"] == 4
+    run(ws.ws_wifi_heat_clear(hass, conn, {"id": 2}))
+    assert conn.results[1] == (2, {"cleared": True})
+    assert group_wifi._wifi_heat is kept and kept == heat.new_store() == hass._store_backing[st.STORAGE_KEY_WIFI_HEAT]
 
 
 def test_layout_save_validates_then_persists(tmp_path):

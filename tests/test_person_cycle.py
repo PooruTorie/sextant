@@ -252,6 +252,14 @@ def test_the_view_is_empty_when_wifi_fails(tmp_path, monkeypatch):
     assert group_wifi._wifi_now == {"by_person": {PERSON: None}}, "and the people are placed without it"
 
 
+def test_the_signal_map_is_sampled_with_this_cycles_view(tmp_path, monkeypatch):
+    _states, cycle = _house(tmp_path, monkeypatch, wifi_view={"candidates": {ROUTER: {"home": False}}})
+    sampled = []
+    monkeypatch.setattr(group_wifi, "_wifi_heat_cycle", lambda hass, layout, view, by_person, *a: sampled.append((view, by_person)))
+    cycle()
+    assert sampled == [(group_wifi._wifi_now, {PERSON: ["phone"]})] and sampled[0][0] is group_wifi._wifi_now
+
+
 def test_a_quiet_person_whose_phone_joined_a_neighbours_wifi_is_away(tmp_path, monkeypatch):
     # The house's network from a router client (a TV), not the person's own phone.
     states, cycle = _house(tmp_path, monkeypatch, wifi_view={"assigned": {}, "candidates": {

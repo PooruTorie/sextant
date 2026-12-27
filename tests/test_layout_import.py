@@ -475,6 +475,7 @@ def test_adopting_with_a_transform_moves_sextants_items_marks_and_wifi_map(tmp_p
     assert by == {"kitchen_proxy": {"x": 200.0, "y": 200.0}, "hall_proxy": {"x": 207.0, "y": 0.0}}
     marks = {m["id"]: (m["x"], m["y"]) for m in run(st.load_truth(hass))["marks"]}
     assert marks == {1: (207.0, 0.0), 2: (1.0, 1.0)} and list(heat["cells"]) == ["Upstairs|0|0"]
+    assert list(hass._store_backing[st.STORAGE_KEY_WIFI_HEAT]["cells"]) == ["Upstairs|0|0"]
 
 
 def test_transform_review_edges():
