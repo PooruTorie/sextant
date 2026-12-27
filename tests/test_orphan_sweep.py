@@ -15,14 +15,15 @@ import sextant
 from sextant import bermuda_source
 from sextant import storage as st
 from conftest import make_hass
+from test_sensor_cleanup import _entries_of, _house
 
 
 def run(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
 
 
-def _hass(tmp_path, monkeypatch):
-    hass = make_hass(tmp_path)
+def _hass(tmp_path, monkeypatch, hass=None):
+    hass = hass or make_hass(tmp_path)
     layout = {
         "floor": [{"name": "F", "scale": 100.0, "receivers": [], "zones": [], "subzones": []}],
         "robots": {"vacuum.rocky": {"floor": "F", "fit": {"transform": [[1, 0], [0, 1]]}}},
@@ -94,7 +95,7 @@ def test_a_slug_back_in_the_tracked_set_gets_a_fresh_grace(tmp_path, monkeypatch
 
 
 def test_a_robot_thing_is_never_an_orphan(tmp_path, monkeypatch):
-    # The caller unions Bermuda's set with robot_things(); a vacuum lined up
+    # The cycle adds the placeable things to Bermuda's set; a vacuum lined up
     # with a floor is Sextant's own thing and Bermuda will never name it.
     hass = _hass(tmp_path, monkeypatch)
     _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
@@ -135,9 +136,143 @@ def test_nothing_is_swept_while_a_findmy_accessory_is_unheard(tmp_path, monkeypa
 
 def test_a_robot_not_lined_up_yet_keeps_its_settings(tmp_path, monkeypatch):
     hass = _hass(tmp_path, monkeypatch)
+    layout = st.get_layout_for_edit(hass)
+    layout["robots"]["vacuum.rocky"]["fit"] = None
+    run(st.save_layout(hass, layout))
     _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
     assert run(sextant.sweep_untracked_things(hass, {"phone"})) == []
     assert "vacuum_rocky" in sextant._last_seen
+
+
+def _cycle_house(tmp_path, monkeypatch, tracked=("phone",), **robot):
+    """_hass with sensors too, and a cycle to run whose Bermuda tracks `tracked`; `robot` changes the vacuum's settings."""
+    hass = _hass(tmp_path, monkeypatch, _house(tmp_path, ("phone", "old_irk", "vacuum_rocky")))
+    layout = st.get_layout_for_edit(hass)
+    layout["thing_names"]["vacuum_rocky"] = "Rocky"
+    layout["robots"]["vacuum.rocky"].update(robot)
+    run(st.save_layout(hass, layout))
+
+    async def _nothing(*_args, **_kw):
+        return None
+    for clock in ("last_liveness", "last_selftest", "last_history_flush"):
+        monkeypatch.setattr(sextant.update_tracked_entities, clock, time.time(), raising=False)
+    monkeypatch.setattr(sextant, "prune_stale_positions", _nothing)
+    monkeypatch.setattr(sextant, "_update_people", lambda h: None)
+    monkeypatch.setattr(sextant.api_mod, "_failing", set())
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_device_prefixes", lambda h: set(tracked))
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {})
+    monkeypatch.setattr(bermuda_source, "async_get_readings", lambda h, **_kw: {})
+
+    def cycle():
+        with monkeypatch.context() as quiet:
+            quiet.setattr(sextant.asyncio, "sleep", _nothing)
+            assert run(sextant._cycle_once(hass)) is True, "to its end: a cycle that raised answers None"
+    return hass, cycle
+
+
+def _broken(_layout):
+    raise RuntimeError
+
+
+def _kept(hass):
+    """The things that have settings, and those that have sensors."""
+    return set(st.get_layout(hass)["thing_names"]), {ent for ent in ("phone", "old_irk", "vacuum_rocky") if _entries_of(hass, ent)}
+
+
+def test_a_failed_thing_source_prunes_and_sweeps_nothing(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch)
+    old = time.time() - sextant.ORPHAN_GRACE_S - 5
+    hass.data.setdefault(sextant.DOMAIN, {})["orphan_since"] = {"old_irk": old, "vacuum_rocky": old}
+    hass.data["sextant_prune_candidate"] = frozenset({"phone"})   # so the prune would act on that set at once
+    everything = {"phone", "old_irk", "vacuum_rocky"}
+    with monkeypatch.context() as failing:
+        failing.setitem(sextant._engine.hooks["things"], "vacuums", _broken)
+        cycle()
+    assert _kept(hass) == (everything, everything)
+    cycle()
+    assert _kept(hass) == ({"phone", "vacuum_rocky"}, {"phone", "vacuum_rocky"})
+
+
+def test_a_failed_thing_source_moves_no_settings(tmp_path, monkeypatch):
+    # The tracked device "new" was once called what the robot is called now: with the robot
+    # unknown, its settings would read as that old name's, to be carried over.
+    hass, cycle = _cycle_house(tmp_path, monkeypatch, tracked=("phone", "new"))
+    layout = st.get_layout_for_edit(hass)
+    layout["thing_ids"] = {"vacuum_rocky": "irk_1"}
+    run(st.save_layout(hass, layout))
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"new": "irk_1"})
+    with monkeypatch.context() as failing:
+        failing.setitem(sextant._engine.hooks["things"], "vacuums", _broken)
+        cycle()
+    assert st.get_layout(hass)["thing_names"]["vacuum_rocky"] == "Rocky"
+    cycle()
+    assert st.get_layout(hass)["thing_names"]["vacuum_rocky"] == "Rocky"
+
+
+def test_a_source_that_fails_only_before_the_carry_does_not_let_the_sweep_past_it(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch, tracked=("phone", "new_irk"))
+    layout = st.get_layout_for_edit(hass)
+    layout["thing_ids"] = {"old_irk": "irk_1"}
+    run(st.save_layout(hass, layout))
+    _stamp(hass, "old_irk", sextant.ORPHAN_GRACE_S * 10)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"new_irk": "irk_1"})
+    things, asked = sextant._engine.hooks["things"], []
+    works = things["vacuums"]
+
+    def fails_first(layout):
+        asked.append(1)
+        return _broken(layout) if len(asked) == 1 else works(layout)
+    monkeypatch.setitem(things, "vacuums", fails_first)
+    cycle()
+    assert st.get_layout(hass)["thing_owners"]["old_irk"] == "person.alex"
+    cycle()
+    owners = st.get_layout(hass)["thing_owners"]
+    assert owners.get("new_irk") == "person.alex" and "old_irk" not in owners
+
+
+def test_a_robot_not_lined_up_keeps_its_settings_and_gets_no_sensors(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch, fit=None)
+    _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
+    cycle()
+    cycle()   # the prune acts on a set it has seen twice
+    assert _kept(hass) == ({"phone", "old_irk", "vacuum_rocky"}, {"phone"})
+    assert "vacuum_rocky" in sextant._last_seen
+
+
+def test_a_robot_added_while_the_carry_waits_keeps_its_settings(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch)
+    layout = st.get_layout_for_edit(hass)
+    robots = layout.pop("robots")
+    run(st.save_layout(hass, layout))
+    _stamp(hass, "vacuum_rocky", sextant.ORPHAN_GRACE_S * 10)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"phone": "irk_1"})
+
+    async def carry(h, *_args):
+        await st.save_layout(h, {**st.get_layout_for_edit(h), "robots": robots})
+    monkeypatch.setattr(sextant, "carry_renamed_thing_settings", carry)
+    cycle()
+    assert st.get_layout(hass)["robots"] == robots
+    assert "vacuum_rocky" in _kept(hass)[0] and "vacuum_rocky" in sextant._last_seen
+
+
+def test_a_thing_source_that_fails_while_the_carry_waits_sweeps_nothing(tmp_path, monkeypatch):
+    hass, cycle = _cycle_house(tmp_path, monkeypatch)
+    _stamp(hass, "old_irk", sextant.ORPHAN_GRACE_S * 10)
+    monkeypatch.setattr(bermuda_source, "async_get_tracked_unique_ids", lambda h, d=None: {"phone": "irk_1"})
+
+    async def carry(*_args):
+        monkeypatch.setitem(sextant._engine.hooks["things"], "vacuums", _broken)
+    monkeypatch.setattr(sextant, "carry_renamed_thing_settings", carry)
+    cycle()
+    assert _kept(hass)[0] == {"phone", "old_irk", "vacuum_rocky"}
+
+
+def test_a_robot_not_lined_up_does_not_make_bermudas_empty_answer_count(tmp_path, monkeypatch):
+    # As test_an_empty_tracked_set_sweeps_nothing, with the robot the caller adds.
+    hass, cycle = _cycle_house(tmp_path, monkeypatch, tracked=(), fit=None)
+    _stamp(hass, "old_irk", sextant.ORPHAN_GRACE_S * 10)
+    cycle()
+    assert _kept(hass)[0] == {"phone", "old_irk", "vacuum_rocky"}
 
 
 def test_the_learned_range_scale_goes_with_the_ghost(tmp_path, monkeypatch):

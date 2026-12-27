@@ -12,7 +12,7 @@ from pathlib import Path
 
 import sextant
 from homeassistant.core import CoreState
-from sextant import ws
+from sextant import group_vacuums, ws
 from sextant import storage as st
 from sextant.const import ADDON_SERVICES
 
@@ -155,10 +155,10 @@ def test_unloading_stops_the_source_listener_then_cancels_robot_reads(tmp_path, 
         def cancel(self):
             order.append("read cancelled")
 
-    sextant._robot_state["vacuum.x"] = {"task": _Read()}
+    group_vacuums._robot_state["vacuum.x"] = {"task": _Read()}
     try:
         run(sextant.async_unload_entry(hass, entry))
         assert order == ["listener stopped", "read cancelled"]
         assert "sextant_robot_tick_stop" not in hass.data
     finally:
-        sextant._robot_state.pop("vacuum.x", None)
+        group_vacuums._robot_state.pop("vacuum.x", None)

@@ -34,6 +34,7 @@ from . import fingerprint as fingerprint_mod
 from . import truth as truth_mod
 from . import robots as robots_mod
 from . import ecovacs as ecovacs_mod
+from . import group_vacuums
 from .storage import (
     maps_dir,
     LAYOUT_LOCK, TRUTH_LOCK, KPI_LOCK, get_layout, get_layout_for_edit, get_layout_version, load_kpi_baselines, save_kpi_baselines,
@@ -213,7 +214,7 @@ async def ws_layout_get(hass, connection, msg):
     robot_names = {}
     for vac in ((layout or {}).get("robots") or {}) if isinstance(layout, dict) else {}:
         st = hass.states.get(vac)
-        robot_names[core.robot_thing(vac)] = (st.attributes.get("friendly_name") if st else None) or vac
+        robot_names[group_vacuums.robot_thing(vac)] = (st.attributes.get("friendly_name") if st else None) or vac
     names = _safe(lambda: _thing_names(hass, tracked, layout), {})
     names = {**robot_names, **(names if isinstance(names, dict) else {})}
     tracked = set(tracked) | set(robot_names)   # every robot, lined up or not, as the sweep has it
@@ -2231,7 +2232,7 @@ def _default_ecovacs_map_sensor(hass, vac):
 
 def _robot_public(hass, vac, cfg):
     st = hass.states.get(vac)
-    rs = getattr(_core(), "_robot_state", {}).get(vac) or {}
+    rs = group_vacuums._robot_state.get(vac) or {}
     cfg = cfg or {}
     provider = _robot_provider(hass, vac, cfg)
     return {
@@ -2243,7 +2244,7 @@ def _robot_public(hass, vac, cfg):
         # Position reads since Home Assistant started: how often the robot's
         # map fetch fails, which decides whether robot_poll_secs is right.
         "reads": {"ok": rs.get("reads_ok", 0), "failed": rs.get("reads_failed", 0), "last_error": rs.get("last_error")},
-        "thing": _core().robot_thing(vac),
+        "thing": group_vacuums.robot_thing(vac),
         "name": (st.attributes.get("friendly_name") if st else None) or vac,
         "state": st.state if st else None,
         "floor": cfg.get("floor"),
@@ -2319,7 +2320,7 @@ async def _ecovacs_robot_align(hass, vac, floor_name, map_entity, dock_plan=None
         cfg.update({"floor": floor_name, "map_entity": map_entity, "aligned_at": time.time()})
         table[vac] = cfg
         classes = layout.setdefault("thing_classes", {})
-        classes.setdefault(_core().robot_thing(vac), "robot")
+        classes.setdefault(group_vacuums.robot_thing(vac), "robot")
         await save_layout(hass, layout)
     return cfg, None
 
@@ -2381,7 +2382,7 @@ async def _robot_align(hass, vac, floor_name, dock_plan=None, map_entity=None, r
         table[vac] = cfg
         # A robot's thing is a robot vacuum unless the user has said otherwise.
         classes = layout.setdefault("thing_classes", {})
-        classes.setdefault(_core().robot_thing(vac), "robot")
+        classes.setdefault(group_vacuums.robot_thing(vac), "robot")
         await save_layout(hass, layout)
     return cfg, None
 
