@@ -97,3 +97,18 @@ def test_an_empty_name_is_refused(tmp_path, monkeypatch):
     conn = _Conn()
     run(ws.ws_thing_forget(hass, conn, {"id": 1, "type": "sextant/thing/forget", "entity": "  "}))
     assert conn.errors
+
+
+def test_a_thing_gone_quiet_keeps_its_radar_pin_times(tmp_path, monkeypatch):
+    hass = _hass(tmp_path, monkeypatch, tracked_slugs=["tile_live"])
+    told = []
+    monkeypatch.setitem(sextant._engine.hooks["forget"], "test", told.append)
+    monkeypatch.setattr(sextant, "apitricords", [{"ent": "tile_live", "updated": 1.0}])
+    tables = (sextant._radar_still, sextant._radar_last_pin, sextant._auto_pin_declined)
+    for table in tables:
+        monkeypatch.setitem(table, "tile_live", {"since": 1.0})
+    run(sextant.prune_stale_positions(sextant._engine, hass))
+    assert sextant.apitricords == [], "it went quiet"
+    assert told == [] and all("tile_live" in table for table in tables)
+    _forget(hass, "tile_live")
+    assert told == ["tile_live"] and not any("tile_live" in table for table in tables)

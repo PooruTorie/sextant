@@ -2,11 +2,12 @@
 
 For code inside this repository only: a hook may be handed the layout, which holds the Bermuda device ids."""
 import asyncio
+import math
 from collections.abc import Callable, Mapping
 
 from . import api
 
-KINDS = ("things",)
+KINDS = ("things", "adjust_fix", "forget", "floor_moved")
 
 
 def new() -> dict[str, dict[str, Callable]]:
@@ -39,3 +40,51 @@ def things(hooks: dict, layout) -> dict[str, bool] | None:
             api._say_failed(key, function, "source of things")
             failed = True
     return None if failed else found
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def adjusted_fix(hooks: dict, entity: str, floor: str, layout) -> dict | None:
+    """Where a group places a thing instead of its own fix: {"cords": (x, y), "conf", "by": who says so}, or None.
+
+    The first answer wins, in the order attached; one that fails, or answers no usable point, is as if it had none."""
+    for owner, function in hooks["adjust_fix"].items():
+        key = ("adjust_fix", owner)
+        try:
+            answer = function(entity, floor, layout)
+            if answer is not None:
+                x, y = answer["cords"]
+                conf, by = answer["conf"], answer["by"]
+                if not (_number(x) and _number(y) and _number(conf) and isinstance(by, str) and by):
+                    raise TypeError("not a finite point, a confidence and a name")
+                answer = {"cords": (x, y), "conf": conf, "by": by}
+            api._failing.discard(key)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 - as in api.run_after_cycle
+            api._say_failed(key, function, "fix adjuster")
+            continue
+        if answer is not None:
+            return answer
+    return None
+
+
+def _tell(hooks: dict, kind: str, what: str) -> None:
+    """Call every function of a kind, also after one that fails."""
+    for owner, function in hooks[kind].items():
+        key = (kind, owner)
+        try:
+            function(what)
+            api._failing.discard(key)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 - as in api.run_after_cycle
+            api._say_failed(key, function, f"{kind} hook")
+
+
+def forget(hooks: dict, entity: str) -> None:
+    """A thing is forgotten on purpose: its last sighting goes too."""
+    _tell(hooks, "forget", entity)
+
+
+def floor_moved(hooks: dict, floor: str) -> None:
+    """A floor has a new plan frame: what was held in the old one is no use. Called under the frame lock."""
+    _tell(hooks, "floor_moved", floor)

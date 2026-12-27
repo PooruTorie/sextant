@@ -4141,10 +4141,10 @@ async def update_trilateration_and_zone(state, hass, new_global_data, entity):
         _LOGGER.debug("Dropping a non-finite fix for %s on %s", entity, lowest_floor_name)
         tricords = None
     ble_fix = tricords
-    radar_claim = _radar_claim(entity, lowest_floor_name, layout)
-    if radar_claim is not None and tricords is not None:
-        tricords = tuple(radar_claim["cords"])
-        elected["conf"] = max(elected["conf"], ANCHOR_CONF)
+    adjusted = hooks.adjusted_fix(state.hooks, entity, lowest_floor_name, layout)   # asked without a fix too
+    if adjusted is not None and tricords is not None:
+        tricords = adjusted["cords"]
+        elected["conf"] = max(elected["conf"], adjusted["conf"])
 
     if tricords is not None and _frame_epoch.get(lowest_floor_name, 0) != epochs.get(lowest_floor_name, 0):
         tricords = None   # solved in the plan's old frame: the next cycle solves in the new one
@@ -4307,7 +4307,7 @@ async def update_trilateration_and_zone(state, hass, new_global_data, entity):
                 # Both frontends read named fields, so these keys are inert.
                 "raw": [round(float(ble_fix[0]), 2), round(float(ble_fix[1]), 2)],
                 # The mmWave radar this thing was placed by this cycle, or None.
-                "radar": None if radar_claim is None else radar_claim.get("radar_name"),
+                "radar": None if adjusted is None else adjusted["by"],
                 "rms_m": None if elected["rms_m"] is None else round(elected["rms_m"], 3),
                 "conf": round(elected["conf"], 3),
                 # This thing's learned range scale (applied only with range_auto_scale).
@@ -4540,7 +4540,8 @@ def _forget_thing_state(ent, keep_sighting=False):
     _engine.forget(ent)
     tables = [_zone_state, _shut_in, _let_out, _door_out, _held_out, _worn_read, _away_since, _behind_since]
     if not keep_sighting:
-        tables += [_last_seen, _presence_published, _radar_still, _radar_last_pin, _auto_pin_declined, _thing_error_counts]
+        tables += [_last_seen, _presence_published, _thing_error_counts]
+        hooks.forget(_engine.hooks, ent)
     for table in tables:
         table.pop(ent, None)
 
@@ -5386,17 +5387,15 @@ async def _radar_cycle(hass, layout, now=None):
                 _radar_tracker.clear()
                 update_sextant_sensor_state(hass, UNTRACKED_ENTITY_ID, 0, {"rooms": [], "targets": []})
                 _radar_push(hass, [])
-            hass.data["sextant_radar_rooms"] = radars_mod.presence_rooms(
-                {}, sensors, _room_presence_on, now, _room_holds(layout), _tuning(layout, "mmwave_hold_s"))
-            _publish_rooms(hass)
+            radar_rooms(hass, radars_mod.presence_rooms(
+                {}, sensors, _room_presence_on, now, _room_holds(layout), _tuning(layout, "mmwave_hold_s")))
             return True
         _room_presence_on.clear()
         if _radar_frame["targets"] or _radar_tracker.tracks or hass.data.get("sextant_radar_rooms"):
             _radar_frame = {"t": now, "targets": [], "claims": {}}
             _radar_tracker.clear()
             update_sextant_sensor_state(hass, UNTRACKED_ENTITY_ID, 0, {"rooms": [], "targets": []})
-            hass.data["sextant_radar_rooms"] = {}
-            _publish_rooms(hass)
+            radar_rooms(hass, {})
             _radar_push(hass, [])
         return False
     specs = _radar_specs(hass, now)
@@ -5472,8 +5471,7 @@ async def _radar_cycle(hass, layout, now=None):
                 seen["unknown"] += not t["thing"] and t["id"] not in pets   # no phone, watch, pet tag or robot accounts for it
                 seen["pets"] += t["id"] in pets
         by_room = radars_mod.presence_rooms(by_room, _presence_sensors(hass, layout), _room_presence_on, now, holds, _radar_tracker.hold_s)
-    hass.data["sextant_radar_rooms"] = by_room
-    _publish_rooms(hass)       # every reading: a hold or "extended" runs out with nothing else changing
+    radar_rooms(hass, by_room)       # every reading: a hold or "extended" runs out with nothing else changing
     _radar_push(hass, tracks)
     if _tuning(layout, "mmwave_auto_pins"):
         await _radar_auto_pins(hass, layout, tracks, rows, now, seen_by)
@@ -5566,6 +5564,30 @@ async def _add_auto_pin(hass, ent, target, scale, now, frame=None):
     _LOGGER.info("mmWave pin for %s on %s at (%.0f, %.0f) from %s", ent, target["floor"], x, y,
                  ", ".join(_radar_names(target)))
     return True
+
+
+def _radar_adjust_fix(entity, floor, layout):
+    """The hook: a thing that claimed a target is placed on it."""
+    claim = _radar_claim(entity, floor, layout)
+    return None if claim is None else {"cords": claim["cords"], "conf": ANCHOR_CONF, "by": claim.get("radar_name")}
+
+
+def _radar_forget(entity):
+    for table in (_radar_still, _radar_last_pin, _auto_pin_declined):
+        table.pop(entity, None)
+
+
+def _radar_floor_moved(floor):
+    """Nothing held in the floor's old frame (a track, a claim) is used again."""
+    on = lambda v: (v.get("floor") if isinstance(v, dict) else getattr(v, "floor", None)) == floor  # noqa: E731
+    _radar_frame["claims"] = {e: v for e, v in (_radar_frame.get("claims") or {}).items() if not on(v)}
+    _radar_frame["targets"] = [v for v in _radar_frame.get("targets") or [] if not on(v)]
+    _radar_tracker.tracks = [v for v in _radar_tracker.tracks if not on(v)]
+
+
+hooks.add(_engine.hooks, "adjust_fix", "radar", _radar_adjust_fix)
+hooks.add(_engine.hooks, "forget", "radar", _radar_forget)
+hooks.add(_engine.hooks, "floor_moved", "radar", _radar_floor_moved)
 
 
 async def place_thing(hass, layout, thing, floor, xy, at, *, estimator, rms_m, extra: dict, location: dict) -> None:
@@ -7371,6 +7393,12 @@ def _carry_since(sensor, m, grace, now, extended_s):
 
 
 _rooms_from = 0.0     # when the rooms first published this run
+
+
+def radar_rooms(hass, rooms: dict) -> None:
+    """Take a group's say on which rooms are occupied, {(floor, room): {"count", "held", ...}}, and publish it at once."""
+    hass.data["sextant_radar_rooms"] = rooms
+    _publish_rooms(hass)
 
 
 def _publish_rooms(hass):
@@ -10125,10 +10153,7 @@ def _register_calibration_services(hass) -> None:
             for st in _zone_state.values():
                 if isinstance(st, dict) and st.get("floor") == name:
                     st.pop("dot", None), st.pop("with_watch", None)   # metres in the old frame
-            on = lambda v, name=name: (v.get("floor") if isinstance(v, dict) else getattr(v, "floor", None)) == name  # noqa: E731
-            _radar_frame["claims"] = {e: v for e, v in (_radar_frame.get("claims") or {}).items() if not on(v)}
-            _radar_frame["targets"] = [v for v in _radar_frame.get("targets") or [] if not on(v)]
-            _radar_tracker.tracks = [v for v in _radar_tracker.tracks if not on(v)]
+            hooks.floor_moved(_engine.hooks, name)
             for row in apitricords:
                 if isinstance(row, dict) and row.get("floor") == name:
                     for key in ("cords", "raw"):

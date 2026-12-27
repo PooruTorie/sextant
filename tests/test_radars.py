@@ -134,6 +134,44 @@ def test_a_thing_near_a_target_claims_it_and_is_placed_on_it(tmp_path):
     assert sextant._radar_claim("phone", "Office Floor", layout) is None, "fusion off"
 
 
+def _solved(monkeypatch, claimed, conf=0.5, fix=True):
+    """One positioning cycle of a phone between four proxies, its solve this sure (without a fix: no usable one), and claimed a target or not:
+    (its row or None, what the election log was given)."""
+    hass = make_hass()
+    corners = ((0, 0), (600, 0), (0, 800), (600, 800))
+    data = {"floor": [{"name": "F", "scale": 100.0, "zones": [], "subzones": [], "receivers": [
+        {"entity_id": f"r{i}", "distance": 5.0, "cords": {"x": x, "y": y, "r": 500.0}} for i, (x, y) in enumerate(corners)]}],
+        "tuning": {"election_log_hours": 1.0}}
+    logged, solve = [], sextant._solve_floor_jobs
+    monkeypatch.setattr(sextant.election_log, "get", lambda hass: types.SimpleNamespace(add=lambda row, stamp: logged.append(row)))
+    monkeypatch.setattr(sextant, "_solve_floor_jobs", lambda jobs: [
+        (out[0] if fix else (float("nan"), float("nan")), conf, *out[2:]) for out in solve(jobs)])
+    monkeypatch.setattr(sextant, "apitricords", [])
+    claims = {"phone": {"floor": "F", "cords": [100.0, 200.0], "radar_name": "Hall radar"}} if claimed else {}
+    monkeypatch.setattr(sextant, "_radar_frame", {"t": time.time(), "targets": [], "claims": claims})
+    monkeypatch.setattr(sextant, "_engine", sextant.EngineState())
+    sextant.hooks.add(sextant._engine.hooks, "adjust_fix", "radar", sextant._radar_adjust_fix)
+    run(sextant.update_trilateration_and_zone(sextant._engine, hass, [{"entity": "phone", "data": data}], "phone"))
+    return next(iter(sextant.apitricords), None), logged
+
+
+def test_a_claimed_thing_is_placed_on_its_track(monkeypatch):
+    own, _logged = _solved(monkeypatch, False)
+    assert own["radar"] is None and own["conf"] == 0.5 and own["cords"] == pytest.approx([300.0, 400.0], abs=5.0)
+    row, [line] = _solved(monkeypatch, True)
+    assert row["cords"] == [100.0, 200.0] and row["raw"] == own["raw"], "the Bluetooth fix stays as raw"
+    assert row["conf"] == sextant.ANCHOR_CONF and line["conf"] == sextant.ANCHOR_CONF
+    assert row["radar"] == line["radar"] == "Hall radar"
+    assert _solved(monkeypatch, True, conf=0.97)[0]["conf"] == 0.97, "never lowered"
+
+
+def test_the_claim_is_asked_for_on_a_cycle_without_a_fix(monkeypatch):
+    asked, claim = [], sextant._radar_adjust_fix
+    monkeypatch.setattr(sextant, "_radar_adjust_fix", lambda entity, floor, layout: asked.append((entity, floor)) or claim(entity, floor, layout))
+    assert _solved(monkeypatch, True, fix=False) == (None, [])
+    assert asked == [("phone", "F")]
+
+
 def test_a_target_nobody_claims_is_counted_as_untracked(tmp_path):
     hass, _ = _hass(tmp_path)
     sextant.apitricords = [_thing("watch", (900, 200))]           # 7 m away: no claim

@@ -486,7 +486,9 @@ ENTRY_POINTS = {"_cycle_once", "_radar_once", "_start_engine", "async_unload_ent
                 "_update_people", "drop_thing", "sweep_untracked_things",
                 "_elect_zone"}   # until the room election moves and it takes a state of its own
 # The same for code that runs at import: only the groups attaching their hooks.
-AT_IMPORT = ["group_vacuums.attach(_engine.hooks)"]
+AT_IMPORT = ["group_vacuums.attach(_engine.hooks)", "hooks.add(_engine.hooks, 'adjust_fix', 'radar', _radar_adjust_fix)",
+             "hooks.add(_engine.hooks, 'forget', 'radar', _radar_forget)",
+             "hooks.add(_engine.hooks, 'floor_moved', 'radar', _radar_floor_moved)"]
 
 
 def _source(module):
@@ -556,13 +558,13 @@ def test_clear_keeps_the_hooks():
     hooks.add(engine.hooks, "things", "a", dict)
     engine.last_floor["x"] = "F"
     engine.clear()
-    assert engine.hooks == {"things": {"a": dict}} and engine.last_floor == {}
+    assert engine.hooks == {**hooks.new(), "things": {"a": dict}} and engine.last_floor == {}
 
 
 def test_two_engines_share_no_hooks():
     a, b = engine_state.EngineState(), engine_state.EngineState()
     hooks.add(a.hooks, "things", "a", dict)
-    assert b.hooks == hooks.new() == {"things": {}}
+    assert b.hooks == hooks.new() == {"things": {}, "adjust_fix": {}, "forget": {}, "floor_moved": {}}
 
 
 class _Poisoned:
