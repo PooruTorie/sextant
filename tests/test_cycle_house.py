@@ -93,3 +93,17 @@ def test_a_fresh_install_without_a_floor_plan_runs_its_cycles(tmp_path, monkeypa
         assert not await sextant._cycle_once(hass)
     asyncio.run(live())
     assert [r.getMessage() for r in caplog.records if r.levelname in ("WARNING", "ERROR")] == []
+
+
+def test_a_floor_plan_that_cannot_be_read_costs_nobody_their_sensors(tmp_path, monkeypatch):
+    """It reads as no plan at all, so as nobody owning anything."""
+    pruned = []
+
+    async def live():
+        hass, _bermuda, _asked = await house.open_house(tmp_path, monkeypatch)
+        hass._store_backing.pop(house.storage.STORAGE_KEY_LAYOUT)
+        await house.start(hass)
+        monkeypatch.setattr(house.sensor, "prune_person_sensors", lambda hass, people: pruned.append(people))
+        await sextant._cycle_once(hass)
+    asyncio.run(live())
+    assert pruned == []

@@ -466,17 +466,24 @@ test("an add-on arriving in Edit leaves unsaved edits, the selection, undo and t
 
 test("Leave on a floor switch throws the unsaved draft away; a save on its way keeps it", async () => {
   const stored = { floor: [{ name: "F", zones: [] }, { name: "G", zones: [] }] };
-  const leaving = async (busy) => {
+  const leaving = async (saving) => {
     const el = editor({ name: "F", zones: [] });
     el.data = { layout: stored };
     el._draft = { floor: [{ name: "F", zones: [{ zone_id: "new" }] }, { name: "G", zones: [] }] };
-    Object.assign(el, { _dirty: true, _busy: busy, _markPins() {}, _refreshAlignment() {} });
-    assert.equal(await el.confirmLeave("Switch to G"), true);
+    Object.assign(el, { _dirty: true, _saving: saving?.(el), _autosave: true, _editedAt: -1e9, _markPins() {}, _refreshAlignment() {} });
+    let saves = 0;
+    el._saveNow = async () => { saves++; };
+    const answer = el.confirmLeave("Switch to G");
+    el._autosaveTick();
+    assert.equal(saves, 0, "auto-save waits for the answer");
+    assert.equal(await answer, true);
     return el;
   };
-  const el = await leaving(false);
+  const el = await leaving();
   assert.equal(asked.length, 1);
   assert.equal(el.unsaved, false);
   assert.equal(JSON.stringify(el._draft), JSON.stringify(stored));
-  assert.equal((await leaving(true))._draft.floor[0].zones.length, 1);
+  const later = (dirty) => async (el) => { await new Promise((r) => setTimeout(r)); el._dirty = dirty; };
+  assert.equal((await leaving(later(false)))._draft.floor[0].zones.length, 1, "saved: the draft is the stored plan");
+  assert.equal((await leaving(later(true)))._draft.floor[0].zones.length, 0, "the save failed: thrown away after all");
 });

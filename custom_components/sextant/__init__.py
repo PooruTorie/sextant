@@ -7457,6 +7457,8 @@ def _exit_door_reads(entity_id, state):
 def _update_person_sensors(state, hass):
     """Each owner's location from the thing that speaks for them (persons.py)."""
     layout = get_layout(hass)
+    if not isinstance(layout, dict):
+        return   # no plan, or one that could not be read: nobody loses their sensors for that
     by_person = persons_mod.owners(layout)
     from . import sensor as sensor_mod  # noqa: PLC0415 - the platform imports this module
 
