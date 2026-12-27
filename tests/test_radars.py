@@ -1,4 +1,4 @@
-"""mmWave radars on the plan (radars.py, and the runtime in __init__).
+"""mmWave radars on the plan (radars.py, and the runtime in group_radar.py).
 
 The geometry and pairing are pure and tested directly; the cycle runs against
 a stub Home Assistant (states, and the radar specs primed in the cache so no
@@ -12,7 +12,7 @@ import types
 import pytest
 
 import sextant
-from sextant import radars
+from sextant import group_radar, radars
 from sextant import storage as st
 from sextant import ws
 from conftest import make_hass
@@ -103,11 +103,11 @@ def _hass(tmp_path, target_xy_in=(0.0, 39.37), active="on", speed_mph=0.0):
     states = {"sensor.t1x": state(target_xy_in[0], "in"), "sensor.t1y": state(target_xy_in[1], "in"),
               "sensor.t1s": state(speed_mph, "mph"), "binary_sensor.t1a": state(active)}
     hass.states = types.SimpleNamespace(get=states.get)
-    sextant._radar_specs_cache.update(at=time.time(), specs={"dev1": {**SPEC, "range_entity": None, "name": "Office Presence"}})
-    sextant._radar_frame.update(t=0.0, targets=[], claims={})
-    sextant._radar_tracker = radars.Tracker()
-    sextant._radar_pushed = None
-    sextant._radar_still.clear(); sextant._radar_last_pin.clear()
+    group_radar._radar_specs_cache.update(at=time.time(), specs={"dev1": {**SPEC, "range_entity": None, "name": "Office Presence"}})
+    group_radar._radar_frame.update(t=0.0, targets=[], claims={})
+    group_radar._radar_tracker = radars.Tracker()
+    group_radar._radar_pushed = None
+    group_radar._radar_still.clear(); group_radar._radar_last_pin.clear()
     sextant._set_truth_marks([])   # as at a start with no pins
     sextant.apitricords = []
     return hass, states
@@ -123,15 +123,53 @@ def _thing(ent, raw, speed=0.0, robot=None, at=None):
 def test_a_thing_near_a_target_claims_it_and_is_placed_on_it(tmp_path):
     hass, _ = _hass(tmp_path)                     # target 1 m ahead of the radar: (500, 800)
     sextant.apitricords = [_thing("phone", (560, 830)), _thing("watch", (900, 200))]
-    run(sextant._radar_cycle(hass, st.get_layout(hass)))
-    frame = sextant._radar_frame
+    run(group_radar._radar_cycle(hass, st.get_layout(hass)))
+    frame = group_radar._radar_frame
     assert frame["targets"][0]["cords"] == [500.0, 800.0] and frame["targets"][0]["thing"] == "phone"
-    claim = sextant._radar_claim("phone", "Office Floor", st.get_layout(hass))
+    claim = group_radar._radar_claim("phone", "Office Floor", st.get_layout(hass))
     assert claim["cords"] == [500.0, 800.0]
-    assert sextant._radar_claim("watch", "Office Floor", st.get_layout(hass)) is None
-    assert sextant._radar_claim("phone", "Another Floor", st.get_layout(hass)) is None
+    assert group_radar._radar_claim("watch", "Office Floor", st.get_layout(hass)) is None
+    assert group_radar._radar_claim("phone", "Another Floor", st.get_layout(hass)) is None
     layout = st.get_layout(hass); layout["tuning"]["mmwave_fusion"] = False
-    assert sextant._radar_claim("phone", "Office Floor", layout) is None, "fusion off"
+    assert group_radar._radar_claim("phone", "Office Floor", layout) is None, "fusion off"
+
+
+def _solved(monkeypatch, claimed, conf=0.5, fix=True):
+    """One positioning cycle of a phone between four proxies, its solve this sure (without a fix: no usable one), and claimed a target or not:
+    (its row or None, what the election log was given)."""
+    hass = make_hass()
+    corners = ((0, 0), (600, 0), (0, 800), (600, 800))
+    data = {"floor": [{"name": "F", "scale": 100.0, "zones": [], "subzones": [], "receivers": [
+        {"entity_id": f"r{i}", "distance": 5.0, "cords": {"x": x, "y": y, "r": 500.0}} for i, (x, y) in enumerate(corners)]}],
+        "tuning": {"election_log_hours": 1.0}}
+    logged, solve = [], sextant._solve_floor_jobs
+    monkeypatch.setattr(sextant.election_log, "get", lambda hass: types.SimpleNamespace(add=lambda row, stamp: logged.append(row)))
+    monkeypatch.setattr(sextant, "_solve_floor_jobs", lambda jobs: [
+        (out[0] if fix else (float("nan"), float("nan")), conf, *out[2:]) for out in solve(jobs)])
+    monkeypatch.setattr(sextant, "apitricords", [])
+    claims = {"phone": {"floor": "F", "cords": [100.0, 200.0], "radar_name": "Hall radar"}} if claimed else {}
+    monkeypatch.setattr(group_radar, "_radar_frame", {"t": time.time(), "targets": [], "claims": claims})
+    monkeypatch.setattr(sextant, "_engine", sextant.EngineState())
+    group_radar.attach(sextant._engine.hooks)
+    run(sextant.update_trilateration_and_zone(sextant._engine, hass, [{"entity": "phone", "data": data}], "phone"))
+    return next(iter(sextant.apitricords), None), logged
+
+
+def test_a_claimed_thing_is_placed_on_its_track(monkeypatch):
+    own, _logged = _solved(monkeypatch, False)
+    assert own["radar"] is None and own["conf"] == 0.5 and own["cords"] == pytest.approx([300.0, 400.0], abs=5.0)
+    row, [line] = _solved(monkeypatch, True)
+    assert row["cords"] == [100.0, 200.0] and row["raw"] == own["raw"], "the Bluetooth fix stays as raw"
+    assert row["conf"] == sextant.ANCHOR_CONF and line["conf"] == sextant.ANCHOR_CONF
+    assert row["radar"] == line["radar"] == "Hall radar"
+    assert _solved(monkeypatch, True, conf=0.97)[0]["conf"] == 0.97, "never lowered"
+
+
+def test_the_claim_is_asked_for_on_a_cycle_without_a_fix(monkeypatch):
+    asked, claim = [], group_radar._radar_adjust_fix
+    monkeypatch.setattr(group_radar, "_radar_adjust_fix", lambda entity, floor, layout: asked.append((entity, floor)) or claim(entity, floor, layout))
+    assert _solved(monkeypatch, True, fix=False) == (None, [])
+    assert asked == [("phone", "F")]
 
 
 def test_a_target_nobody_claims_is_counted_as_untracked(tmp_path):
@@ -141,10 +179,10 @@ def test_a_target_nobody_claims_is_counted_as_untracked(tmp_path):
     orig = sextant.update_sextant_sensor_state
     sextant.update_sextant_sensor_state = lambda h, e, s, a=None: written.__setitem__(e, (s, a))
     try:
-        run(sextant._radar_cycle(hass, st.get_layout(hass)))
+        run(group_radar._radar_cycle(hass, st.get_layout(hass)))
     finally:
         sextant.update_sextant_sensor_state = orig
-    count, attrs = written[sextant.UNTRACKED_ENTITY_ID]
+    count, attrs = written[group_radar.UNTRACKED_ENTITY_ID]
     assert count == 1 and attrs["rooms"] == ["Office"] and attrs["targets"][0]["radar"] == "Office Presence"
 
 
@@ -165,17 +203,17 @@ def test_a_room_counts_the_targets_no_thing_claims_as_unknown(tmp_path):
 def test_a_robot_claims_its_target_but_is_not_moved_by_it(tmp_path):
     hass, _ = _hass(tmp_path)
     sextant.apitricords = [_thing("vacuum_rocky", (500, 810), robot="vacuum.rocky")]
-    run(sextant._radar_cycle(hass, st.get_layout(hass)))
-    assert sextant._radar_frame["targets"][0]["thing"] == "vacuum_rocky", "not an untracked person"
-    assert sextant._radar_claim("vacuum_rocky", "Office Floor", st.get_layout(hass)) is None
+    run(group_radar._radar_cycle(hass, st.get_layout(hass)))
+    assert group_radar._radar_frame["targets"][0]["thing"] == "vacuum_rocky", "not an untracked person"
+    assert group_radar._radar_claim("vacuum_rocky", "Office Floor", st.get_layout(hass)) is None
 
 
 def _cycle(hass, layout, at):
     """One cycle at time ``at``, the phone having been heard in it (as it is
     every real cycle)."""
     sextant.apitricords = [_thing("phone", (520, 810), at=at)]
-    sextant._radar_specs_cache["at"] = at      # the stub has no registry to refresh the radar list from
-    run(sextant._radar_cycle(hass, layout, now=at))
+    group_radar._radar_specs_cache["at"] = at      # the stub has no registry to refresh the radar list from
+    run(group_radar._radar_cycle(hass, layout, now=at))
 
 
 def test_one_still_target_and_one_still_thing_become_a_pin_once(tmp_path, monkeypatch):
@@ -208,14 +246,14 @@ def _declined_pin(tmp_path, monkeypatch):
     _cycle(hass, layout, t0)
     _cycle(hass, layout, t0 + 61)
     assert len(run(st.load_truth(hass))["marks"]) == 1
-    sextant._radar_last_pin.clear()
+    group_radar._radar_last_pin.clear()
     loads = []
 
     async def load(hass, strict=False):
         loads.append(1)
         return await st.load_truth(hass, strict)
 
-    monkeypatch.setattr(sextant, "load_truth", load)
+    monkeypatch.setattr(group_radar, "load_truth", load)
     return hass, layout, t0 + 61, loads
 
 
@@ -263,8 +301,8 @@ def test_a_pin_deleted_while_a_radar_tick_arrives_does_not_cost_that_tick_its_pi
         delete = asyncio.create_task(ws.ws_truth_delete(hass, _CONN, {"id": 1, "type": "sextant/truth/delete", "mark_id": old["id"]}))
         await saving.wait()
         sextant.apitricords = [_thing("phone", (520, 810), at=t + 4)]
-        sextant._radar_specs_cache["at"] = t + 4
-        tick = asyncio.create_task(sextant._radar_cycle(hass, layout, now=t + 4))   # the only one before the person gets up
+        group_radar._radar_specs_cache["at"] = t + 4
+        tick = asyncio.create_task(group_radar._radar_cycle(hass, layout, now=t + 4))   # the only one before the person gets up
         for _ in range(5):
             await asyncio.sleep(0)
         go_on.set()
@@ -281,11 +319,11 @@ def test_a_declined_auto_pin_is_taken_once_the_person_sits_elsewhere(tmp_path, m
     _cycle(hass, layout, t + 4)
     hass.states.get("sensor.t1y").state = str(39.37 * 3)               # 3 m ahead of the radar now: 2 m from the pin
     sextant.apitricords = [_thing("phone", (520, 610), at=t + 8)]
-    sextant._radar_specs_cache["at"] = t + 8
-    run(sextant._radar_cycle(hass, layout, now=t + 8))                 # starts the still clock again
+    group_radar._radar_specs_cache["at"] = t + 8
+    run(group_radar._radar_cycle(hass, layout, now=t + 8))                 # starts the still clock again
     sextant.apitricords = [_thing("phone", (520, 610), at=t + 70)]
-    sextant._radar_specs_cache["at"] = t + 70
-    run(sextant._radar_cycle(hass, layout, now=t + 70))
+    group_radar._radar_specs_cache["at"] = t + 70
+    run(group_radar._radar_cycle(hass, layout, now=t + 70))
     marks = run(st.load_truth(hass))["marks"]
     assert len(marks) == 2 and (marks[1]["x"], marks[1]["y"]) == (500.0, 600.0)
 
@@ -333,16 +371,16 @@ def _untracked(hass):
     orig = sextant.update_sextant_sensor_state
     sextant.update_sextant_sensor_state = lambda h, e, s, a=None: written.__setitem__(e, (s, a))
     try:
-        run(sextant._radar_cycle(hass, st.get_layout(hass)))
+        run(group_radar._radar_cycle(hass, st.get_layout(hass)))
     finally:
         sextant.update_sextant_sensor_state = orig
-    return written[sextant.UNTRACKED_ENTITY_ID][0]
+    return written[group_radar.UNTRACKED_ENTITY_ID][0]
 
 
 def test_a_target_through_the_wall_is_not_counted(tmp_path):
     hass = _two_rooms(tmp_path)
     assert _untracked(hass) == 0, "the radar is in the Hall; the target is in the Office"
-    assert sextant._radar_frame["targets"] == []
+    assert group_radar._radar_frame["targets"] == []
 
 
 def test_a_target_in_its_own_room_is_counted(tmp_path):
@@ -361,9 +399,9 @@ def test_a_sensor_on_the_wall_belongs_to_the_room_beside_it(tmp_path):
     layout = st.get_layout(hass)
     fl = layout["floor"][0]
     radar = {**fl["radars"][0], "cords": {"x": 500.0, "y": 1030.0}}  # 0.3 m outside the Hall's bottom wall
-    assert sextant._radar_room(hass, layout, fl, radar)[0] == "Hall"
+    assert group_radar._radar_room(hass, layout, fl, radar)[0] == "Hall"
     far = {**radar, "cords": {"x": 500.0, "y": 1100.0}}              # 1 m out: no room
-    assert sextant._radar_room(hass, layout, fl, far) == (None, None)
+    assert group_radar._radar_room(hass, layout, fl, far) == (None, None)
 
 
 def test_an_object_on_the_desk_does_not_claim_the_person_at_it(tmp_path):
@@ -372,14 +410,14 @@ def test_an_object_on_the_desk_does_not_claim_the_person_at_it(tmp_path):
     layout["thing_classes"] = {"airpods_case": "headphones", "tile": "tag", "phone": "phone"}
     run(st.save_layout(hass, layout))
     sextant.apitricords = [_thing("airpods_case", (505, 805)), _thing("tile", (495, 810)), _thing("phone", (560, 880))]
-    run(sextant._radar_cycle(hass, st.get_layout(hass)))
-    assert sextant._radar_frame["targets"][0]["thing"] == "phone", "the phone, not the nearer case or tag"
+    run(group_radar._radar_cycle(hass, st.get_layout(hass)))
+    assert group_radar._radar_frame["targets"][0]["thing"] == "phone", "the phone, not the nearer case or tag"
     sextant.apitricords = [_thing("airpods_case", (505, 805))]
-    run(sextant._radar_cycle(hass, st.get_layout(hass)))
-    assert sextant._radar_frame["targets"][0]["thing"] is None, "a case alone leaves the person untracked"
+    run(group_radar._radar_cycle(hass, st.get_layout(hass)))
+    assert group_radar._radar_frame["targets"][0]["thing"] is None, "a case alone leaves the person untracked"
     sextant.apitricords = [_thing("unclassed", (505, 805))]
-    run(sextant._radar_cycle(hass, st.get_layout(hass)))
-    assert sextant._radar_frame["targets"][0]["thing"] == "unclassed", "no class: usually a phone nobody classed"
+    run(group_radar._radar_cycle(hass, st.get_layout(hass)))
+    assert group_radar._radar_frame["targets"][0]["thing"] == "unclassed", "no class: usually a phone nobody classed"
 
 
 # --- 3D radars and the ceiling -----------------------------------------------------
@@ -466,7 +504,7 @@ def _two_radars(tmp_path, second=None):
     states.update({"sensor.u1x": state(3.2, "m"), "sensor.u1y": state(4.0, "m")})     # (500, 820)
     if second:
         states.update({"sensor.u2x": state(second[0], "m"), "sensor.u2y": state(second[1], "m")})
-    sextant._radar_specs_cache["specs"]["dev2"] = SPEC2
+    group_radar._radar_specs_cache["specs"]["dev2"] = SPEC2
     return hass, states
 
 
@@ -476,27 +514,49 @@ def _written(hass, at=None):
     sextant.update_sextant_sensor_state = lambda h, e, s, a=None: written.__setitem__(e, (s, a))
     try:
         if at is not None:
-            sextant._radar_specs_cache["at"] = at
-        run(sextant._radar_cycle(hass, st.get_layout(hass), now=at))
+            group_radar._radar_specs_cache["at"] = at
+        run(group_radar._radar_cycle(hass, st.get_layout(hass), now=at))
     finally:
         sextant.update_sextant_sensor_state = orig
     return written
 
 
+def test_the_cards_get_the_last_readings_tracks_while_they_are_fresh(tmp_path, monkeypatch):
+    hass, _ = _hass(tmp_path)
+    monkeypatch.setattr(sextant.time, "time", lambda: 1000.0)
+    track = {"id": 1, "floor": "Office Floor"}
+    group_radar._radar_frame.update(t=1000.0 - group_radar.RADAR_FRESH_S, targets=[track])
+    assert sextant._push_payload(hass)["radar_targets"] == [track]
+    group_radar._radar_frame["t"] -= 0.1
+    assert sextant._push_payload(hass)["radar_targets"] == []
+
+
+def test_the_edit_page_gets_the_radars_and_one_radars_targets(tmp_path):
+    hass, _ = _hass(tmp_path)
+    group_radar._radar_specs_cache["specs"]["dev1"]["angle_entity"] = None
+    got = []
+    conn = types.SimpleNamespace(send_result=lambda _id, result: got.append(result))
+    run(ws.ws_radar_devices(hass, conn, {"id": 1}))
+    run(ws.ws_radar_targets(hass, conn, {"id": 2, "device_id": "dev1", "floor": "Office Floor", "x": 500.0, "y": 900.0, "heading": 0.0, "flip": False}))
+    (device,), shown = got[0]["devices"], got[1]
+    assert (device["device_id"], device["name"], device["fov_deg"]) == ("dev1", "Office Presence", radars.FOV_DEG)
+    assert shown["room"] == "Office" and [t["cords"] for t in shown["targets"]] == [[500.0, 800.0]]
+
+
 def test_one_person_seen_by_two_radars_counts_once(tmp_path):
     hass, _ = _two_radars(tmp_path)
     sextant.apitricords = [_thing("watch", (900, 200))]
-    count, attrs = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
+    count, attrs = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
     assert count == 1 and attrs["targets"][0]["radar"] == "Office Presence, Corner Presence"
-    [t] = sextant._radar_frame["targets"]
+    [t] = group_radar._radar_frame["targets"]
     assert t["cords"] == [500.0, 810.0] and t["radars"] == ["r1", "r2"], "at the mean of the two"
 
 
 def test_a_person_seen_by_two_radars_is_claimed_once(tmp_path):
     hass, _ = _two_radars(tmp_path)
     sextant.apitricords = [_thing("phone", (520, 815))]
-    count, _attrs = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
-    assert count == 0 and sextant._radar_frame["targets"][0]["thing"] == "phone"
+    count, _attrs = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
+    assert count == 0 and group_radar._radar_frame["targets"][0]["thing"] == "phone"
 
 
 def test_two_overlapping_radars_still_take_a_pin(tmp_path, monkeypatch):
@@ -539,7 +599,7 @@ def test_no_pin_when_the_sensor_also_sees_someone_through_the_wall(tmp_path, mon
     t0 = time.time()
     for dt in (0, 61):
         _cycle(hass, st.get_layout(hass), t0 + dt)
-    assert [t["cords"] for t in sextant._radar_frame["targets"]] == [[500.0, 800.0]], "the one through the wall isn't counted"
+    assert [t["cords"] for t in group_radar._radar_frame["targets"]] == [[500.0, 800.0]], "the one through the wall isn't counted"
     assert run(st.load_truth(hass)).get("marks", []) == [], "but the sensor saw two people: no pin"
 
 
@@ -568,22 +628,22 @@ def test_adjacent_rooms_two_people_two_targets_one_untracked(tmp_path):
     fl["radars"][0]["room"] = "Office"
     fl["radars"].append({"radar_id": "r2", "device_id": "dev2", "cords": {"x": 500.0, "y": 100.0}, "heading": 180.0, "room": "Den"})
     run(st.save_layout(hass, layout))
-    sextant._radar_specs_cache["specs"]["dev2"] = SPEC2
+    group_radar._radar_specs_cache["specs"]["dev2"] = SPEC2
     # Office sensor at (500, 900) sees someone 3.65 m ahead: (500, 535). Den sensor at (500, 100) facing down sees someone 3.65 m ahead: (500, 465).
     states.update({"sensor.t1x": state(0, "in"), "sensor.t1y": state(3.65 / 0.0254, "in"),
                    "sensor.u1x": state(0.0, "m"), "sensor.u1y": state(3.65, "m")})
     sextant.apitricords = [_thing("phone", (500, 540))]
-    count, _attrs = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
-    assert len(sextant._radar_frame["targets"]) == 2 and count == 1
+    count, _attrs = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
+    assert len(group_radar._radar_frame["targets"]) == 2 and count == 1
 
 
 @pytest.mark.parametrize("merged", [False, True])
 def test_unnamed_radars_publish_counts_and_take_auto_pins(tmp_path, monkeypatch, merged):
     hass, _ = _two_radars(tmp_path) if merged else _hass(tmp_path)
-    specs = sextant._radar_specs_cache["specs"]
+    specs = group_radar._radar_specs_cache["specs"]
     specs["dev1"] = {**specs["dev1"], "name": None}
     expected = "dev1, Corner Presence" if merged else "dev1"
-    count, attrs = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
+    count, attrs = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
     assert count == 1 and attrs["targets"][0]["radar"] == expected
     monkeypatch.setattr(sextant._truth_buffer, "samples", lambda ent, since=None, floor=None: [{"t": 0, "floors": {}}] * 5)
     t0 = time.time()
@@ -598,10 +658,10 @@ def test_radar_discovery_names_an_unnamed_device_by_id(tmp_path, monkeypatch):
     hass = make_hass(tmp_path)
     entries = [types.SimpleNamespace(device_id="dev1", disabled_by=None, entity_id=e)
                for e in ("sensor.test_target_1_x", "sensor.test_target_1_y")]
-    monkeypatch.setattr(sextant.er, "async_get", lambda h: types.SimpleNamespace(entities=dict(enumerate(entries))))
+    monkeypatch.setattr(group_radar.er, "async_get", lambda h: types.SimpleNamespace(entities=dict(enumerate(entries))))
     device = types.SimpleNamespace(name_by_user=None, name=None, model=None, area_id=None)
-    monkeypatch.setattr(sextant.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
-    specs = sextant._radar_specs(hass, now=sextant._radar_specs_cache["at"] + sextant.RADAR_SPECS_TTL_S + 1)
+    monkeypatch.setattr(group_radar.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
+    specs = group_radar._radar_specs(hass, now=group_radar._radar_specs_cache["at"] + group_radar.RADAR_SPECS_TTL_S + 1)
     assert specs["dev1"]["name"] == "dev1"
     assert specs["dev1"]["macs"] == []
 
@@ -610,11 +670,11 @@ def test_radar_discovery_lists_every_mac_for_the_find_box(tmp_path, monkeypatch)
     hass = make_hass(tmp_path)
     entries = [types.SimpleNamespace(device_id="dev1", disabled_by=None, entity_id=e)
                for e in ("sensor.test_target_1_x", "sensor.test_target_1_y")]
-    monkeypatch.setattr(sextant.er, "async_get", lambda h: types.SimpleNamespace(entities=dict(enumerate(entries))))
+    monkeypatch.setattr(group_radar.er, "async_get", lambda h: types.SimpleNamespace(entities=dict(enumerate(entries))))
     device = types.SimpleNamespace(name_by_user=None, name="R_PRO-1", model=None, area_id=None, connections={
         ("mac", "aa:bb:cc:dd:ee:02"), ("bluetooth", "aa:bb:cc:dd:ee:01"), ("zigbee", "00:11")})
-    monkeypatch.setattr(sextant.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
-    specs = sextant._radar_specs(hass, now=sextant._radar_specs_cache["at"] + sextant.RADAR_SPECS_TTL_S + 1)
+    monkeypatch.setattr(group_radar.dr, "async_get", lambda h: types.SimpleNamespace(async_get=lambda dev: device))
+    specs = group_radar._radar_specs(hass, now=group_radar._radar_specs_cache["at"] + group_radar.RADAR_SPECS_TTL_S + 1)
     assert specs["dev1"]["macs"] == ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]
 
 
@@ -642,7 +702,7 @@ def test_active_target_below_sensor_survives_unknown_z(z_state):
 
 def test_ceiling_target_keeps_count_and_claim_during_z_dropout_and_recovers(tmp_path):
     hass, states = _hass(tmp_path, target_xy_in=(0, 0))
-    spec = sextant._radar_specs_cache["specs"]["dev1"]
+    spec = group_radar._radar_specs_cache["specs"]["dev1"]
     spec["targets"] = [{**spec["targets"][0], "z": "sensor.z"}]
     spec["has_z"] = True
     layout = st.get_layout(hass)
@@ -650,19 +710,19 @@ def test_ceiling_target_keeps_count_and_claim_during_z_dropout_and_recovers(tmp_
     run(st.save_layout(hass, layout))
     for z, height, posture in [(-1.8, 1.2, "standing"), ("unavailable", None, None), (-2.1, 0.9, "sitting")]:
         states["sensor.z"] = state(z, "m")
-        count, _ = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
+        count, _ = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
         assert count == 1
-        [target] = sextant._radar_frame["targets"]
+        [target] = group_radar._radar_frame["targets"]
         assert target["cords"] == [500.0, 900.0]
         assert target["height_m"] == height and target["posture"] == posture
         sextant.apitricords = [_thing("phone", (500, 900))]
-        count, _ = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
-        assert count == 0 and sextant._radar_frame["claims"]["phone"]["cords"] == [500.0, 900.0]
+        count, _ = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
+        assert count == 0 and group_radar._radar_frame["claims"]["phone"]["cords"] == [500.0, 900.0]
         sextant.apitricords = []
     states["binary_sensor.t1a"] = state("off")
-    count, attrs = _written(hass)[sextant.UNTRACKED_ENTITY_ID]
+    count, attrs = _written(hass)[group_radar.UNTRACKED_ENTITY_ID]
     assert count == 1 and attrs["targets"][0]["held"] is True, "lost by the sensor: held where it was"
-    assert _written(hass, at=time.time() + 11.0)[sextant.UNTRACKED_ENTITY_ID][0] == 0, "and gone after mmwave_hold_s"
+    assert _written(hass, at=time.time() + 11.0)[group_radar.UNTRACKED_ENTITY_ID][0] == 0, "and gone after mmwave_hold_s"
 
 
 # --- tracks ------------------------------------------------------------------------
@@ -771,7 +831,7 @@ def test_a_target_in_a_no_go_area_is_not_a_target(tmp_path):
     layout["floor"][0]["zones"].append({"entity_id": "Stairwell", "no_go": True, "poly": True,
                                         "cords": [{"x": 400, "y": 700}, {"x": 600, "y": 700}, {"x": 600, "y": 900}, {"x": 400, "y": 900}]})
     run(st.save_layout(hass, layout))
-    assert _written(hass)[sextant.UNTRACKED_ENTITY_ID][0] == 0 and sextant._radar_frame["targets"] == []
+    assert _written(hass)[group_radar.UNTRACKED_ENTITY_ID][0] == 0 and group_radar._radar_frame["targets"] == []
 
 
 def test_a_room_turns_on_for_a_track_and_off_after_the_hold(tmp_path):
@@ -835,7 +895,7 @@ def test_rooms_off_leaves_the_radar_out_of_the_rooms(tmp_path):
     layout["tuning"]["mmwave_rooms"] = False
     run(st.save_layout(hass, layout))
     office = _rooms(hass)[("Office Floor", "Office")]
-    assert _written(hass)[sextant.UNTRACKED_ENTITY_ID][0] == 1, "still counted"
+    assert _written(hass)[group_radar.UNTRACKED_ENTITY_ID][0] == 1, "still counted"
     assert all(not is_on for is_on, _a in office.calls)
 
 
@@ -846,10 +906,10 @@ def test_a_new_track_is_drawn_but_not_counted_until_verified(tmp_path):
     run(st.save_layout(hass, layout))
     office = _rooms(hass)[("Office Floor", "Office")]
     at = time.time()
-    assert _written(hass, at=at)[sextant.UNTRACKED_ENTITY_ID][0] == 0
-    assert sextant._radar_frame["targets"][0]["state"] == "new" and not any(is_on for is_on, _a in office.calls)
-    assert _written(hass, at=at + 2.0)[sextant.UNTRACKED_ENTITY_ID][0] == 1
-    assert sextant._radar_frame["targets"][0]["state"] == "live" and office.calls[-1][0] is True
+    assert _written(hass, at=at)[group_radar.UNTRACKED_ENTITY_ID][0] == 0
+    assert group_radar._radar_frame["targets"][0]["state"] == "new" and not any(is_on for is_on, _a in office.calls)
+    assert _written(hass, at=at + 2.0)[group_radar.UNTRACKED_ENTITY_ID][0] == 1
+    assert group_radar._radar_frame["targets"][0]["state"] == "live" and office.calls[-1][0] is True
 
 
 def test_the_things_answer_and_the_radars_combine(tmp_path):
@@ -924,13 +984,13 @@ def test_an_auto_pin_takes_only_the_cycles_since_the_still_period_began(tmp_path
         buf.remember("phone", jobs, {"a": 4.0, "b": 2.0, "c": 4.0}, 1.0, "fused", now=now - 80 + i * 15)
     old, sextant._truth_buffer = sextant._truth_buffer, buf
     try:
-        sextant._radar_still["phone"] = {"radar": ("r1",), "cords": (500.0, 500.0), "since": now - 90}
-        assert run(sextant._add_auto_pin(hass, "phone", {"floor": "Office Floor", "cords": (500.0, 500.0), "radars": ["r1"], "radar": "r1"}, 100.0, now))
+        group_radar._radar_still["phone"] = {"radar": ("r1",), "cords": (500.0, 500.0), "since": now - 90}
+        assert run(group_radar._add_auto_pin(hass, "phone", {"floor": "Office Floor", "cords": (500.0, 500.0), "radars": ["r1"], "radar": "r1"}, 100.0, now))
         mark = run(st.load_truth(hass))["marks"][0]
         assert len(mark["samples"]) == 5 and all(s["thing_vec"]["a"] == 4.0 for s in mark["samples"])
     finally:
         sextant._truth_buffer = old
-        sextant._radar_still.clear()
+        group_radar._radar_still.clear()
 
 
 def test_target_list_entity_is_a_radar_in_cm():
@@ -974,10 +1034,18 @@ def test_a_rooms_presence_sensor_counts_with_no_radar_on_the_plan(tmp_path):
     layout["floor"][0]["radars"] = []
     layout["floor"][0]["zones"][0]["presence_entity"] = "binary_sensor.office_occ"
     states["binary_sensor.office_occ"] = state("on")
-    assert run(sextant._radar_cycle(hass, layout)) is True     # keeps its own tick
+    assert run(group_radar._radar_cycle(hass, layout)) is True     # keeps its own tick
     assert hass.data["sextant_radar_rooms"] == {("Office Floor", "Office"): {"count": 1, "held": 0}}
     states["binary_sensor.office_occ"] = state("off")
-    run(sextant._radar_cycle(hass, layout, now=time.time() + 1000))
+    run(group_radar._radar_cycle(hass, layout, now=time.time() + 1000))
     assert hass.data["sextant_radar_rooms"] == {}
     del layout["floor"][0]["zones"][0]["presence_entity"]
-    assert run(sextant._radar_cycle(hass, layout)) is False
+    assert run(group_radar._radar_cycle(hass, layout)) is False
+
+
+def test_the_rooms_empty_when_the_last_radar_leaves_the_plan(tmp_path):
+    hass, _ = _hass(tmp_path)
+    layout = st.get_layout(hass)
+    assert run(group_radar._radar_cycle(hass, layout)) is True and hass.data["sextant_radar_rooms"]
+    layout["floor"][0]["radars"] = []
+    assert run(group_radar._radar_cycle(hass, layout)) is False and hass.data["sextant_radar_rooms"] == {}

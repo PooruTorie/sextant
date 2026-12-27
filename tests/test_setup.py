@@ -12,7 +12,7 @@ from pathlib import Path
 
 import sextant
 from homeassistant.core import CoreState
-from sextant import ws
+from sextant import group_radar, group_vacuums, ws
 from sextant import storage as st
 from sextant.const import ADDON_SERVICES
 
@@ -115,6 +115,7 @@ def test_setup_and_unload_round_trip(tmp_path, monkeypatch):
     assert st.get_layout(hass)["floor"][0]["name"] == "F"
     assert hass.data["sextant_update_task"] is hass.tasks[-2] and not hass.tasks[-2].cancelled
     assert hass.data["sextant_radar_task"] is hass.tasks[-1] and not hass.tasks[-1].cancelled
+    assert hass.tasks[-1].coro.cr_code is group_radar._radar_loop.__code__
     assert "homeassistant_stop" in hass.bus.listeners
     assert "state_changed" in hass.bus.listeners
     assert (tmp_path / "sextant_maps").is_dir() and (tmp_path / "www" / "sextant_icons").is_dir()
@@ -155,10 +156,10 @@ def test_unloading_stops_the_source_listener_then_cancels_robot_reads(tmp_path, 
         def cancel(self):
             order.append("read cancelled")
 
-    sextant._robot_state["vacuum.x"] = {"task": _Read()}
+    group_vacuums._robot_state["vacuum.x"] = {"task": _Read()}
     try:
         run(sextant.async_unload_entry(hass, entry))
         assert order == ["listener stopped", "read cancelled"]
         assert "sextant_robot_tick_stop" not in hass.data
     finally:
-        sextant._robot_state.pop("vacuum.x", None)
+        group_vacuums._robot_state.pop("vacuum.x", None)

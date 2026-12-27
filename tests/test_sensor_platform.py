@@ -97,6 +97,17 @@ def test_setup_nests_under_the_bermuda_device_when_it_can_find_one(tmp_path, mon
     assert sn.find_bermuda_via_device(hass, "dog") is None
 
 
+def test_device_info_is_never_changed_after_it_is_made(monkeypatch):
+    # Home Assistant's DeviceInfo is a dataclass; setting an item on it stops working in 2027.12.
+    class Frozen(dict):
+        def __setitem__(self, key, value):
+            raise AssertionError(f"set {key} on a DeviceInfo")
+    monkeypatch.setattr(sn, "DeviceInfo", Frozen)
+    make = lambda via: sn.CustomDistanceSensor("n", "u", "sensor.n", "cat", via)._attr_device_info
+    assert make("dev1")["via_device_id"] == "dev1"
+    assert "via_device_id" not in make(None), "None would undo a link Home Assistant already has"
+
+
 def test_robot_sensors_link_to_the_original_vacuum_at_setup_and_later(tmp_path, monkeypatch):
     hass = _hass(tmp_path, tracked={"cat"})
     _patch_bermuda(monkeypatch, hass)
