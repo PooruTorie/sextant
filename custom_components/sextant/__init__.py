@@ -9234,6 +9234,7 @@ def _register_calibration_services(hass) -> None:
             for st in _zone_state.values():
                 if isinstance(st, dict) and st.get("floor") == name:
                     st.pop("dot", None), st.pop("with_watch", None)   # metres in the old frame
+            hooks.floor_moved(_engine.hooks, name)
             for row in apitricords:
                 if isinstance(row, dict) and row.get("floor") == name:
                     for key in ("cords", "raw"):
@@ -9241,7 +9242,6 @@ def _register_calibration_services(hass) -> None:
                         if isinstance(p, list) and len(p) == 2 and all(layout_import._num(v) for v in p):
                             row[key] = list(layout_import.move_point(t, *p))
                     row["radii"], row["fp"] = [], None   # the Live page's circles and matches, until the next solve
-            hooks.floor_moved(_engine.hooks, name)
 
     _xy = {vol.Required("x"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6)),
            vol.Required("y"): vol.All(vol.Coerce(float), vol.Range(min=-1e6, max=1e6))}

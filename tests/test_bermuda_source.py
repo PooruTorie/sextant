@@ -739,8 +739,6 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
     """The call sites, not just the helper: both read names and areas through
     a registry whose deprecated mapping use raises. _unifi_access_points
     swallows exceptions, so the registry-derived name is what proves it."""
-    import sextant as core
-
     # The test environment's Home Assistant is a stub: give it the two
     # registry modules the call sites import.
     helpers = sys.modules.get("homeassistant.helpers") or types.ModuleType("homeassistant.helpers")

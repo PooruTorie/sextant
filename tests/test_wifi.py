@@ -319,6 +319,7 @@ def test_the_runtime_file_keeps_its_wifi_key(tmp_path, monkeypatch):
         for _ in range(2):   # the file as it was, then the one just written
             asyncio.run(sextant._restore_runtime(hass))
             assert group_wifi._wifi_store is store and store == old
+            del hass._store_backing[storage.STORAGE_KEY_RUNTIME]   # so that what is read below was written here
             asyncio.run(sextant._save_runtime(hass))
             assert json.dumps(hass._store_backing[storage.STORAGE_KEY_RUNTIME]["wifi"]) == json.dumps(old)
             store.clear()

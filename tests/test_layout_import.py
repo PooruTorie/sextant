@@ -548,6 +548,20 @@ def test_a_moved_floor_drops_the_radars_tracks_and_claims_on_it(tmp_path, monkey
     assert group_radar._radar_frame == {"t": 1.0, "targets": [up], "claims": {"dog": up}} and group_radar._radar_tracker.tracks == [up]
 
 
+def test_the_owners_hear_of_a_moved_floor_before_its_rows_move(tmp_path, monkeypatch):
+    class Stuck(dict):
+        def __setitem__(self, key, value):
+            raise RuntimeError("row not moved")
+    mine = {"name": "Ground", "scale": 50.0, "zones": [], "subzones": [], "pins": [], "receivers": []}
+    hass, imp = _hass(tmp_path, monkeypatch, {"floor": [mine], "tuning": {}})
+    monkeypatch.setattr(sextant, "apitricords", [Stuck(ent="cat", floor="Ground", cords=[1.0, 2.0])])
+    told = []
+    monkeypatch.setitem(sextant._engine.hooks["floor_moved"], "test", told.append)
+    with pytest.raises(RuntimeError, match="row not moved"):
+        run(imp(_Call(source="df", floors=[{"id": "f", "name": "Ground", "adopt": True, "transform": TURN}])))
+    assert told == ["Ground"]
+
+
 def test_a_moved_floor_loses_its_signal_map_cells_and_no_other_floors(monkeypatch):
     monkeypatch.setattr(api, "_failing", set())
     cells = {"Ground|0|0": {}, "Ground|-1|2": {}, "Ground|Annex|0|0": {}, "Up|0|0": {}}

@@ -48,8 +48,7 @@ GROUP_NAMES = {
             "attach", "begin", "load_heat", "save_heat", "_unifi_clients", "_wifi_floor_factor", "_wifi_for", "_wifi_heat",
             "_wifi_heat_cycle", "_wifi_now", "_wifi_store",
         },
-        "ws.py": {"_unifi_access_points", "_wifi_heat", "_wifi_now", "_wifi_store", "save_heat", "wifi_field", "wifi_field_squares",
-                  "wifi_heat_report"},
+        "ws.py": {"_unifi_access_points", "_wifi_now", "_wifi_store", "wifi_field", "wifi_field_squares", "wifi_heat_report"},
     },
 }
 

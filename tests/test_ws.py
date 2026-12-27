@@ -159,6 +159,22 @@ def test_the_signal_map_is_shown_with_its_field_and_cleared(tmp_path, monkeypatc
     assert group_wifi._wifi_heat is kept and kept == heat.new_store() == hass._store_backing[st.STORAGE_KEY_WIFI_HEAT]
 
 
+def test_a_clear_after_a_code_reload_reaches_the_running_map(tmp_path, monkeypatch):
+    """The handler can be the old code's: its own import is then not the module the engine samples into."""
+    saved = []
+
+    async def save_heat(hass):
+        saved.append(dict(running._wifi_heat))
+    running = types.SimpleNamespace(_wifi_heat={"cells": {"F|0|0": {}}}, save_heat=save_heat)
+    monkeypatch.setattr(group_wifi, "_wifi_heat", {"cells": {"F|9|9": {}}})
+    monkeypatch.setattr(sextant, "group_wifi", running)
+    hass, conn = _hass_with_layout(tmp_path, _layout()), _Conn()
+    run(ws.ws_wifi_heat_clear(hass, conn, {"id": 1}))
+    assert running._wifi_heat == heat.new_store() and saved == [heat.new_store()] and conn.results == [(1, {"cleared": True})]
+    assert ws.group_wifi is group_wifi and group_wifi._wifi_heat == {"cells": {"F|9|9": {}}}
+    assert st.STORAGE_KEY_WIFI_HEAT not in hass._store_backing
+
+
 def test_layout_save_validates_then_persists(tmp_path):
     hass = _hass_with_layout(tmp_path)
     conn = _Conn()

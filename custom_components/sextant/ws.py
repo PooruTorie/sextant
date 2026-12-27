@@ -2080,9 +2080,10 @@ async def ws_wifi_heat(hass, connection, msg):
 async def ws_wifi_heat_clear(hass, connection, msg):
     """Start the signal map over: after moving or replacing access points,
     the old cells describe a network that is gone."""
-    group_wifi._wifi_heat.clear()
-    group_wifi._wifi_heat.update(heat_mod.new_store())
-    await group_wifi.save_heat(hass)
+    wifi = _core().group_wifi   # the running one: this handler can be from before a code reload, and its own import with it
+    wifi._wifi_heat.clear()
+    wifi._wifi_heat.update(heat_mod.new_store())
+    await wifi.save_heat(hass)
     connection.send_result(msg["id"], {"cleared": True})
 
 

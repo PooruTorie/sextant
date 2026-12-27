@@ -23,7 +23,7 @@ Computed on a half-metre grid: the BLE fixes that place the phones are good
 to a metre or two, so a finer grid would only be finer noise. The page
 interpolates it down to 10 cm for drawing.
 
-Pure: numpy, no Home Assistant. __init__ gives it the layout and the squares.
+Pure: numpy, no Home Assistant. group_wifi gives it the layout and the squares.
 """
 from __future__ import annotations
 

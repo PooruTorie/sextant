@@ -19,7 +19,7 @@ less than one in a hand. The proxies are fixed and many, so they are the
 reference: a moving client's typical offset from what the proxies measured
 in the same cell is learned, and taken off its samples.
 
-Pure: no Home Assistant imports. __init__ gathers the readings.
+Pure: no Home Assistant imports. group_wifi gathers the readings.
 """
 from __future__ import annotations
 
