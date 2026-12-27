@@ -7,7 +7,8 @@ const boom = (name) => () => { throw new Error(name); };
 const reject = (name) => () => Promise.reject(new Error(name));
 
 export const DRAWS = ["tools.renderPicker", "tools.renderSelection", "thingsSections.render", "thingOptions.render",
-  "roomOptions.render", "liveBadges.render", "liveDetails.rows", "cardBadges.render"];
+  "roomOptions.render", "liveBadges.render", "liveDetails.rows", "cardBadges.render",
+  "liveOverlays.render", "proxySections.render", "personSections.render"];
 export const BAD = [];   // "slot.function" of every bad registration of the last register()
 
 export function register(how = "throws") {
@@ -46,7 +47,7 @@ export function register(how = "throws") {
 
   // A tool is what its create() answers: the good one, and one for each method that fails. Each bad one has a layer
   // of its own, so that an item of its kind can be selected.
-  const methods = ["start", "place", "renderPicker", "renderSelection", "placing", "name", "renamedRoom", "left", "stop"];
+  const methods = ["start", "place", "renderPicker", "renderSelection", "placing", "name", "renamedRoom", "left", "update", "stop"];
   each("tools", ["create", ...methods], (id, bad) => {
     const f = id.slice(4), kind = `tool-${id}`;
     add("layers", { id: kind, list: `tool_${id}`, kind, draw() {}, radius: () => 0, itemId: (item) => item.id });
@@ -56,7 +57,7 @@ export function register(how = "throws") {
         const made = {
           start() {}, place() {}, renderPicker: () => keep(ctx).html`<p>picker of ${id}</p>`,
           renderSelection: () => keep(ctx).html`<p>card of ${id}</p>`, placing: () => false, name: () => `item of ${id}`,
-          renamedRoom() {}, left() {}, stop() {},
+          renamedRoom() {}, left() {}, update() {}, stop() {},
         };
         if (bad[f]) made[f] = how === "draws" ? () => bad[f](ctx) : bad[f];
         return made;
@@ -64,10 +65,25 @@ export function register(how = "throws") {
     };
   });
 
-  each("thingsSections", ["create", "load", "render", "stop"], (id, bad) => ({
-    id: `every-${id}`,
+  for (const [kind, what] of [["thingsSections", "section"], ["proxySections", "proxy section"]]) {
+    each(kind, ["create", "load", "render", "stop"], (id, bad) => ({
+      id: `every-${id}`,
+      create: bad.create || ((ctx) => {
+        const made = { load() {}, render: () => ctx.lit.html`<section>${what} of ${id}</section>`, stop() {} };
+        for (const f of Object.keys(bad)) made[f] = how === "draws" ? () => bad[f](ctx) : bad[f];
+        return made;
+      }),
+    }));
+  }
+
+  each("personSections", ["render"], (id, bad) => ({
+    id: `every-${id}`, render: ({ lit: { html }, name }) => html`<div>row of ${id} for ${name}</div>`, ...bad,
+  }));
+
+  each("liveOverlays", ["create", "update", "render", "draw", "point", "stop"], (id, bad) => ({
+    id: `every-${id}`, toggle: { option: `over_${id}`, label: `Over ${id}` },
     create: bad.create || ((ctx) => {
-      const made = { load() {}, render: () => ctx.lit.html`<section>section of ${id}</section>`, stop() {} };
+      const made = { update() {}, render: () => ctx.lit.html`<p>legend of ${id}</p>`, draw: (c) => c.fillText(`overlay of ${id}`, 0, 0), point() {}, stop() {} };
       for (const f of Object.keys(bad)) made[f] = how === "draws" ? () => bad[f](ctx) : bad[f];
       return made;
     }),

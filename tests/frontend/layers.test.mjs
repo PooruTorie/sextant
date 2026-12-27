@@ -18,6 +18,7 @@ globalThis.Path2D = class {
 };
 const { SextantMap } = await import("../../custom_components/sextant/frontend/sextant-map.js");
 await import("../../custom_components/sextant/frontend/sextant-layer-radars.js");
+await import("../../custom_components/sextant/frontend/sextant-layer-wifi.js");
 const { slot } = await import("../../custom_components/sextant/frontend/sextant-addons.js");
 
 const FIXTURE = new URL("./fixtures/layer-calls.json", import.meta.url);
@@ -79,7 +80,7 @@ function mapOf(mode, floor = floorOf(), ctx, host = {}) {
 function scene(mode) {
   const map = mapOf(mode);
   map.setOptions({ access_points: true, labels: true });
-  map.setAccessPoints([{ mac: "aa", name: "Hall AP", clients: 3, online: true }, { mac: "bb", online: false }, { mac: "dd", clients: 1 }]);
+  map.setLayerData("access_points", { aa: { mac: "aa", name: "Hall AP", clients: 3, online: true }, bb: { mac: "bb", online: false }, dd: { mac: "dd", clients: 1 } });
   map.setLayerData("radars", { wall: { name: "Wall one", range_m: 4, fov_deg: 100 }, ceil: { range_m: 5 } });
   map.setLayerData("radar_targets", [
     { cords: [150, 450], state: "new" }, { cords: [250, 450], state: "held" }, { cords: [350, 450] }, { cords: [450, 450], thing: "phone" },
@@ -244,7 +245,7 @@ test("a layer with a Live switch is drawn and hit in Live only while it is on", 
     assert.equal(map.selection.kind, "dot", "a tap selects it, as an access point");
     assert.deepEqual(selected, ["dot"]);
     assert.equal(map._drag.planClick, null);
-    assert.equal(map._wifiCellBlocked({ kind: "dot" }), true);
+    assert.equal(map._overlayBlocked({ kind: "dot" }), true);
   });
 });
 
@@ -336,7 +337,7 @@ test("a layer with a field of the wrong type is left out and warned about once",
     const map = mapOf("view");
     map.draw();
     map.draw();
-    assert.deepEqual(slot("layers").filter((l) => l.id.startsWith("w")), []);
+    assert.deepEqual(slot("layers").filter((l) => /^w\d/.test(l.id)), []);
     assert.equal(warnings.length, wrong.length);
   });
   const getters = ["modes", "list", "kind", "hit", "toggle", "place"].map((key, i) =>
@@ -393,6 +394,8 @@ test("a radius that is no finite number finds nothing and stops nothing; a numbe
 test("a label with a wrong glyph or size is left out, and its text is made a string inside the guard", () => {
   const draw = (ctx, m) => {
     m.label("glyph", 1, 1, { glyph: "mdi:tag" });
+    m.label("nowhere", Symbol(), 1);
+    m.label("nowhere", 1, NaN);
     m.label("px", 1, 1, { px: "big" });
     m.label({ toString: () => "made" }, 1, 1);
     m.label("ok", 1, 1, { glyph: new globalThis.Path2D() });
@@ -409,4 +412,56 @@ test("a label with a wrong glyph or size is left out, and its text is made a str
 
 test("the map has no setter that only a test calls", () => {
   for (const name of ["setRadarInfo", "setRadarLive", "setRadarCalib"]) assert.equal(mapOf("edit")[name], undefined, name);
+});
+
+test("a layer of the signal lines is drawn with them, for the selected thing only", () => {
+  const seen = [];
+  globalThis.sextantAddons = { interface: 1, pictures: [], layers: [
+    { id: "wire", place: "lines", draw: (ctx, m) => { seen.push(m.thing); m.label("wire", 1, 2); } },
+    { id: "wire-off", place: "lines", toggle: { option: "wire_off", label: "Off" }, draw: () => seen.push("off") },
+    { id: "wire-bad", place: "lines", draw: () => { throw new Error("no"); } },
+  ] };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const map = scene("live");
+    map.setThings([{ ent: "phone", cords: [100, 100], radii: [[200, 200, 100, 1]] }, { ent: "tag", cords: [300, 300], radii: [[200, 200, 100, 1]] }]);
+    map.draw();
+    assert.deepEqual(seen, [], "nothing selected");
+    map.setOptions({ focus: "phone" });
+    map.draw();
+    assert.deepEqual(seen, [{ ent: "phone", cords: [100, 100] }]);
+    map.setOptions({ links: false });
+    map.draw();
+    assert.equal(seen.length, 1, "off with the lines");
+  } finally { console.warn = warn; delete globalThis.sextantAddons; }
+});
+
+test("overlays are drawn over the plan and told what the pointer is on, except in the editor", () => {
+  const drawnBy = [], points = [], warn = console.warn;
+  console.warn = () => {};
+  try {
+    const map = scene("live");
+    const good = { draw: (ctx, m) => { drawnBy.push([m.mode, m.k, typeof m.clipRooms]); }, point: (p) => points.push(p) };
+    map.setOverlays([{ reg: { id: "bad" }, made: { draw() { throw new Error("no"); }, point() { throw new Error("no"); } } }, { reg: { id: "none" }, made: {} }, { reg: { id: "good" }, made: good }]);
+    map.draw();
+    assert.deepEqual(drawnBy, [["live", 1, "function"]]);
+    map._pointOverlays({ x: 1, y: 2 });
+    assert.deepEqual(points, [{ x: 1, y: 2 }]);
+    map.setMode("edit");
+    map.draw();
+    assert.equal(drawnBy.length, 1);
+  } finally { console.warn = warn; }
+});
+
+test("the same overlays given again do not redraw the map", () => {
+  const map = mapOf("view"), reg = { id: "o" }, made = {};
+  let drawn = 0;
+  map.invalidate = () => { drawn += 1; };
+  map.setOverlays([{ reg, made }]);
+  map.setOverlays([{ reg, made }]);
+  assert.equal(drawn, 1, "Home Assistant changes many times a second");
+  map.setOverlays([{ reg, made: {} }]);
+  map.setOverlays([]);
+  assert.equal(drawn, 3);
 });

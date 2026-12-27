@@ -1,6 +1,7 @@
 // The Edit page's Wi-Fi tool (sextant-addons.js "tools").
 import { builtin } from "./sextant-addons.js";
 import { optionMatcher } from "./sextant-find.js";
+import { byMac } from "./sextant-layer-wifi.js";
 
 function create({ lit: { html, nothing }, ui: { uiButton, uiSelect }, editor }) {
   const finds = new WeakMap();   // access point -> what was typed in its picker's Find box
@@ -8,6 +9,11 @@ function create({ lit: { html, nothing }, ui: { uiButton, uiSelect }, editor }) 
   return {
     mac: null,     // the access point chosen for the next click
     filter: "",    // the picker's search box
+
+    start() { this.update(); },
+
+    /** The map names the access points, and tells which are offline or unknown, from the controller's list. */
+    update() { editor.map.setLayerData("access_points", byMac(editor.data)); },
 
     placing() { return !!this.mac; },
 

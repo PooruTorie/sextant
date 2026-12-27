@@ -1,7 +1,10 @@
-// The Wi-Fi access points on the map, as a layer (sextant-addons.js). No imports of the map: it imports this.
+// The Wi-Fi access points on the map, and the selected phone's or watch's line to its own, as layers (sextant-addons.js).
 import { builtin } from "./sextant-addons.js";
 
 const AP_SIZE = 10;              // a Wi-Fi access point's marker
+
+/** What the access_points layer reads: the controller's access points by MAC, or null when it gives none. */
+export const byMac = (data) => (Array.isArray(data?.access_points) ? Object.fromEntries(data.access_points.map((a) => [a.mac, a])) : null);
 
 /** Wi-Fi access points: a round marker with the Wi-Fi fan in it, so it is
  * never mistaken for a proxy (a diamond) - nothing positions by these. One
@@ -39,7 +42,43 @@ function draw(ctx, m) {
 
 builtin("layers", {
   id: "access_points", order: 20, place: "plan", modes: ["live", "edit"], draw,
+  live: ({ data }) => byMac(data),
   list: "access_points", kind: "ap", radius: () => AP_SIZE * 1.3, itemId: (ap) => ap.mac, hit: "before",
   toggle: { option: "access_points", label: "Wi-Fi", icon: "mdi:wifi",
     tip: "Draw the Wi-Fi access points placed on the plan. Point at one (or tap it) for its name and how many clients it has" },
+});
+
+/** The selected thing's Wi-Fi link: a phone or watch whose owner has a Wi-Fi
+ * tracker of the same kind (a tracker called a watch is the watch, any other
+ * the phone), joined to an access point placed on this floor. Anything else
+ * has none. */
+function link({ positions, data, floor, selected: ent, scrubbed }) {
+  const layout = data?.layout || {}, wifi = data?.wifi || {};
+  const cls = (layout.thing_classes || {})[ent], owner = (layout.thing_owners || {})[ent];
+  // Scrubbing this thing's history shows a past position; its Wi-Fi link
+  // is the current one, so it waits until Live resumes.
+  if (!ent || !owner || scrubbed || (cls !== "phone" && cls !== "watch")) return null;
+  // The live payload says which access point each tracker is on now;
+  // the snapshot in data is from when the page loaded.
+  const cands = wifi.candidates || {}, live = positions?.wifi_aps;
+  const apOf = (e, c) => (live ? live[e] : c?.home && c?.ap) || null;
+  const pick = (wifi.assigned?.[owner] || []).map((a) => [a.entity, cands[a.entity]])
+    .find(([e, c]) => c && apOf(e, c) && /watch/i.test(`${c.name} ${e}`) === (cls === "watch"));
+  const mac = pick && apOf(...pick);
+  const plan = (layout.floor || []).find((f) => f.name === floor);
+  const ap = mac && (plan?.access_points || []).find((a) => a.mac === mac && a.cords);
+  if (!ap) return null;
+  const name = (data.access_points || []).find((a) => a.mac === ap.mac)?.name || ap.name || ap.mac;
+  return { ent, x: ap.cords.x, y: ap.cords.y, name };
+}
+
+builtin("layers", {
+  id: "wifi_link", order: 10, place: "lines", modes: ["live"], live: link,
+  draw(ctx, m) {
+    const w = m.data, k = m.k, [tx, ty] = m.thing.cords;
+    if (!w || w.ent !== m.thing.ent || !Number.isFinite(w.x) || !Number.isFinite(w.y)) return;
+    ctx.strokeStyle = "#4f5bd5"; ctx.lineWidth = 2 / k; ctx.lineCap = "round"; ctx.setLineDash([7 / k, 5 / k]);
+    ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(w.x, w.y); ctx.stroke(); ctx.setLineDash([]);
+    if (m.options.labels) m.label(`Wi-Fi · ${w.name}`, (tx + w.x) / 2, (ty + w.y) / 2 - 10 / k, { px: 9, alpha: 0.85, prio: "other" });
+  },
 });

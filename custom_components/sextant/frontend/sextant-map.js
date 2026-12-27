@@ -13,7 +13,6 @@
  */
 
 import { slot, answered, guarded } from "./sextant-addons.js";
-import "./sextant-layer-wifi.js";
 
 export const PX_PER_M_FALLBACK = 40; // an unscaled floor: 2000 px frame at ~50 m
 
@@ -604,7 +603,7 @@ export function biasRgba(ratio) {
 }
 
 /** hsl (degrees, 0-1, 0-1) to [r, g, b] 0-255. */
-function hslRgb(h, sat, l) {
+export function hslRgb(h, sat, l) {
   const a = sat * Math.min(l, 1 - l);
   const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
   return [f(0), f(8), f(4)];
@@ -617,7 +616,7 @@ export function errorRgb(m) {
 }
 
 /** Bilinear value of grid v (w x h) at grid point gx, gy, which must lie on the grid. */
-function bilinear(v, w, h, gx, gy) {
+export function bilinear(v, w, h, gx, gy) {
   const ix = Math.max(0, Math.min(Math.floor(gx), w - 2)), iy = Math.max(0, Math.min(Math.floor(gy), h - 2));
   const fx = w < 2 ? 0 : gx - ix, fy = h < 2 ? 0 : gy - iy, o = iy * w + ix;
   const dx = w < 2 ? 0 : 1, dy = h < 2 ? 0 : w;
@@ -632,113 +631,22 @@ export function errorAt(e, after, x, y) {
   return bilinear(after ? e.err_after : e.err, g.w, g.h, gx, gy);
 }
 
-/** The error map rendered once into a canvas, WIFI_SUB pixels a grid step. */
+const ERROR_SUB = 5;         // raster pixels per grid step: 50 cm -> 10 cm
+/** The error map rendered once into a canvas, ERROR_SUB pixels a grid step. */
 function buildErrorRaster(e, after) {
-  const g = e.grid, v = after ? e.err_after : e.err, t = g.step / WIFI_SUB;
-  const W = (g.w - 1) * WIFI_SUB + 1, H = (g.h - 1) * WIFI_SUB + 1;
+  const g = e.grid, v = after ? e.err_after : e.err, t = g.step / ERROR_SUB;
+  const W = (g.w - 1) * ERROR_SUB + 1, H = (g.h - 1) * ERROR_SUB + 1;
   const canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(W, H) : Object.assign(document.createElement("canvas"), { width: W, height: H });
   const cx2 = canvas.getContext("2d");
   if (cx2) {
     const img = cx2.createImageData(W, H), px = img.data, a = Math.round(255 * 0.55);
     for (let j = 0, p = 0; j < H; j++) for (let i = 0; i < W; i++, p++) {
-      const rgb = errorRgb(bilinear(v, g.w, g.h, i / WIFI_SUB, j / WIFI_SUB));
+      const rgb = errorRgb(bilinear(v, g.w, g.h, i / ERROR_SUB, j / ERROR_SUB));
       px[4 * p] = rgb[0]; px[4 * p + 1] = rgb[1]; px[4 * p + 2] = rgb[2]; px[4 * p + 3] = a;
     }
     cx2.putImageData(img, 0, 0);
   }
   return { canvas, x0: g.x0, y0: g.y0, t, W, H, after };
-}
-
-/** The hue an access point is drawn in, from the host's colour for it. */
-function apHue(css) { const m = /hsla?\((\d+(?:\.\d+)?)/.exec(css || ""); return m ? Number(m[1]) : 0; }
-
-const WIFI_SUB = 5;          // raster pixels per field grid step: 50 cm -> 10 cm
-const WIFI_SPOT_M = 0.55;    // a measured square's spot: the Gaussian's sigma
-
-/** The Wi-Fi map rendered once per load into a canvas at 10 cm a pixel, with
- * the numbers behind each pixel for the readout. Exported for the tests. */
-export function buildWifiRaster(h, dark = false) {
-  const f = h.field, cells = h.cells || [];
-  const estimated = h.mode === "estimated" && f && f.aps?.length;
-  let x0, y0, t, W, H;
-  if (estimated) {
-    t = f.step / WIFI_SUB; x0 = f.x0; y0 = f.y0; W = (f.w - 1) * WIFI_SUB + 1; H = (f.h - 1) * WIFI_SUB + 1;
-  } else if (cells.length) {
-    const size = cells[0].size, pad = 2 * size;
-    t = size / 10;
-    const xs = cells.map((c) => c.x), ys = cells.map((c) => c.y);
-    x0 = Math.min(...xs) - pad; y0 = Math.min(...ys) - pad;
-    W = Math.ceil((Math.max(...xs) + size + pad - x0) / t) + 1; H = Math.ceil((Math.max(...ys) + size + pad - y0) / t) + 1;
-  } else return null;
-  const n = W * H, dbm = new Float32Array(n).fill(NaN), ap = new Int16Array(n).fill(-1), conf = new Float32Array(n);
-  let aps;
-  if (estimated) {
-    aps = f.aps;
-    const best = new Float32Array(n).fill(-Infinity);
-    const bil = (arr, gx, gy) => {
-      const ix = Math.min(Math.floor(gx), f.w - 2), iy = Math.min(Math.floor(gy), f.h - 2);
-      const fx = gx - ix, fy = gy - iy, o = iy * f.w + ix;
-      return (arr[o] * (1 - fx) + arr[o + 1] * fx) * (1 - fy) + (arr[o + f.w] * (1 - fx) + arr[o + f.w + 1] * fx) * fy;
-    };
-    const one = f.w < 2 || f.h < 2;
-    aps.forEach((m, a) => {
-      const vals = f.values[m];
-      for (let j = 0, p = 0; j < H; j++) for (let i = 0; i < W; i++, p++) {
-        const v = one ? vals[0] : bil(vals, i / WIFI_SUB, j / WIFI_SUB);
-        if (v > best[p]) { best[p] = v; ap[p] = a; }
-      }
-    });
-    for (let j = 0, p = 0; j < H; j++) for (let i = 0; i < W; i++, p++) {
-      dbm[p] = best[p];
-      conf[p] = (f.w < 2 || f.h < 2 ? f.conf[0] : bil(f.conf, i / WIFI_SUB, j / WIFI_SUB)) / 100;
-    }
-  } else {
-    aps = [...new Set(cells.map((c) => c.ap))].sort();
-    const idx = Object.fromEntries(aps.map((m, i) => [m, i]));
-    const wsum = new Float32Array(n), wdbm = new Float32Array(n);
-    const votes = aps.map(() => new Float32Array(n));
-    const size = cells[0].size, sig = WIFI_SPOT_M * size, rad = 3 * sig;
-    for (const c of cells) {
-      const cx = c.x + size / 2, cy = c.y + size / 2;
-      const i0 = Math.max(0, Math.floor((cx - rad - x0) / t)), i1 = Math.min(W - 1, Math.ceil((cx + rad - x0) / t));
-      const j0 = Math.max(0, Math.floor((cy - rad - y0) / t)), j1 = Math.min(H - 1, Math.ceil((cy + rad - y0) / t));
-      const v = votes[idx[c.ap]];
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const dx = x0 + i * t - cx, dy = y0 + j * t - cy;
-        const w = Math.exp(-(dx * dx + dy * dy) / (2 * sig * sig));
-        if (w < 0.01) continue;
-        const p = j * W + i;
-        wsum[p] += w; wdbm[p] += w * c.dbm; v[p] += w;
-      }
-    }
-    for (let p = 0; p < n; p++) {
-      if (wsum[p] < 0.02) continue;
-      dbm[p] = wdbm[p] / wsum[p];
-      conf[p] = Math.min(1, wsum[p]);
-      let top = -1, tv = 0;
-      votes.forEach((v, a) => { if (v[p] > tv) { tv = v[p]; top = a; } });
-      ap[p] = top;
-    }
-  }
-  const canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(W, H) : Object.assign(document.createElement("canvas"), { width: W, height: H });
-  const cx2 = canvas.getContext("2d");
-  if (cx2) {
-    const img = cx2.createImageData(W, H), px = img.data;
-    const hues = aps.map((m) => apHue(h.colours?.[m]));
-    for (let p = 0; p < n; p++) {
-      if (!Number.isFinite(dbm[p])) continue;
-      let rgb, alpha;
-      if (h.mode === "ap") { rgb = hslRgb(hues[ap[p]] ?? 0, 0.65, 0.52); alpha = 0.6 * conf[p]; }
-      else {
-        const q = Math.max(0, Math.min(1, (dbm[p] + 80) / 30));
-        rgb = hslRgb(q * 125, 0.72, 0.46);
-        alpha = estimated ? 0.16 + 0.44 * conf[p] : 0.6 * conf[p];
-      }
-      px[4 * p] = rgb[0]; px[4 * p + 1] = rgb[1]; px[4 * p + 2] = rgb[2]; px[4 * p + 3] = Math.round(255 * alpha);
-    }
-    cx2.putImageData(img, 0, 0);
-  }
-  return { canvas, x0, y0, t, W, H, dbm, ap, conf, aps, estimated: !!estimated };
 }
 
 export class SextantMap {
@@ -773,10 +681,8 @@ export class SextantMap {
     this.pinGhosts = [];
     this.layerData = new Map();   // layer id -> what the host last gave it (setLayerData)
     this.isAdmin = false;    // whether admin-only layers are shown
-    this.focusWifi = null;   // the focused thing's Wi-Fi link: {ent, x, y, name}, or null
+    this.overlays = [];      // what lies over the plan: [{reg, made}] (setOverlays)
     this.errorMap = null;    // the Advice page's predicted-error map: {grid, err, err_after, bad, stars, after}
-    this.wifiHeat = null;    // the Wi-Fi signal map: {cells, mode: "signal"|"ap", names: {mac: name}, colours: {mac: css}}
-    this._wifiAt = null;     // the signal map's readout point: {x, y, idx} under the pointer (or the last tap)
     this.hover = null;
     this.draft = null; // points of a polygon being drawn
     this.view = { k: 1, tx: 0, ty: 0 };
@@ -1007,7 +913,7 @@ export class SextantMap {
     const hit = this.hitTest(p);
     // With the signal map on, a tap names the square under it (a phone has
     // no hover), whatever else the tap does.
-    if (this.wifiHeat && this.mode !== "edit") this._pointWifiCell(this._wifiCellBlocked(hit) ? null : this.toMap(p));
+    if (this.overlays.length && this.mode !== "edit") this._pointOverlays(this._overlayBlocked(hit) ? null : this.toMap(p));
     if (this.mode === "edit" && this.tool !== "select" && e.button === 0) {
       // Drawing: each click adds a vertex; clicking the first vertex closes.
       const m = this.toMap(p);
@@ -1203,7 +1109,7 @@ export class SextantMap {
         if (this.host.onHover) this.host.onHover(hit);
         this.invalidate();
       }
-      if (this.wifiHeat && this.mode !== "edit") this._pointWifiCell(this._wifiCellBlocked(hit) ? null : this.toMap(p));
+      if (this.overlays.length && this.mode !== "edit") this._pointOverlays(this._overlayBlocked(hit) ? null : this.toMap(p));
       return;
     }
     const d = this._drag;
@@ -1476,7 +1382,7 @@ export class SextantMap {
     if (this.options.subzones) this._drawPolygons(ctx, f.subzones || [], "subzone");
     if (this.biasMap) this._drawBiasMap(ctx);
     if (this.heat && this.mode !== "edit") this._drawHeat(ctx);
-    if (this.wifiHeat && this.mode !== "edit") this._drawWifiHeat(ctx);
+    if (this.mode !== "edit") for (const o of this.overlays) this._drawOverlay(ctx, o, f);
     if (this.errorMap && this.mode !== "edit") this._drawErrorMap(ctx);
     this._drawDraft(ctx);
     this._drawDragOrigin(ctx);
@@ -1531,36 +1437,52 @@ export class SextantMap {
 
   /** The layers of this mode, in the order they are drawn: the plan's, then the live ones. In Live, one with a
    * switch only while it is on. */
-  _layers() {
+  _layers(lines = false) {
     const edit = this.mode === "edit";
-    const shown = slot("layers").filter((l) => (!l.admin || this.isAdmin)
+    const shown = slot("layers").filter((l) => (l.place === "lines") === lines && (!l.admin || this.isAdmin)
       && (!Array.isArray(l.modes) || l.modes.includes(edit ? "edit" : "live"))
       && (edit || !l.toggle || this.options[l.toggle.option]));
     return [...shown.filter((l) => l.place !== "live"), ...shown.filter((l) => l.place === "live")];
   }
 
-  _drawLayer(ctx, layer, f) {
+  _drawLayer(ctx, layer, f, more) {
     const is = (at, i) => !!layer.kind && at?.kind === layer.kind && at.index === i;
     const m = {
-      k: this.view.k, mode: this.mode === "edit" ? "edit" : "live", floor: f, scale: f.scale || PX_PER_M_FALLBACK,
-      dark: this.dark, options: this.options, data: this.layerData.get(layer.id), thingRadius: THING_RADIUS,
+      ...this._drawWith(ctx, f), data: this.layerData.get(layer.id), thingRadius: THING_RADIUS,
       items: Array.isArray(f[layer.list]) ? [...f[layer.list]] : [],   // sorting or cutting it must not reorder the draft
-      selected: (i) => is(this.selection, i), hovered: (i) => is(this.hover, i),
+      selected: (i) => is(this.selection, i), hovered: (i) => is(this.hover, i), ...more,
+    };
+    this._drawGuarded(ctx, layer, () => layer.draw(ctx, m));
+  }
+
+  _drawOverlay(ctx, { reg, made }, f) {
+    const m = { ...this._drawWith(ctx, f), clipRooms: () => this._clipRooms(ctx) };
+    this._drawGuarded(ctx, reg, () => made.draw?.(ctx, m));
+  }
+
+  /** What every add-on that draws on the map is handed. */
+  _drawWith(ctx, f) {
+    return {
+      k: this.view.k, mode: this.mode === "edit" ? "edit" : "live", floor: f, scale: f.scale || PX_PER_M_FALLBACK,
+      dark: this.dark, options: this.options,
       // A label is painted after the layer's guard has been left: one that could not be is left out here.
       label: (text, x, y, { px = 11, alpha, glyph, prio } = {}) => {
-        if (!Number.isFinite(px) || (glyph != null && !(globalThis.Path2D && glyph instanceof Path2D))) return;
+        if (![px, x, y].every(Number.isFinite) || (glyph != null && !(globalThis.Path2D && glyph instanceof Path2D))) return;
         this._label(ctx, String(text), x, y, px, alpha, glyph, LABEL_PRIO[prio]);
       },
       css: (name, fallback) => this._css(name, fallback),
     };
-    // Canvas does not tell how deep its saves are: they are counted while the layer draws, so that one that threw
-    // half way (or restores too often) leaves the state as it found it.
+  }
+
+  /** Canvas does not tell how deep its saves are: they are counted while an add-on draws, so that one that threw
+   * half way (or restores too often) leaves the state as it found it. */
+  _drawGuarded(ctx, reg, draw) {
     const { save, restore } = ctx;
     let depth = 0;
     save.call(ctx);
     ctx.save = () => { depth++; save.call(ctx); };
     ctx.restore = () => { if (depth) { depth--; restore.call(ctx); } };
-    answered(layer, "draw", () => layer.draw(ctx, m));   // never throws
+    answered(reg, "draw", draw);   // never throws
     Object.assign(ctx, { save, restore });
     while (depth-- >= 0) restore.call(ctx);
   }
@@ -1675,13 +1597,10 @@ export class SextantMap {
     });
   }
 
-  /** The focused thing's Wi-Fi link (see _drawSignalLines), or null. */
-  setFocusWifi(link) { this.focusWifi = link || null; this.invalidate(); }
-
   /** Lines from the focused thing to every proxy the solver used for it,
    * green when close and red by ten metres, thicker for the proxies it
-   * leaned on most; and, for a phone or watch, a dashed line to the Wi-Fi
-   * access point it is joined to. Easier to read than the range circles:
+   * leaned on most; and what the layers of the lines add (a dashed line to
+   * the Wi-Fi access point). Easier to read than the range circles:
    * which proxies are hearing it, and which ones count. */
   _drawSignalLines(ctx, t) {
     const k = this.view.k, scale = this.floor?.scale || PX_PER_M_FALLBACK;
@@ -1700,12 +1619,7 @@ export class SextantMap {
       ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
       if (this.options.labels && this.options.linkLabels !== false) this._label(ctx, `${metres < 10 ? metres.toFixed(1) : Math.round(metres)} m`, (tx + x) / 2, (ty + y) / 2, 9, 0.7, null, LABEL_PRIO.proxy);
     }
-    const w = this.focusWifi;
-    if (w && w.ent === t.ent && Number.isFinite(w.x) && Number.isFinite(w.y)) {
-      ctx.strokeStyle = "#4f5bd5"; ctx.lineWidth = 2 / k; ctx.setLineDash([7 / k, 5 / k]);
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(w.x, w.y); ctx.stroke(); ctx.setLineDash([]);
-      if (this.options.labels) this._label(ctx, `Wi-Fi · ${w.name}`, (tx + w.x) / 2, (ty + w.y) / 2 - 10 / k, 9, 0.85, null, LABEL_PRIO.other);
-    }
+    for (const layer of this._layers(true)) this._drawLayer(ctx, layer, this.floor, { thing: { ent: t.ent, cords: [...t.cords] } });
     ctx.restore();
   }
 
@@ -1937,84 +1851,20 @@ export class SextantMap {
     });
   }
 
-  /** The Wi-Fi signal map to draw, or null to draw none: {cells (heat.py's
-   * measured squares), field (field.py's grid, or null), mode: "estimated" |
-   * "measured" | "ap", names: {mac: name}, colours: {mac: css}}. */
-  setWifiHeat(h) {
-    this.wifiHeat = h && Array.isArray(h.cells) ? h : null;
-    this._wifiRaster = null;
-    // The readout's pixel index belongs to the raster just dropped: find the
-    // same plan point in the new one (another floor, another view, a reload).
-    const at = this._wifiAt;
-    this._wifiAt = null;
-    if (at && this.wifiHeat) this._pointWifiCell(at);
+  /** What lies over the plan, in order: [{reg, made}], the liveOverlays registrations and what they made. */
+  setOverlays(list) {
+    if (list.length === this.overlays.length && list.every((o, i) => o.made === this.overlays[i].made)) return;
+    this.overlays = list;
     this.invalidate();
   }
 
-  /** Whether what is under the pointer hides the map's readout: a thing or
-   * an access point does. A proxy does not - the proxies sample their own
-   * squares, so one sits in most of them - nor does the room under it. */
-  _wifiCellBlocked(hit) { return !!hit && (hit.kind === "thing" || this._isLayerKind(hit.kind)); }
+  /** A thing or a layer's item under the pointer has its own label, so nothing is read out from below it. */
+  _overlayBlocked(hit) { return !!hit && (hit.kind === "thing" || this._isLayerKind(hit.kind)); }
 
-  /** The point the readout is for, kept as a plan point: the map reloads
-   * every minute, and a still pointer must stay read across it. */
-  _pointWifiCell(m) {
-    const r = this._wifiRasterGet();
-    const idx = m && r ? this._wifiIndex(r, m) : -1;
-    const at = idx >= 0 && Number.isFinite(r.dbm[idx]) ? { x: m.x, y: m.y, idx } : null;
-    if ((at?.idx ?? -1) !== (this._wifiAt?.idx ?? -1)) { this._wifiAt = at; this.invalidate(); }
+  /** Tell the overlays where the pointer is on the floor, or null when it is off it or on something else. */
+  _pointOverlays(p) {
+    for (const { reg, made } of this.overlays) answered(reg, "point", () => made.point?.(p && { ...p }));
   }
-
-  _wifiIndex(r, m) {
-    const i = Math.round((m.x - r.x0) / r.t), j = Math.round((m.y - r.y0) / r.t);
-    return i < 0 || j < 0 || i >= r.W || j >= r.H ? -1 : j * r.W + i;
-  }
-
-  _wifiRasterGet() {
-    if (!this.wifiHeat) return null;
-    if (!this._wifiRaster) this._wifiRaster = buildWifiRaster(this.wifiHeat, this.dark);
-    return this._wifiRaster;
-  }
-
-  /** The signal map as a continuous picture, 10 cm a pixel, kept inside the
-   * rooms. "estimated" is the fitted field (strongest access point at each
-   * point), faded where it is only the model; "measured" and "ap" are the
-   * measured squares, each a soft spot instead of a box, by signal or by
-   * the access point clients were on. The point under the pointer is read
-   * out in a label. */
-  _drawWifiHeat(ctx) {
-    const r = this._wifiRasterGet(), k = this.view.k;
-    if (!r) return;
-    ctx.save();
-    this._clipRooms(ctx);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(r.canvas, r.x0 - r.t / 2, r.y0 - r.t / 2, r.W * r.t, r.H * r.t);
-    ctx.restore();
-    const at = this._wifiAt;
-    if (at && at.idx < r.dbm.length && Number.isFinite(r.dbm[at.idx])) {
-      const h = this.wifiHeat;
-      // Field keys are "mac|band" ("mac|mixed" before the bands are told apart).
-      const name = (m) => { const [mac, b] = String(m).split("|"); return `${h.names?.[mac] || mac}${b && b !== "mixed" ? ` ${b} GHz` : ""}`; };
-      const ap = r.aps[r.ap[at.idx]];
-      const dbm = Math.round(r.dbm[at.idx]);
-      // What was DRAWN decides the words: asked for the estimate with no
-      // access point placed, the raster is the measured squares.
-      const text = r.estimated
-        ? `≈ ${dbm} dBm · ${ap ? `${name(ap)} strongest` : "no access point"} · ${r.conf[at.idx] >= 0.6 ? "measured nearby" : r.conf[at.idx] >= 0.2 ? "estimate" : "model only"}`
-        : h.mode === "ap" ? `${ap ? name(ap) : "?"} · ${dbm} dBm measured` : `${dbm} dBm measured${ap ? ` · mostly ${name(ap)}` : ""}`;
-      ctx.save();
-      ctx.strokeStyle = this.dark ? "#ffffff" : "#1b1f24"; ctx.lineWidth = 2 / k;
-      ctx.beginPath(); ctx.arc(at.x, at.y, 5 / k, 0, Math.PI * 2); ctx.stroke();
-      ctx.restore();
-      this._label(ctx, text, at.x, at.y - 14 / k, 10, 0.95, null, LABEL_PRIO.focus);
-    }
-  }
-
-
-  /** The UniFi access points: [{mac, name, clients, online}], or null when
-   * the list is not known (then none is marked as missing). */
-  setAccessPoints(list) { this.setLayerData("access_points", Array.isArray(list) ? Object.fromEntries(list.map((a) => [a.mac, a])) : null); }
 
   /** Notes: a small dot where the click was, the text on a plate beside it.
    *

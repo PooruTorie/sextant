@@ -6,11 +6,12 @@ const forMe = (kind, isAdmin) => slot(kind).filter((r) => isAdmin || !r.admin);
 
 const applies = (r, on) => !!answered(r, "applies", () => !r.applies || r.applies(on), false);
 
-/** The Things page's sections: one instance for each registration drawn. Detaching the page only pauses them, so
+/** A page's sections (thingsSections or proxySections): one instance for each registration drawn. Detaching the page only pauses them, so
  * that what was picked in one is still there when it is attached again. */
 export class Sections {
-  constructor(context) {
+  constructor(context, kind = "thingsSections") {
     this.context = context;
+    this.kind = kind;
     this.made = new Map();
     this.ready = false;        // the page has loaded them: a section made from now on loads by itself
     this.stopped = false;      // the page is gone: nothing is made or loaded
@@ -19,7 +20,7 @@ export class Sections {
   }
 
   sync(isAdmin) {
-    const wanted = forMe("thingsSections", isAdmin);
+    const wanted = forMe(this.kind, isAdmin);
     if (this.stopped) return wanted;
     for (const r of [...this.made.keys()]) if (!wanted.includes(r)) this.drop(r);
     for (const r of wanted) {
@@ -146,4 +147,9 @@ export function saveSettings(core, draft, thing, isAdmin) {
 
 export function roomRows(isAdmin, args) {
   return forMe("roomOptions", isAdmin).filter((o) => applies(o, args.room)).map((o) => drawn(o, "render", answered(o, "render", () => o.render(args), "")));
+}
+
+/** What add-ons put under a person on the Things page's People card. */
+export function personRows(isAdmin, args) {
+  return forMe("personSections", isAdmin).map((r) => drawn(r, "render", answered(r, "render", () => r.render(args), "")));
 }

@@ -28,15 +28,15 @@
 // The panel sets hass, data (the answer of sextant/layout/get), floor, expert and narrow on the element, before it is
 // shown and at every change. The element fires "layout-changed", bubbling and composed, after it changes the layout.
 //
-// The other things Sextant's pages draw are lists too: layers, tools, thingsSections, thingOptions, roomOptions,
-// liveBadges, liveDetails, ownPlaces and cardBadges. Push into one as into tabs, making it first:
+// The other things Sextant's pages draw are lists too: layers, tools, liveOverlays, thingsSections, proxySections,
+// personSections, thingOptions, roomOptions, liveBadges, liveDetails, ownPlaces and cardBadges. Push into one as into tabs, making it first:
 //   ((globalThis.sextantAddons ||= { interface: 1, pictures: [] }).layers ||= []).push(mine);
 // A registration is an object (a plain one or a class instance) with
 //   id       a non-empty string; of two with one id the later wins, in the earlier one's place, also over a built-in
 //   order    optional number; when absent the replaced one's, else 100. Equal ones stay in registration order
 //   admin    optional true or false (false when absent): for administrators only
-// and these, which must be functions: layers draw; tools and thingsSections create; thingOptions render, read and
-// write; roomOptions, liveBadges and cardBadges render; liveDetails rows; ownPlaces applies, words and mark. A
+// and these, which must be functions: layers draw; tools, thingsSections, proxySections and liveOverlays create;
+// thingOptions render, read and write; roomOptions, personSections, liveBadges and cardBadges render; liveDetails rows; ownPlaces applies, words and mark. A
 // registration without them, or with a wrong field, is skipped with a warning. Every field is read once, into a frozen copy: register a new object to change one.
 //
 // What a function throws, or a promise it answers that rejects, is warned about once for the registration and the
@@ -60,6 +60,10 @@
 //             called again on the same section, and when another registration takes the id. A section stopped or
 //             dropped while busy no longer holds the page; a stopped one's last busy() counts again at its load(),
 //             a dropped one's later calls do nothing.
+//   proxySections   the same for the Proxies page: a section at the end of its Diagnostics. It is loaded with
+//             the page, also when Tuning or Advice is what is open.
+//   personSections  render({ lit, ui, host, person, name, pet, expert }): a row under each person on the Things page's
+//             People card. host is a section's; person is the entity, pet true for one who carries only pet tags.
 //   thingOptions    a row under More options in a thing's settings. read(settings) gives the dialog's value, from
 //             the thing's stored settings by the names Save sends (frozen; a replaced option reads them
 //             afresh); render({ lit, ui, value, set, thing, hass, data })
@@ -70,7 +74,8 @@
 //
 // A layer draws on the map at every redraw: { id, order, place, modes, draw(ctx, m) }. All are drawn, in order.
 //   place   "plan" (the default): after the notes; "live": after every plan layer. Both under the advice scrim,
-//           the things and the labels. Built-in orders: mmWave 10, access points 20, mmWave targets 30 to 32.
+//           the things and the labels. "lines": with the signal lines of the selected thing, in Live, while those are
+//           shown; m.thing is that thing's { ent, cords [x, y] }. Built-in orders: mmWave 10, access points 20, mmWave targets 30 to 32.
 //   modes   ["live", "edit"]; both when absent
 //   draw    is inside a save/restore pair. ctx is in floor pixels; divide screen sizes by m.k. Change nothing in m.
 //   m       k (zoom), mode, floor, scale (floor pixels per metre), dark, options (the map's), thingRadius,
@@ -85,9 +90,10 @@
 //   itemId(item)  its id
 //   hit     "before": found before the notes, as access points are; else after them, as mmWave sensors are
 // toggle: { option, label, tip, icon } gives it a switch in Live; there it is drawn and found only while on.
-// live({ positions, data, floor, selected }), optional: its answer, given at once (a promise counts as nothing), becomes the layer's
+// live({ positions, data, floor, selected, scrubbed }), optional: its answer, given at once (a promise counts as nothing), becomes the layer's
 //         data in Live, at every new set of positions (each cycle, and each half second while an mmWave sensor sees
-//         someone move) and change of floor or thing, also while its toggle is off. positions is the last sextant/subscribe message, floor the name of the one shown, selected a thing or null.
+//         someone move) and change of floor or thing, also while its toggle is off. positions is the last sextant/subscribe message, floor the name of the one shown, selected a thing or null, and
+//         scrubbed true while a past place of it is shown.
 // A registered layer is not drawn in the 2.5D view.
 //
 // A tool is one of the editor's toolbar buttons: { id, order, admin, label, icon, tip, kind, noun, basic,
@@ -104,6 +110,7 @@
 //   name(item)           its name in "Delete ...?"; nothing means delete without asking
 //   renamedRoom(from, to, floor)  a room got a new name, within the same undo step
 //   left()               another tool was chosen
+//   update()             the page has new data (the answer of sextant/layout/get)
 //   stop(next)           the selection changed (next is the new one), or the tool or the editor goes: end polls
 // editor: data, hass, floor(), floors(), selection(), edit(key, value), change(fn) (one undo step), select(kind, index),
 // remove() (delete the selection), useSelect(), awaitTap(fn or null) (the next tap on the plan), message(text, ms),
@@ -111,6 +118,18 @@
 // the tool's kind. change(fn) that throws is undone and leaves no undo step; fn does its work at once, not in a promise. awaitTap is one tap (ask again for more),
 // and is dropped when a tool other than the asking one is chosen. Once the registration is replaced or removed, or the
 // editor is off the page, everything but the reading functions does nothing.
+//
+// A Live overlay covers the plan, under the proxies and the notes, and has a legend: { id, order, admin, toggle,
+// create({ lit, ui, host }) }. toggle is a layer's, but required: the overlay is made when its switch goes on. host has
+// hass, options (Live's, the switches among them), setOption(key, value), callWS(message), refresh() (render again) and
+// redraw() (draw the map again). create answers an object; every method is optional:
+//   update({ data, name, floor, options })  when made, and when Live draws after any of them changed (a change of hass alone
+//                  draws Live only while a thing is selected): name is the floor's, floor its plan
+//   render()       the legend, in a card over the map; nothing leaves the card out
+//   draw(ctx, m)   as a layer's, not in the editor; nothing of it is seen in the 2.5D view. m has k, mode, floor, scale, dark, options, label, css and
+//                  clipRooms(), which keeps what follows inside the rooms
+//   point(p)       the pointer, or a tap, is at p on the floor; null when it is on a thing or a layer's item
+//   stop()         the switch went off, or the page or the registration goes: end timers
 //
 // liveBadges, liveDetails and cardBadges draw on a thing. They answer at once (a promise counts as nothing), are asked
 // at every render, and are handed a frozen copy of the row. All of a slot's registrations are drawn, in order.
@@ -205,6 +224,9 @@ const REQUIRED = {
   liveDetails: ["rows"],
   ownPlaces: ["applies", "words", "mark"],
   cardBadges: ["render"],
+  liveOverlays: ["create"],
+  proxySections: ["create"],
+  personSections: ["render"],
 };
 export const SLOTS = Object.keys(REQUIRED);
 
@@ -224,12 +246,17 @@ const MAP_KINDS = ["thing", "receiver", "pin", "remark", "zone", "subzone"];
 function checkLayer(d) {
   const ok = (v, is) => v == null || is(v);
   if (!(ok(d.modes, Array.isArray) && ok(d.list, text) && ok(d.kind, text) && ok(d.radius, (v) => typeof v === "function")
-    && ok(d.itemId, (v) => typeof v === "function") && ok(d.live, (v) => typeof v === "function") && ok(d.place, (v) => v === "plan" || v === "live") && ok(d.hit, (v) => v === "before"))) {
+    && ok(d.itemId, (v) => typeof v === "function") && ok(d.live, (v) => typeof v === "function") && ok(d.place, (v) => ["plan", "live", "lines"].includes(v)) && ok(d.hit, (v) => v === "before"))) {
     throw new Error("a field is wrong");
   }
-  if (d.toggle == null) return;
-  const { option, label, tip, icon } = d.toggle;
+  if (d.modes) d.modes = Object.freeze([...d.modes]);
+  if (d.toggle != null) checkToggle(d);
+}
+
+function checkToggle(d) {
+  const { option, label, tip, icon } = d.toggle ?? {};
   if (!(text(option) && text(label))) throw new Error("toggle needs an option and a label");
+  if (![tip, icon].every((v) => v == null || typeof v === "string")) throw new Error("toggle's tip and icon are texts");
   d.toggle = Object.freeze({ option, label, tip, icon });
 }
 
@@ -258,6 +285,7 @@ function copy(kind, r) {
     if (!(text(d.id) && (d.order === undefined || (typeof d.order === "number" && !Number.isNaN(d.order))) && typeof d.admin === "boolean"
       && REQUIRED[kind].every((f) => typeof d[f] === "function"))) throw new Error("a field is missing or wrong");
     if (kind === "layers") checkLayer(d);
+    if (kind === "liveOverlays") checkToggle(d);
     copies[kind].set(r, Object.freeze(d));
     return d;
   } catch (err) {

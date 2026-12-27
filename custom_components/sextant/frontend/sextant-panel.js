@@ -15,12 +15,14 @@
 import * as lit from "./lit.js";
 import * as ui from "./sextant-ui.js";
 import { LitElement, html, css, nothing } from "./lit.js";
-import { signalColour, distanceColour, SextantMap, thingColor, thingHue, staleness, shortAge, heatCells, pointInPolygon, polygonCentroid } from "./sextant-map.js";
+import { distanceColour, SextantMap, thingColor, thingHue, staleness, shortAge, heatCells, pointInPolygon, polygonCentroid } from "./sextant-map.js";
 import { sharedStyles, widgetStyles, fmtAge, fmtNum, toast, confirmAsync, ensureHaComponents, uiSelect, uiButton, callWS, sortFloors, thingName, proxyName, fmtLen, fmtSpeed, classIcon, pronounsFor, uiIconButton, uiSegmented, uiMenu, expertMode, setExpertMode, isImperial, mapOverlayStyles, renderScaleBar, signalLegend, mapUrlFor, retryWait, loadLayout, subscribePositions } from "./sextant-ui.js";
 import { personGroups, petBattery, PET_CLASSES } from "./sextant-groups.js";
 import { batteryLevel, BATTERY_LOW, BATTERY_CRITICAL } from "./sextant-live-battery.js";
 import "./sextant-live-robot.js";
 import "./sextant-layer-radars.js";
+import "./sextant-layer-wifi.js";
+import "./sextant-overlay-wifi.js";
 import { spotInRoom, askStrimmer } from "./sextant-occupancy-data.js";
 import { panelTabs, allowed, shown, tabTag, said, slot, guarded, answered, drawn } from "./sextant-addons.js";
 import "./sextant-addon-box.js";
@@ -660,7 +662,9 @@ class SextantLive extends LitElement {
 
   firstUpdated() { this._setup(); }
 
-  _onAddons = () => { this._pushLayers(); this.requestUpdate(); };
+  _onAddons = () => { this._pushLayers(); this._syncOverlays(); this.requestUpdate(); };
+
+  _overlays = new Map();   // liveOverlays registration -> what its create answered, while its switch is on
 
   /** Built again when Home Assistant attaches this same element a second
    * time: firstUpdated runs once, disconnectedCallback every time. */
@@ -671,15 +675,12 @@ class SextantLive extends LitElement {
       this._tornDown = false;
       this._setup();
       // A rebuilt map starts blank: replay what updated() only pushes on a
-      // change - areas, access points, the selection's marks and heatmap, the
-      // Wi-Fi map and the signal lines.
+      // change - areas, the selection's marks and heatmap, and the overlays.
       this._map.setOptions({ ...this._options, focus: this._selected });
       this._map.setAreas(this.hass?.areas);
-      this._map.setAccessPoints(Array.isArray(this.data?.access_points) ? this.data.access_points : null);
       this._pushMarks();
       this._pushHeat();
-      this._pushWifiHeat();
-      this._pushFocusWifi();
+      this._syncOverlays();
       this._pushFocusRoom();
     }
   }
@@ -704,8 +705,6 @@ class SextantLive extends LitElement {
     });
     this._map.isAdmin = this._isAdmin();
     this._linksTimer = setInterval(() => { if (this._selected) this._loadLinks(); }, 10000);
-    // The signal map changes slowly: a minute between looks is plenty.
-    this._wifiHeatTimer = setInterval(() => { if (this._options.wifi_heat) this._loadWifiHeat(); }, 60000);
     this._pushFloor();
     this._pushThings();
   }
@@ -714,17 +713,16 @@ class SextantLive extends LitElement {
     super.disconnectedCallback();
     window.removeEventListener("sextant-addons", this._onAddons);
     clearTimeout(this._hassTimer); this._hassTimer = null;
+    this._tornDown = true;
+    this._syncOverlays();   // stops them all, before the map: taking them off asks it for a frame
     this._map?.destroy();   // kept, not nulled: a late reply may still call it
     clearInterval(this._linksTimer);
-    clearInterval(this._wifiHeatTimer);
     this._hostResize?.disconnect();
-    this._tornDown = true;
   }
 
   _select(ent) {
     if (ent !== this._selected) { this._truth = null; this._marking = false; this._blend = null; this._heat = null; }
     this._selected = ent;
-    this._pushFocusWifi();
     this._pushLayers();
     if (ent) {
       this._mapOpen = true; // a phone: the map opens under this thing's details
@@ -1223,11 +1221,10 @@ class SextantLive extends LitElement {
     // (or stops being one while the page is open), drop anything already
     // loaded; the loaders below also discard answers that arrive afterwards.
     if (changed.has("hass") && !this._isAdmin() &&
-        (this._timeline || this._marks.length || this._truth || this._history || this._heat || this._scrub != null || this._pin || this._wifiHeat)) {
+        (this._timeline || this._marks.length || this._truth || this._history || this._heat || this._scrub != null || this._pin)) {
       this._timeline = null; this._marks = []; this._truth = null;
       this._history = null; this._scrub = null; this._heat = null; this._heatHours = 0;
       this._pin = null;
-      this._wifiHeat = null; this._wifiHeatKey = null; this._map?.setWifiHeat(null);
       this._map?.clearTrails();
     }
     // The map step takes the whole screen: the stage goes fixed and the
@@ -1247,18 +1244,7 @@ class SextantLive extends LitElement {
     if (changed.has("floor") || changed.has("_heat") || changed.has("data")) this._pushHeat();
     if (changed.has("_options")) this._map.setOptions(this._options);
     if (changed.has("data")) this._map.setOptions({ staleAfter: this._staleAfter() });
-    if (changed.has("_options") || changed.has("floor") || changed.has("data") || changed.has("hass")) {
-      // Reloaded only when what it depends on moved: on or off, the floor,
-      // and the floor's scale (the cells are in plan pixels at that scale).
-      // A label or trails switch is not a reason to ask again.
-      const on = !!this._options.wifi_heat && this._isAdmin();
-      const key = on ? `${this.floor}|${this._floorObj()?.scale ?? ""}|${this._wifiBand() || ""}` : null;
-      if (key !== this._wifiHeatKey) {
-        this._wifiHeatKey = key;
-        if (on) this._loadWifiHeat(); else { this._wifiHeat = null; this._map.setWifiHeat(null); }
-      }
-    }
-    if (changed.has("data")) this._map.setAccessPoints(Array.isArray(this.data?.access_points) ? this.data.access_points : null);
+    if (["_options", "floor", "data", "hass"].some((k) => changed.has(k))) this._syncOverlays();
     // A stay grows every cycle; re-read the timeline once a minute while a thing is focused.
     if (changed.has("positions") && this._selected && (!this._timeline || Date.now() - this._timeline.at > 60000)) this._loadTimeline(this._selected);
   }
@@ -1302,7 +1288,6 @@ class SextantLive extends LitElement {
       }
     }
     this._map.setThings(things);
-    this._pushFocusWifi();
     this._map.setOffline(this.positions?.offline_receivers || []);
     this._pushLayers();
   }
@@ -1310,38 +1295,51 @@ class SextantLive extends LitElement {
   /** What each layer that asks for it shows of the last positions (its live). */
   _pushLayers() {
     if (!this._map) return;
-    const about = { positions: this.positions, data: this.data, floor: this.floor, selected: this._selected };
+    const about = { positions: this.positions, data: this.data, floor: this.floor, selected: this._selected,
+      scrubbed: this._scrub != null && this._history?.ent === this._selected };
     for (const l of this._slot("layers")) if (l.live) this._map.setLayerData(l.id, answered(l, "live", () => l.live(about), null));
   }
 
   _label(ent) { return thingName(this.data, ent); }
 
-  /** The selected thing's Wi-Fi link for the map's signal lines: a phone or
-   * watch whose owner has a Wi-Fi tracker of the same kind (a tracker called
-   * a watch is the watch, any other the phone), joined to an access point
-   * placed on this floor. Anything else has none. */
-  _pushFocusWifi() {
-    const ent = this._selected, layout = this.data?.layout || {}, wifi = this.data?.wifi || {};
-    const cls = (layout.thing_classes || {})[ent], owner = (layout.thing_owners || {})[ent];
-    let link = null;
-    // Scrubbing this thing's history shows a past position; its Wi-Fi link
-    // is the current one, so it waits until Live resumes.
-    const scrubbing = this._scrub != null && this._history?.ent === ent;
-    if (ent && owner && !scrubbing && (cls === "phone" || cls === "watch")) {
-      // The live payload says which access point each tracker is on now;
-      // the snapshot in this.data is from when the page loaded.
-      const cands = wifi.candidates || {}, live = this.positions?.wifi_aps;
-      const apOf = (e, c) => (live ? live[e] : c?.home && c?.ap) || null;
-      const pick = (wifi.assigned?.[owner] || []).map((a) => [a.entity, cands[a.entity]])
-        .find(([e, c]) => c && apOf(e, c) && /watch/i.test(`${c.name} ${e}`) === (cls === "watch"));
-      const mac = pick && apOf(...pick);
-      const ap = mac && (this._floorObj()?.access_points || []).find((a) => a.mac === mac && a.cords);
-      if (ap) {
-        const name = (this.data?.access_points || []).find((a) => a.mac === ap.mac)?.name || ap.name || ap.mac;
-        link = { ent, x: ap.cords.x, y: ap.cords.y, name };
-      }
+  /** The overlays whose switch is on, for this user. */
+  _overlayRegs() { return this._slot("liveOverlays").filter((r) => this._options[r.toggle.option]); }
+
+  /** Make the overlays that were switched on, stop those that were switched off (or lost their add-on, their admin or
+   * the page), tell the others what is shown, and give the map the ones there are. */
+  _syncOverlays() {
+    if (!this._map) return;
+    const wanted = this._tornDown ? [] : this._overlayRegs();
+    for (const [r, made] of this._overlays) {
+      if (wanted.includes(r)) continue;
+      this._overlays.delete(r);
+      answered(r, "stop", () => made?.stop?.());
     }
-    this._map?.setFocusWifi(link);
+    const fresh = wanted.filter((r) => !this._overlays.has(r));
+    for (const r of fresh) this._overlays.set(r, answered(r, "create", () => r.create(this._overlayContext()), null));
+    for (const r of wanted) answered(r, "update", () => this._overlays.get(r)?.update?.({ data: this.data, name: this.floor, floor: this._floorObj(), options: this._options }));
+    this._map.setOverlays(wanted.map((reg) => ({ reg, made: this._overlays.get(reg) })).filter((o) => o.made));
+    if (fresh.length) this.requestUpdate();   // the legends were drawn before these were made
+  }
+
+  _overlayContext() {
+    const page = this;
+    return { lit, ui, host: {
+      get hass() { return page.hass; },
+      get options() { return page._options; },
+      setOption: (key, value) => page._setOption(key, value),
+      callWS: (message) => callWS(page, page.hass, message),
+      refresh: () => page.requestUpdate(),
+      redraw: () => page._map?.invalidate(),
+    } };
+  }
+
+  /** The legends of the overlays that have one to show. */
+  _renderOverlays() {
+    const legends = this._overlayRegs().map((r) => [r, answered(r, "render", () => this._overlays.get(r)?.render?.())])
+      .filter(([, t]) => t != null && t !== nothing && t !== "");
+    if (!legends.length) return nothing;
+    return html`<div class="maplegends ${this._history ? "lifted" : ""}">${legends.map(([r, t]) => html`<div class="maplegend">${drawn(r, "render", t)}</div>`)}</div>`;
   }
 
   /**
@@ -1715,49 +1713,6 @@ class SextantLive extends LitElement {
   }
 
   /** The Wi-Fi signal map for this floor (heat.py), drawn as the switch says. */
-  async _loadWifiHeat() {
-    const floor = this.floor;
-    if (!this._isAdmin()) return;
-    const band = this._wifiBand();
-    const r = await callWS(this, this.hass, { type: "sextant/wifi/heat", floor, field: true, ...(band ? { band } : {}) });
-    // Switched off, another floor, or admin gone, while it was on its way.
-    if (!this._options.wifi_heat || floor !== this.floor || band !== this._wifiBand() || !this._isAdmin()) return;
-    this._wifiHeat = r;
-    this._pushWifiHeat();
-  }
-
-  _pushWifiHeat() {
-    const r = this._wifiHeat;
-    if (!r) { this._map?.setWifiHeat(null); return; }
-    // Each access point its own colour, in a fixed order, so a colour means
-    // the same access point on every floor and every visit.
-    const macs = Object.keys(r.aps || {}).sort();
-    for (const c of r.cells || []) if (!macs.includes(c.ap)) macs.push(c.ap);
-    const colours = Object.fromEntries(macs.map((m, i) => [m, `hsla(${Math.round((i * 360) / Math.max(macs.length, 1) + 15) % 360}, 65%, 52%, 0.55)`]));
-    this._wifiColours = colours;
-    this._map?.setWifiHeat({ cells: r.cells || [], field: r.field?.grid || null, mode: this._wifiMode(), names: r.aps || {}, colours });
-    this.requestUpdate();
-  }
-
-  /** The signal map's view: the estimated field unless measured or access
-   * point was picked ("signal", the old name for measured, reads as it). */
-  /** The band the signal map keeps to ("2.4", "5", "6"), or null for all. */
-  _wifiBand() {
-    const b = this._options.wifi_heat_band;
-    return ["2.4", "5", "6"].includes(b) ? b : null;
-  }
-
-  /** What each band's model says, for the legend: "2.4 GHz ±6 dB, 5 GHz ±8 dB". */
-  _wifiModelText(models) {
-    const parts = Object.entries(models || {}).filter(([, m]) => m?.rms != null)
-      .map(([b, m]) => (b === "mixed" ? `±${Math.round(m.rms)} dB (bands not told apart yet)` : `${b} GHz ±${Math.round(m.rms)} dB`));
-    return parts.join(", ");
-  }
-
-  _wifiMode() {
-    const m = this._options.wifi_heat_mode;
-    return m === "ap" ? "ap" : m === "measured" || m === "signal" ? "measured" : "estimated";
-  }
 
   /** The scale bar follows the zoom: re-render when the screen size of a
    * metre changes (onView fires every frame; most frames move nothing). */
@@ -1791,36 +1746,6 @@ class SextantLive extends LitElement {
     </details>`;
   }
 
-  _renderWifiLegend() {
-    const r = this._wifiHeat;
-    if (!this._options.wifi_heat || !r) return nothing;
-    const mode = this._wifiMode(), byAp = mode === "ap";
-    const cells = r.cells || [];
-    const models = r.field?.models;
-    const band = this._wifiBand();
-    const bands = r.bands || [];
-    const here = [...new Set(cells.map((c) => c.ap))].sort((a, b) => String(r.aps?.[a] || a).localeCompare(String(r.aps?.[b] || b)));
-    return html`<div class="wifilegend ${this._history ? "lifted" : ""}">
-      ${uiSegmented({ label: "Wi-Fi signal map", value: mode, options: [
-        { value: "estimated", label: "Estimated", title: "The signal everywhere: a model of each placed access point fitted to what was measured, faded where it is only the model" },
-        { value: "measured", label: "Measured", title: "Only where phones, watches and proxies have measured it" },
-        { value: "ap", label: "Access point", title: "Which access point clients were on, where they measured it" }],
-        onChange: (v) => { this._setOption("wifi_heat_mode", v); this._pushWifiHeat(); } })}
-      ${bands.length > 1 || band ? uiSegmented({ label: "Band", value: band || "all", options: [
-        { value: "all", label: "All", title: "Every band: the strongest access point and band at each point" },
-        ...["2.4", "5", "6"].filter((b) => bands.includes(b) || b === band).map((b) => ({ value: b, label: `${b} GHz`, title: `Only ${b} GHz` }))],
-        onChange: (v) => this._setOption("wifi_heat_band", v === "all" ? null : v) }) : nothing}
-      ${mode === "estimated" && !r.field?.grid ? html`<div class="muted">${band && models && !models[band]
-        ? `No estimate for ${band} GHz yet: it needs a dozen measured squares on that band. Showing what was measured.`
-        : "No estimate: place the access points on the plan (Edit, Wi-Fi). Showing what was measured."}</div>` : nothing}
-      ${!cells.length ? html`<div class="muted">No samples on this floor yet.</div>`
-        : byAp ? html`<div class="apkeys">${here.map((m) => html`<span><i style=${`background:${this._wifiColours?.[m]}`}></i>${r.aps?.[m] || m}</span>`)}</div>`
-        : html`<div class="ramp"><span>-80</span><i style=${`background: linear-gradient(90deg, ${[-80, -72, -65, -58, -50].map((d) => signalColour(d, 0.85)).join(", ")})`}></i><span>-50 dBm</span></div>`}
-      ${cells.length ? html`<div class="muted">${mode === "estimated" && r.field?.grid
-        ? html`Strong where measured, faded where only the model says${this._wifiModelText(models) ? html` · typical error ${this._wifiModelText(models)}` : nothing}`
-        : html`${cells.length} measured square${cells.length === 1 ? "" : "s"} on this floor`} · point at the map, or tap it</div>` : nothing}
-    </div>`;
-  }
 
   _setOption(key, value) {
     this._options = { ...this._options, [key]: value };
@@ -1873,7 +1798,7 @@ class SextantLive extends LitElement {
       ...slot("layers").filter((l) => l.toggle && (!l.admin || this._isAdmin()) && (!Array.isArray(l.modes) || l.modes.includes("live")))
         .map(({ toggle: t }) => [t.option, t.label, t.tip, t.icon]),
       ...(deep ? [] : [
-        ...(this._isAdmin() ? [["wifi_heat", "Signal", "The Wi-Fi signal map: how strong the signal is in each square metre, or which access point clients are on there, measured from the proxies and the people's phones and watches", "mdi:wifi-strength-3"]] : []),
+        ...this._slot("liveOverlays").map(({ toggle: t }) => [t.option, t.label, t.tip, t.icon]),
         ["links", "Signal lines", "With a thing selected: a line to each proxy that heard it, green when close and red by ten metres, thicker for the ones that count most - and for a phone or watch, a dashed line to its Wi-Fi access point. Also numbers the pins where you said it really was", "mdi:transit-connection-variant"],
         ["all_links", "All lines", "A line from every thing on the floor to the proxy that heard it best, without selecting one: which proxy is carrying what, at a glance", "mdi:vector-polyline"],
         ["circles", "Range circles", "The distance each proxy measured, as a circle: the fix is where they meet", "mdi:radar"],
@@ -1936,7 +1861,7 @@ class SextantLive extends LitElement {
           <button class="iconbtn narrow-only" title="Hide the map" aria-label="Hide the map" @click=${() => { this._mapOpen = false; }}><ha-icon icon="mdi:map-minus"></ha-icon></button>
         </div>
         ${deep ? nothing : zoom}
-        ${pinning || deep ? nothing : this._renderWifiLegend()}
+        ${pinning || deep ? nothing : this._renderOverlays()}
         ${pinning || deep ? nothing : html`<div class="mapcorner ${this._history ? "lifted" : ""} ${sel ? "besidecard" : ""}">
           ${(sel && this._options.links !== false && sel.radii?.length && sel.floor === this.floor) || this._options.all_links ? signalLegend(isImperial(this.hass)) : nothing}
           ${renderScaleBar(this._floorObj()?.scale, this._map?.view?.k, isImperial(this.hass),
@@ -2271,16 +2196,12 @@ class SextantLive extends LitElement {
        under it, out of reach. The narrow layout puts them back. */
     .zoom { position: absolute; right: 320px; bottom: 10px; display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: var(--card-background-color); box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.25)); z-index: 2; }
     .zoom.lifted { bottom: 62px; }
-    .wifilegend { position: absolute; right: 320px; bottom: 62px; z-index: 2; display: flex; flex-direction: column; gap: 6px; max-width: min(340px, calc(100% - 20px)); padding: 8px 10px; border-radius: 10px; background: var(--card-background-color); box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.25)); font-size: 12px; }
-    .wifilegend.lifted { bottom: 114px; }
+    .maplegends { position: absolute; right: 320px; bottom: 62px; z-index: 2; display: flex; flex-direction: column; gap: 6px; max-width: min(340px, calc(100% - 20px)); }
+    .maplegend { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--card-background-color); box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.25)); font-size: 12px; }
+    .maplegends.lifted { bottom: 114px; }
     .heard li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
     .heard .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
     .heard .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .wifilegend .ramp { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-    .wifilegend .ramp i { flex: 1; height: 10px; min-width: 120px; border-radius: 5px; }
-    .wifilegend .apkeys { display: flex; flex-wrap: wrap; gap: 4px 10px; }
-    .wifilegend .apkeys span { display: inline-flex; align-items: center; gap: 4px; }
-    .wifilegend .apkeys i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
     .zoom button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--primary-text-color); cursor: pointer; }
     .zoom button:hover { background: var(--secondary-background-color, rgba(0,0,0,0.06)); }
     .zoom button:disabled { opacity: 0.35; cursor: default; background: transparent; }
@@ -2514,7 +2435,7 @@ class SextantLive extends LitElement {
       .detail .grip span { width: 44px; height: 5px; border-radius: 3px; background: var(--divider-color, #c0c0c0); }
       .detail .grip:active span, .detail .grip:focus-visible span { background: var(--primary-color, #03a9f4); }
       .detail .grip:focus-visible { outline: none; }
-      .scrub, .zoom, .wifilegend { right: 10px; }
+      .scrub, .zoom, .maplegends { right: 10px; }
       sextant-stack { --sextant-stack-zoom-right: 10px; }
       .mapcorner.besidecard { left: 10px; }   /* the card sits under the map here */
       /* The search row, and with it Hide map, stays reachable however far the list
