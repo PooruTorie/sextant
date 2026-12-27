@@ -337,7 +337,7 @@ class CustomDistanceSensor(SensorEntity, RestoreEntity):
         # a tracked device share the same identifier, so they land together, and
         # via_device nests that device under its source device.
         if device_key:
-            info = DeviceInfo(
+            self._attr_device_info = DeviceInfo(
                 identifiers={("sextant", device_key)},
                 # A person is only Sextant's: just their name, so HA shows "David Coulson Room".
                 name=device_name or device_key,
@@ -345,10 +345,9 @@ class CustomDistanceSensor(SensorEntity, RestoreEntity):
                 model=model or "Tracked thing",
                 # "Visit" on the device page opens the Sextant panel.
                 configuration_url="homeassistant://sextant",
+                # Left out when unknown: None would undo a link made on an earlier run.
+                **({"via_device_id": via_device} if via_device else {}),
             )
-            if via_device:
-                info["via_device_id"] = via_device
-            self._attr_device_info = info
 
     async def async_added_to_hass(self):
         """Keep the last known state over a restart instead of reading
