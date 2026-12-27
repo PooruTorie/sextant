@@ -358,6 +358,23 @@ def test_a_vacuum_does_not_let_setup_delete_sensors_while_bermuda_reports_nothin
     assert (reg.async_get("sensor.dog_sextant_room") is not None) is kept
 
 
+@pytest.mark.parametrize("later", [None, {"cat", "dog"}])
+def test_setup_deletes_no_sensors_while_bermuda_cannot_be_asked(tmp_path, monkeypatch, later):
+    # Bermuda failed to load: only the distance sensors the user enabled are left to go by, and the dog has none.
+    # Nor may a second answer, should it load meanwhile, be held against a list made without it.
+    hass = _hass(tmp_path)
+    _patch_bermuda(monkeypatch, hass)
+    answers = iter([None])
+    monkeypatch.setattr(sn.bermuda_source, "async_get_tracked_device_prefixes", lambda h: next(answers, later))
+    reg = er.async_get(hass)
+    reg.add("sensor.cat_distance_to_den", platform="bermuda")
+    hass.states.states["sensor.cat_distance_to_den"] = "1"
+    reg.add("sensor.dog_sextant_room", unique_id="sextant_room_dog")
+    run(sn.async_setup_entry(hass, None, _added()[1]))
+    assert "sensor.cat_sextant_room" in hass.data["sextant_sensors"]
+    assert reg.async_get("sensor.dog_sextant_room") is not None
+
+
 def test_a_list_layout_and_a_deleted_vacuum_do_not_break_robot_sensors(tmp_path, monkeypatch):
     hass = _hass(tmp_path, tracked={"cat"})
     _patch_bermuda(monkeypatch, hass)
