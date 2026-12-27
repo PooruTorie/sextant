@@ -7,7 +7,7 @@ every key of thing_classes), with nothing in the UI able to remove them.
 import asyncio
 
 import sextant
-from sextant import ws
+from sextant import group_radar, ws
 from sextant import storage as st
 from sextant import bermuda_source
 from conftest import make_hass
@@ -97,3 +97,19 @@ def test_an_empty_name_is_refused(tmp_path, monkeypatch):
     conn = _Conn()
     run(ws.ws_thing_forget(hass, conn, {"id": 1, "type": "sextant/thing/forget", "entity": "  "}))
     assert conn.errors
+
+
+def test_a_thing_gone_quiet_keeps_its_radar_pin_times(tmp_path, monkeypatch):
+    hass = _hass(tmp_path, monkeypatch, tracked_slugs=["tile_live"])
+    told = []
+    monkeypatch.setitem(sextant._engine.hooks["forget"], "test", lambda ent: told.append((ent, ent in sextant._last_seen)))
+    monkeypatch.setattr(sextant, "apitricords", [{"ent": "tile_live", "updated": 1.0}])
+    tables = (group_radar._radar_still, group_radar._radar_last_pin, group_radar._auto_pin_declined)
+    for table in tables:
+        monkeypatch.setitem(table, "tile_live", {"since": 1.0})
+    run(sextant.prune_stale_positions(sextant._engine, hass))
+    assert sextant.apitricords == [], "it went quiet"
+    assert told == [] and all("tile_live" in table for table in tables)
+    _forget(hass, "tile_live")
+    assert told == [("tile_live", False)], "once the core has forgotten it"
+    assert not any("tile_live" in table for table in tables)

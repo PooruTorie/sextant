@@ -14,7 +14,7 @@ import pytest
 from shapely.geometry import Point, box
 
 import sextant
-from sextant import bermuda_source, engine_state, group_vacuums, hooks, replay, ws
+from sextant import bermuda_source, engine_state, group_radar, group_vacuums, hooks, replay, ws
 from sextant import storage as st
 import test_replay_resolve
 from test_setup import _Entry, _full_hass
@@ -103,7 +103,9 @@ def _table(name):
     if name in engine_state.EngineState.__slots__:
         return getattr(sextant._engine, name)
     nested = {"thing_gain": lambda: sextant._fingerprint_db.thing_gain, "truth_buffer": lambda: sextant._truth_buffer._by_entity,
-              "radar_claims": lambda: sextant._radar_frame["claims"], "robot_state": lambda: group_vacuums._robot_state}
+              "radar_claims": lambda: group_radar._radar_frame["claims"], "radar_still": lambda: group_radar._radar_still,
+              "radar_last_pin": lambda: group_radar._radar_last_pin, "auto_pin_declined": lambda: group_radar._auto_pin_declined,
+              "robot_state": lambda: group_vacuums._robot_state}
     return nested[name]() if name in nested else getattr(sextant, f"_{name}")
 
 
@@ -156,17 +158,17 @@ def _refill(table, content):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """The time, to move; every table empty; and after, all the module and its group hold as it was: what each of its names is bound to,
+    """The time, to move; every table empty; and after, all the module and its groups hold as it was: what each of its names is bound to,
     what is in its collections, and the attributes of its functions."""
     tables = {name: copy.copy(_table(name)) for name in TABLES}
-    parts = [vars(sextant), vars(group_vacuums), vars(sextant._fingerprint_db), vars(sextant._truth_buffer)]
-    parts += [vars(function) for module in (sextant, group_vacuums) for function in vars(module).values() if isinstance(function, types.FunctionType)]
+    parts = [vars(sextant), vars(group_radar), vars(group_vacuums), vars(sextant._fingerprint_db), vars(sextant._truth_buffer)]
+    parts += [vars(function) for module in (sextant, group_radar, group_vacuums) for function in vars(module).values() if isinstance(function, types.FunctionType)]
     before = [(part, dict(part), {name: copy.copy(value) for name, value in part.items()
                                    if type(value) in (dict, list, set, deque) and not name.startswith("__")})
               for part in parts]
     now = [NOW]
     monkeypatch.setattr(sextant.time, "time", lambda: now[0])
-    monkeypatch.setattr(sextant, "_radar_frame", {"t": 0.0, "targets": [], "claims": {}})
+    monkeypatch.setattr(group_radar, "_radar_frame", {"t": 0.0, "targets": [], "claims": {}})
     monkeypatch.setattr(sextant, "_runtime_saved_at", 0.0)
     monkeypatch.setattr(sextant, "apitricords", [])
     _empty()
@@ -481,12 +483,12 @@ FIELDS = ("last_floor", "floor_since", "floor_probability", "floor_probability_a
           "arrivals", "released", "minor_counts", "last_moving", "still_spot", "shown_activity", "activity_at", "still_since", "collar_run",
           "slot_runs", "tag_beacons", "tag_activity")
 # Who may name the live engine; every other function is handed one.
-ENTRY_POINTS = {"_cycle_once", "_radar_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
+ENTRY_POINTS = {"_cycle_once", "_start_engine", "async_unload_entry", "_save_runtime", "_restore_runtime",
                 "_forget_thing_state", "release_thing", "forget_thing_settings", "carry_renamed_thing_settings", "_switch_frames",
                 "_update_people", "drop_thing", "sweep_untracked_things",
                 "_elect_zone"}   # until the room election moves and it takes a state of its own
 # The same for code that runs at import: only the groups attaching their hooks.
-AT_IMPORT = ["group_vacuums.attach(_engine.hooks)"]
+AT_IMPORT = ["group_radar.attach(_engine.hooks)", "group_vacuums.attach(_engine.hooks)"]
 
 
 def _source(module):
@@ -556,13 +558,13 @@ def test_clear_keeps_the_hooks():
     hooks.add(engine.hooks, "things", "a", dict)
     engine.last_floor["x"] = "F"
     engine.clear()
-    assert engine.hooks == {"things": {"a": dict}} and engine.last_floor == {}
+    assert engine.hooks == {**hooks.new(), "things": {"a": dict}} and engine.last_floor == {}
 
 
 def test_two_engines_share_no_hooks():
     a, b = engine_state.EngineState(), engine_state.EngineState()
     hooks.add(a.hooks, "things", "a", dict)
-    assert b.hooks == hooks.new() == {"things": {}}
+    assert b.hooks == hooks.new() == {"things": {}, "adjust_fix": {}, "forget": {}, "floor_moved": {}}
 
 
 class _Poisoned:
