@@ -212,7 +212,7 @@ test("the row is copied once, however many badges a thing or a card picture has"
 test("Live's map follows a change of admin at once", () => {
   const el = live();
   let drawn = 0;
-  el._map = { isAdmin: true, invalidate: () => drawn++, setAreas() {}, setWifiHeat() {} };
+  el._map = { isAdmin: true, invalidate: () => drawn++, setAreas() {}, setWifiHeat() {}, setLayerData() {} };
   const old = el.hass;
   el.hass = hass({ user: { is_admin: false }, areas: old.areas });
   el.updated(new Map([["hass", old]]));
