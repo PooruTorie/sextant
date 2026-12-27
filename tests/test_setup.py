@@ -10,6 +10,8 @@ import re
 import types
 from pathlib import Path
 
+import pytest
+
 import sextant
 from homeassistant.core import CoreState
 from sextant import ws
@@ -162,3 +164,78 @@ def test_unloading_stops_the_source_listener_then_cancels_robot_reads(tmp_path, 
         assert "sextant_robot_tick_stop" not in hass.data
     finally:
         sextant._robot_state.pop("vacuum.x", None)
+
+
+def test_a_rollback_stops_what_the_failed_setup_started(tmp_path, monkeypatch):
+    """Home Assistant never unloads a failed setup, so its loops would publish beside the restored code's."""
+    State = sextant.ConfigEntryState
+    entry = _Entry()
+    entry.title, entry.state = "Sextant", State.NOT_LOADED
+    hass = _full_hass(tmp_path, entry)
+    unsubs = ("sextant_state_listener_unsub", "sextant_bermuda_listener_unsub", "sextant_bermuda_retry_unsub", "sextant_started_unsub")
+    setups, stopped, broken = [], [], []
+
+    async def forward(e, platforms):   # what the sensor platform leaves, and a start event still waited for
+        setups.append(len(setups))
+        for key in unsubs:
+            hass.data[key] = lambda key=key, n=setups[-1]: stopped.append((n, key))
+
+    async def unload_platform(e, platform):
+        return True
+
+    async def moved_calibration(_hass):   # the last step of setup, after the loops have started
+        if broken:
+            raise RuntimeError(broken.pop())
+
+    async def setup(entry_id):   # as Home Assistant does it: the callbacks run after a failure too
+        try:
+            await sextant.async_setup_entry(hass, entry)
+            entry.state = State.LOADED
+        except RuntimeError:
+            while entry.on_unload:
+                entry.on_unload.pop()()
+            entry.state = State.SETUP_ERROR
+
+    async def unload(entry_id):   # and the integration is asked only when it was loaded
+        if entry.state is State.LOADED:
+            assert await sextant.async_unload_entry(hass, entry)
+        entry.state = State.NOT_LOADED
+        return True
+
+    async def nothing(*_a, **_kw):
+        pass
+
+    async def found(_hass):
+        return {"sextant": "new"}
+
+    entries = hass.config_entries
+    entries.async_entries = lambda domain, **_kw: [entry] if domain == "sextant" else []
+    entries.async_loaded_entries = lambda domain: [entry] if domain == "sextant" and entry.state is State.LOADED else []
+    entries.async_forward_entry_setups, entries.async_forward_entry_unload = forward, unload_platform
+    entries.async_setup, entries.async_unload = setup, unload
+    hass.async_add_import_executor_job = nothing
+    hass.data.update({"sextant": {}, sextant.DATA_INTEGRATIONS: {"sextant": "old"}})
+    monkeypatch.setattr(sextant.panel_custom, "async_register_panel", nothing)
+    monkeypatch.setattr(sextant, "_check_moved_calibration", moved_calibration)
+    monkeypatch.setattr(sextant, "async_get_custom_components", found)
+    monkeypatch.setattr(sextant, "async_invalidate_translations", lambda _hass, domains: None)
+    # The module under test stands in for the old and the new code.
+    monkeypatch.setattr(sextant, "_forget_code", lambda *a: ["the old code"])
+    monkeypatch.setattr(sextant, "_restore_code", lambda *a: None)
+
+    async def scenario():
+        await st.save_layout(hass, {"floor": [], "tuning": {}})
+        await setup("entry-1")
+        broken.append("the new code is broken")
+        with pytest.raises(sextant.HomeAssistantError, match="previous code is running again"):
+            await sextant._reload_code_once(hass)
+
+    run(scenario())
+    try:
+        assert entry.state is State.LOADED and setups == [0, 1, 2]
+        assert [t.cancelled for t in hass.tasks] == [True, True, True, True, False, False]   # two loops a setup
+        assert [hass.data["sextant_update_task"], hass.data["sextant_radar_task"]] == hass.tasks[-2:]
+        assert stopped == [(n, key) for n in (0, 1) for key in unsubs]
+    finally:
+        for task in hass.tasks:
+            task.cancel()
