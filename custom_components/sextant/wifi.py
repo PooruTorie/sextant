@@ -14,7 +14,7 @@ theirs (the People card shows it; a manual pick wins). The footprint is
 what the floor election uses as a hint, so an access point that reaches
 two floors - a wall unit under a bedroom - hints weakly, as it should.
 
-Pure: no Home Assistant imports. __init__ does the registry lookups.
+Pure: no Home Assistant imports. group_wifi does the registry lookups.
 """
 from __future__ import annotations
 

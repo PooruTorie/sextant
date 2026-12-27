@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import sextant
-from sextant import binary_sensor, group_vacuums, sensor, switch, watch_adverts, world, ws  # noqa: F401 - a platform names its tick on import
+from sextant import binary_sensor, group_vacuums, group_wifi, sensor, switch, watch_adverts, world, ws  # noqa: F401 - a platform names its tick on import
 
 
 def run(coro):
@@ -456,7 +456,7 @@ def test_the_loop_waits_only_after_a_pass_that_did_not(monkeypatch, already_wait
     assert len(waited) == waits
 
 
-ENGINE = ["__init__.py", "api.py", "group_radar.py", "group_vacuums.py", "sensor.py", "binary_sensor.py", "device_tracker.py", "switch.py",
+ENGINE = ["__init__.py", "api.py", "group_radar.py", "group_vacuums.py", "group_wifi.py", "sensor.py", "binary_sensor.py", "device_tracker.py", "switch.py",
           "persons.py", "radars.py", "robots.py", "rooms.py", "wifi.py"]
 
 
@@ -770,7 +770,7 @@ def test_unifi_trackers_say_which_are_the_networks_own(monkeypatch):
     }, {"d1": types.SimpleNamespace(manufacturer="Apple"), "d2": types.SimpleNamespace(manufacturer="Ubiquiti Networks")})
     states = [(e, "home", {"source_type": "router"}) for e in ("device_tracker.phone", "device_tracker.ap", "device_tracker.other", "device_tracker.unknown")]
     states.append(("device_tracker.phone", "home", {"source_type": "gps"}))
-    assert sextant._unifi_trackers((None, states)) == {"device_tracker.phone": False, "device_tracker.ap": True}
+    assert group_wifi._unifi_trackers((None, states)) == {"device_tracker.phone": False, "device_tracker.ap": True}
 
 
 def test_a_companion_phone_s_notifier_and_network_sensors(monkeypatch):
@@ -921,10 +921,10 @@ def test_a_trackers_unreadable_mac_does_not_stop_the_wifi_view(monkeypatch):
         def __str__(self):
             raise RuntimeError("no text")
     _registries(monkeypatch, {"device_tracker.odd": _entry("device_tracker.odd", "unifi", "d1")}, {"d1": types.SimpleNamespace(manufacturer="Apple")})
-    monkeypatch.setitem(sextant._wifi_store, "clients", {})
+    monkeypatch.setitem(group_wifi._wifi_store, "clients", {})
     st = _state("device_tracker.odd", "home")
     st.attributes = {"source_type": "router", "mac": Unreadable()}
-    assert sextant._wifi_cycle(_hass(st), {}, {})["candidates"] == {}
+    assert group_wifi._wifi_cycle(_hass(st), {}, {})["candidates"] == {}
 
 
 def _unifi_hass(*raws):
@@ -939,17 +939,17 @@ def test_the_unifi_answer_holds_only_the_asked_clients_and_the_fields_the_engine
                        {"mac": "aa:bb:cc:00:05:b4", "hostname": "made-up-visitor", **phone},
                        {"mac": "aa:bb:cc:00:06:c1", "is_wired": True, **phone},
                        {"mac": "aa:bb:cc:00:02:78", "signal": -48})
-    monkeypatch.setattr(sextant, "_wifi_now", {
+    monkeypatch.setattr(group_wifi, "_wifi_now", {
         "assigned": {"person.a": [{"entity": "device_tracker.phone"}]},
         "candidates": {"device_tracker.phone": {"mac": "aa:bb:cc:00:04:91"}, "device_tracker.visitor": {"mac": "aa:bb:cc:00:05:b4"}}})
     sink = Sink()
     world.record(sink)
-    assert sextant._unifi_clients(hass) == {"aa:bb:cc:00:04:91": phone}   # the ones matched to people
+    assert group_wifi._unifi_clients(hass) == {"aa:bb:cc:00:04:91": phone}   # the ones matched to people
     asked = {"aa:bb:cc:00:04:91", "aa:bb:cc:00:02:78", "aa:bb:cc:00:06:c1"}
-    assert sextant._unifi_clients(hass, asked) == {"aa:bb:cc:00:04:91": phone, "aa:bb:cc:00:02:78": {"signal": -48}}
+    assert group_wifi._unifi_clients(hass, asked) == {"aa:bb:cc:00:04:91": phone, "aa:bb:cc:00:02:78": {"signal": -48}}
     assert [c[3] for c in sink.calls] == [(("aa:bb:cc:00:04:91",),), (tuple(sorted(asked)),)]
     assert "made-up" not in repr(sink.calls)
-    assert sextant._unifi_clients(types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda domain: []))) is None
+    assert group_wifi._unifi_clients(types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda domain: []))) is None
 
 
 def test_a_bermuda_update_is_a_push_and_no_tick(monkeypatch):
@@ -1021,15 +1021,15 @@ def test_whether_an_id_is_taken_is_read_through_the_door(monkeypatch):
 def test_the_number_of_devices_is_read_through_the_door(monkeypatch):
     monkeypatch.setattr(sextant.time, "monotonic", lambda: 1000.0)   # the cache is kept for a minute, however long this takes
     calls = []
-    monkeypatch.setattr(sextant, "_wifi_access_points_uncached", lambda *a: calls.append(1) or {})
-    monkeypatch.setattr(sextant, "get_layout_version", lambda hass: 1)
-    monkeypatch.setattr(sextant, "_wifi_ap_cache", {"key": None, "at": 0.0, "out": None})
+    monkeypatch.setattr(group_wifi, "_wifi_access_points_uncached", lambda *a: calls.append(1) or {})
+    monkeypatch.setattr(group_wifi, "get_layout_version", lambda hass: 1)
+    monkeypatch.setattr(group_wifi, "_wifi_ap_cache", {"key": None, "at": 0.0, "out": None})
     monkeypatch.setattr(sextant.dr, "async_get", lambda hass: types.SimpleNamespace(devices=dict.fromkeys("abc")))
 
     def asked():
         """Whether the access points were looked up again."""
         before = len(calls)
-        sextant._wifi_access_points(None, {}, ["02:00:00:00:00:01"])
+        group_wifi._wifi_access_points(None, {}, ["02:00:00:00:00:01"])
         return len(calls) > before
     assert (asked(), asked()) == (True, False)
     sink = Sink()
@@ -1041,4 +1041,4 @@ def test_the_number_of_devices_is_read_through_the_door(monkeypatch):
     world.replay(Source({"registry.device_count": 3}))
     assert (asked(), asked()) == (True, False)
     world.replay(Source({}))
-    assert asked() is True and sextant._wifi_ap_cache["key"][2] == 0
+    assert asked() is True and group_wifi._wifi_ap_cache["key"][2] == 0
