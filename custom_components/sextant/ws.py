@@ -270,7 +270,7 @@ async def ws_layout_get(hass, connection, msg):
         # Wi-Fi tool to place and the Live map to name: [{mac, name, model,
         # clients, online, area_id}]. None while neither supported network
         # integration is set up: not known, so nothing placed is marked gone.
-        "access_points": _safe(lambda: core._network_access_points(hass), None),
+        "access_points": _safe(lambda: group_wifi._network_access_points(hass), None),
         "running_version": RUNNING_VERSION,
         "restart_needed": RUNNING_CODE is not None and await hass.async_add_executor_job(code_signature) != RUNNING_CODE,
         "scanners": {

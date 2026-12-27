@@ -126,7 +126,8 @@ def test_a_changed_answer_of_each_reader_of_the_registries_is_played_back(record
     assert names == {"phone", "Robin's new phone"} and robot and battery and list(points) == ["Attic AP", "Loft AP"]
     assert _follows_the_registries(played[1]) == (names, robot, battery, points)
 
-    answers = {"registry.device_name": "Zed", "registry.has": False, "registry.battery": None, "registry.device_count": 2}
+    answers = {"registry.device_name": "Zed", "registry.has": False, "registry.battery": None, "registry.device_count": 2,
+               "registry.fritzmesh_sensor_devices": {}}
 
     def another(line):
         return {**line, "v": answers[line["n"]]} if line["k"] == "read" and line["n"] in answers else line
@@ -137,7 +138,7 @@ def test_a_changed_answer_of_each_reader_of_the_registries_is_played_back(record
     assert later["Loft AP"] > points["Loft AP"], "no change in their number: the access points are looked up again after a minute"
 
 
-NEW = ("registry.battery", "registry.device_count", "registry.device_name", "registry.has")
+NEW = ("registry.battery", "registry.device_count", "registry.device_name", "registry.fritzmesh_sensor_devices", "registry.has")
 
 
 def older(recording, to):
@@ -157,7 +158,7 @@ def test_a_reader_newer_than_the_recording_is_named_once_and_is_no_miss(recorded
     unknown = [at for at, line in enumerate(out) if line["k"] == "unknown"]
     assert [(out[at]["i"], out[at]["n"]) for at in unknown] == [(None, name) for name in NEW], "after the ticks, by name"
     assert all(out[at]["asks"] > 0 for at in unknown)
-    assert unknown == list(range(unknown[0], unknown[0] + 4)) and out[unknown[0] - 1]["i"] is not None and out[unknown[-1] + 1]["k"] == "untapped"
+    assert unknown == list(range(unknown[0], unknown[0] + 5)) and out[unknown[0] - 1]["i"] is not None and out[unknown[-1] + 1]["k"] == "untapped"
     assert _follows_the_registries(out)[:3] == ({"phone"}, False, False), "the defaults"
 
 

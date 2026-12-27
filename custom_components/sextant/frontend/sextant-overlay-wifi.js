@@ -233,7 +233,7 @@ function create({ lit: { html, nothing }, ui, host }) {
           onChange: (v) => host.setOption("wifi_heat_band", v === "all" ? null : v) }) : nothing}
         ${mode === "estimated" && !r.field?.grid ? html`<div class="muted">${band && models && !models[band]
           ? `No estimate for ${band} GHz yet: it needs a dozen measured squares on that band. Showing what was measured.`
-          : "No estimate: place the access points on the plan (Edit, Wi-Fi). Showing what was measured."}</div>` : nothing}
+          : "No estimate: place the access points on the plan (Edit, Wi-Fi), or select a FRITZ! Mesh node sensor for each tracked client. Showing what was measured."}</div>` : nothing}
         ${!cells.length ? html`<div class="muted">No samples on this floor yet.</div>`
           : byAp ? html`<div class="wifikeys">${here.map((m) => html`<span><i style=${`background:${heat.colours[m]}`}></i>${r.aps?.[m] || m}</span>`)}</div>`
           : html`<div class="wifiramp"><span>-80</span><i style=${`background: linear-gradient(90deg, ${[-80, -72, -65, -58, -50].map((d) => signalColour(d, 0.85)).join(", ")})`}></i><span>-50 dBm</span></div>`}
@@ -249,5 +249,5 @@ function create({ lit: { html, nothing }, ui, host }) {
 builtin("liveOverlays", {
   id: "wifi_heat", order: 10, admin: true, create,
   toggle: { option: "wifi_heat", label: "Signal", icon: "mdi:wifi-strength-3",
-    tip: "The Wi-Fi signal map: how strong the signal is in each square metre, or which access point clients are on there, measured from the proxies and the people's phones and watches" },
+    tip: "The Wi-Fi signal map: how strong the signal is in each square metre, or which access point clients are on there, measured from the proxies, phones, watches and selected FRITZ! Mesh sensors" },
 });

@@ -208,28 +208,24 @@ def test_fritzmesh_mesh_node_sensor_state_maps_to_a_unique_access_point():
 
 
 def test_network_access_point_inventory_merges_sources_and_keeps_unifi_details(monkeypatch):
-    import sextant as core
-
     unifi = {"mac": "aa:bb:cc:00:01:01", "name": "UniFi", "model": "U7",
              "clients": 4, "online": False, "area_id": "office"}
     fritz_duplicate = {"mac": unifi["mac"], "name": "FRITZ duplicate", "model": None,
                        "clients": 0, "online": True, "area_id": None}
     fritz = {"mac": "aa:bb:cc:00:01:02", "name": "FRITZ repeater", "model": "1200",
              "clients": 2, "online": True, "area_id": None}
-    monkeypatch.setattr(core, "_unifi_access_points", lambda _h: [unifi])
-    monkeypatch.setattr(core, "_fritzmesh_access_points", lambda _h: [fritz_duplicate, fritz])
-    aps = core._network_access_points(None)
+    monkeypatch.setattr(group_wifi, "_unifi_access_points", lambda _h: [unifi])
+    monkeypatch.setattr(group_wifi, "_fritzmesh_access_points", lambda _h: [fritz_duplicate, fritz])
+    aps = group_wifi._network_access_points(None)
     assert [a["mac"] for a in aps] == [fritz["mac"], unifi["mac"]]
     assert aps[1] == unifi
 
 
 def test_network_access_point_inventory_is_unknown_when_no_source_is_loaded():
-    import sextant as core
-
     class Hass:
         config_entries = type("Entries", (), {"async_entries": lambda _self, _domain: []})()
 
-    assert core._network_access_points(Hass()) is None
+    assert group_wifi._network_access_points(Hass()) is None
 
 
 def test_placed_access_points_first_placement_wins_and_bad_entries_are_skipped():
@@ -360,18 +356,18 @@ def test_fritzmesh_supplies_access_points_and_client_associations_to_the_wifi_cy
 
     hass = Hass()
     hass.data = {"fritzmesh": {"entry": types.SimpleNamespace(data=data)}}
-    core._wifi_store["clients"] = {}
-    view = core._wifi_cycle(hass, {**_ap_layout(), "thing_mesh_node_entity": {"phone": mesh_sensor.entity_id}}, {})
+    group_wifi._wifi_store["clients"] = {}
+    view = group_wifi._wifi_cycle(hass, {**_ap_layout(), "thing_mesh_node_entity": {"phone": mesh_sensor.entity_id}}, {})
     assert view["candidates"]["device_tracker.phone"]["ap"] == ap.mac
     assert view["aps"][ap.mac]["floor"] == "Ground"
     assert view["thing_aps"] == {"phone": ap.mac}
     assert view["thing_mesh_entities"] == {"phone": mesh_sensor.entity_id}
-    monkeypatch.setattr(core, "_wifi_now", view)
+    monkeypatch.setattr(group_wifi, "_wifi_now", view)
     monkeypatch.setattr(core, "get_layout_version", lambda _h: 1)
     monkeypatch.setattr(core, "interval_info", lambda: {})
     hass.data["sextant"] = {}
     assert core._push_payload(hass)["wifi_aps"][mesh_sensor.entity_id] == ap.mac
-    assert [entry["mac"] for entry in core._network_access_points(hass)] == [ap.mac]
+    assert [entry["mac"] for entry in group_wifi._network_access_points(hass)] == [ap.mac]
 
 
 def test_fritzmesh_selected_sensor_device_exposes_client_mac_and_unique_dbm_entity(monkeypatch):
@@ -392,14 +388,14 @@ def test_fritzmesh_selected_sensor_device_exposes_client_mac_and_unique_dbm_enti
     monkeypatch.setattr(core.dr, "async_get", lambda _h: types.SimpleNamespace(async_get=lambda _id: device))
     monkeypatch.setattr(core.world, "state", lambda _h, entity:
                         types.SimpleNamespace(attributes={"unit_of_measurement": "dBm"}) if entity == signal.entity_id else None)
-    assert core._fritzmesh_sensor_devices(None, {"phone": mesh.entity_id}) == {
+    assert group_wifi._fritzmesh_sensor_devices(None, {"phone": mesh.entity_id}) == {
         "phone": {"mac": "aa:bb:cc:00:04:91", "signal_entity": signal.entity_id},
     }
     monkeypatch.setattr(core.er, "async_entries_for_device", lambda _r, _id: [mesh, signal, types.SimpleNamespace(
         entity_id="sensor.phone_signal_2", platform="fritzmesh", device_id="client", domain="sensor")])
     monkeypatch.setattr(core.world, "state", lambda _h, _entity:
                         types.SimpleNamespace(attributes={"unit_of_measurement": "dBm"}))
-    assert core._fritzmesh_sensor_devices(None, {"phone": mesh.entity_id}) == {}
+    assert group_wifi._fritzmesh_sensor_devices(None, {"phone": mesh.entity_id}) == {}
 
 
 def test_wifi_access_points_are_remembered_until_the_layout_version_moves(monkeypatch):

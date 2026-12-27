@@ -64,6 +64,57 @@ def _unifi_access_points(hass):
     return wifi_mod.access_points(raws, registry) if loaded else None
 
 
+def _fritzmesh_snapshot(hass):
+    """The loaded FRITZ! Mesh node/client snapshot, or empty values if absent."""
+    nodes, clients, loaded = {}, {}, False
+    integrations = (getattr(hass, "data", {}) or {}).get("fritzmesh") or {}
+    for coordinator in integrations.values() if isinstance(integrations, dict) else ():
+        data = getattr(coordinator, "data", None)
+        mesh_nodes = getattr(data, "mesh_nodes_by_mac", None)
+        mesh_clients = getattr(data, "clients_by_mac", None)
+        if not isinstance(mesh_nodes, dict) or not isinstance(mesh_clients, dict):
+            continue
+        loaded = True
+        nodes.update(mesh_nodes)
+        clients.update(mesh_clients)
+    return nodes, wifi_mod.fritzmesh_client_aps(clients), loaded
+
+
+def _fritzmesh_access_points(hass):
+    """Every FRITZ!Box/repeater in the loaded FRITZ! Mesh topology."""
+    nodes, _clients, loaded = _fritzmesh_snapshot(hass)
+    if not loaded:
+        return None
+    registry = {}
+    try:
+        from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
+        for device in _core()._iter_registry_devices(dr.async_get(hass)):
+            for domain, identifier in getattr(device, "identifiers", None) or ():
+                mac = wifi_mod.norm_mac(identifier) if domain == "fritzmesh" else None
+                if mac:
+                    registry[mac] = {
+                        "name": getattr(device, "name_by_user", None) or getattr(device, "name", None),
+                        "area_id": getattr(device, "area_id", None),
+                    }
+    except Exception:  # noqa: BLE001 - the topology's names stand without a registry
+        registry = {}
+    return wifi_mod.fritzmesh_access_points(nodes.values(), registry)
+
+
+def _network_access_points(hass):
+    """AP inventory from every supported network integration."""
+    by_mac = {}
+    unifi = _unifi_access_points(hass)
+    fritzmesh = _fritzmesh_access_points(hass)
+    if unifi is None and fritzmesh is None:
+        return None
+    for ap in unifi or ():
+        by_mac[ap["mac"]] = ap
+    for ap in fritzmesh or ():
+        by_mac.setdefault(ap["mac"], ap)
+    return sorted(by_mac.values(), key=lambda a: (a["name"].lower(), a["mac"]))
+
+
 _wifi_ap_cache = {"key": None, "at": 0.0, "out": None}
 # A device moved to another HA area changes neither the layout version nor
 # the registry size, so a cached answer is also dropped after this long.
@@ -114,6 +165,13 @@ def _access_point_devices(hass, macs):
     out = {}
     for device in _core()._iter_registry_devices(dev_reg):
         found = [k for k in (wifi_mod._mac_key(c[1]) for c in (getattr(device, "connections", None) or ()) if c[0] == "mac") if k in macs]
+        found.extend(
+            k for k in (
+                wifi_mod._mac_key(identifier)
+                for domain, identifier in (getattr(device, "identifiers", None) or ())
+                if domain == "fritzmesh"
+            ) if k in macs
+        )
         if not found:
             continue
         area_id = getattr(device, "area_id", None)
@@ -230,10 +288,42 @@ def _wifi_reading(raw, now):
     return ap, float(signal), heat_mod.band_of(raw.get("radio"), raw.get("channel"))
 
 
+@world.reads("registry.fritzmesh_sensor_devices", default={})
+def _fritzmesh_sensor_devices(hass, mesh_entities):
+    """{thing: {mac, signal_entity}} for selected Mesh Node sensors whose
+    FRITZ! Mesh device has one unambiguous dBm sensor."""
+    try:
+        from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
+        ent_reg, dev_reg = er.async_get(hass), dr.async_get(hass)
+    except Exception:  # noqa: BLE001 - registry unavailable during startup or replay
+        return {}
+    out = {}
+    for thing, entity_id in (mesh_entities or {}).items():
+        entry = ent_reg.async_get(entity_id)
+        device = dev_reg.async_get(entry.device_id) if entry and entry.platform == "fritzmesh" and entry.device_id else None
+        if device is None:
+            continue
+        mac = next((wifi_mod.norm_mac(value) for kind, value in getattr(device, "connections", ()) or ()
+                    if kind == "mac" and wifi_mod.norm_mac(value)), None)
+        if not mac:
+            continue
+        signals = []
+        for candidate in er.async_entries_for_device(ent_reg, device.id):
+            if candidate.platform != "fritzmesh" or candidate.domain != "sensor":
+                continue
+            state = world.state(hass, candidate.entity_id)
+            unit = str((getattr(state, "attributes", {}) or {}).get("unit_of_measurement") or "").lower()
+            if unit == "dbm":
+                signals.append(candidate.entity_id)
+        if len(signals) == 1:
+            out[thing] = {"mac": mac, "signal_entity": signals[0]}
+    return out
+
+
 def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
     """Samples for the Wi-Fi signal map (heat.py): every placed proxy on the
-    Wi-Fi, where it is (the reference), and each person's phone and watch
-    where its BLE fix puts it this cycle."""
+    Wi-Fi, where it is (the reference), each person's phone and watch, and
+    each selected FRITZ! Mesh client's signal at its current BLE fix."""
     global _wifi_heat_tick
     if 0 <= now - _wifi_heat_tick < WIFI_HEAT_EVERY_S:
         return
@@ -241,9 +331,7 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
     floors = {f.get("name"): f for f in layout.get("floor") or [] if isinstance(f, dict) and f.get("name")}
     proxies = {mac for floor in floors.values() for rc in floor.get("receivers") or []
                if isinstance(rc, dict) and isinstance(rc.get("cords"), dict) for mac in heat_mod.wifi_macs_of_proxy(rc.get("address"))}
-    clients = _unifi_clients(hass, proxies | _assigned_macs(view))
-    if not clients:
-        return
+    clients = _unifi_clients(hass, proxies | _assigned_macs(view)) or {}
     macs = set(clients)
     for name, floor in floors.items():
         scale = floor.get("scale")
@@ -276,6 +364,27 @@ def _wifi_heat_cycle(hass, layout, view, by_person, rows, classes, now):
             got = _wifi_reading(clients[mac], now)
             if floor and got and isinstance(cords, (list, tuple)) and len(cords) >= 2:
                 heat_mod.add(_wifi_heat, row["floor"], cords[0], cords[1], floor.get("scale"), got[0], got[1], mac, now, band=got[2])
+    for thing, info in (view.get("mesh_sensor_devices") or {}).items():
+        mac, ap = info.get("mac"), (view.get("thing_aps") or {}).get(thing)
+        row = rows.get(thing) or {}
+        floor, cords = floors.get(row.get("floor")), row.get("cords")
+        updated = row.get("updated")
+        if (not mac or not ap or not floor or not isinstance(cords, (list, tuple)) or len(cords) < 2
+                or not isinstance(updated, (int, float)) or not 0 <= now - updated <= WIFI_HEAT_FIX_S
+                or updated <= _core()._frame_moved_at.get(row.get("floor"), 0.0)
+                or not heat_mod.due(_wifi_heat, mac, now)):
+            continue
+        state = world.state(hass, info.get("signal_entity"))
+        if state is None:
+            continue
+        last_updated = getattr(state, "last_updated", None)
+        if last_updated is not None and now - last_updated.timestamp() > WIFI_HEAT_SEEN_S:
+            continue
+        try:
+            dbm = float(state.state)
+        except (TypeError, ValueError):
+            continue
+        heat_mod.add(_wifi_heat, row["floor"], cords[0], cords[1], floor.get("scale"), ap, dbm, mac, now)
 
 
 def wifi_heat_report(hass, layout, floor=None, band=None):
@@ -284,7 +393,7 @@ def wifi_heat_report(hass, layout, floor=None, band=None):
     rooms_by_floor = _core()._selftest_rooms(layout)
     out = {"cell_m": heat_mod.CELL_M, "cells": [], "rooms": [], "aps": {}, "bias": {},
            "band": band, "bands": heat_mod.bands_present(_wifi_heat)}
-    for a in _unifi_access_points(hass) or []:
+    for a in _network_access_points(hass) or []:
         out["aps"][a["mac"]] = a["name"]
     for f in layout.get("floor") or []:
         if not isinstance(f, dict) or not f.get("name"):
@@ -378,10 +487,19 @@ def _unifi_trackers(asked):
 
 
 def _wifi_cycle(hass, layout, by_person):
-    """This cycle's Wi-Fi view (see _wifi_now): the client trackers, the
-    access points, and which tracker is whose - the People card's table
-    first, Sextant's own suggestion where it has none."""
+    """This cycle's Wi-Fi view: client trackers and selected mesh sensors,
+    the access points, and which tracker is whose."""
     states = world.device_trackers(hass)
+    fritz_nodes, fritz_clients, _ = _fritzmesh_snapshot(hass)
+    mesh_entities = layout.get("thing_mesh_node_entity") if isinstance(layout.get("thing_mesh_node_entity"), dict) else {}
+    mesh_entities = {thing: entity for thing, entity in mesh_entities.items()
+                     if isinstance(thing, str) and isinstance(entity, str)}
+    mesh_states = {}
+    for thing, entity in mesh_entities.items():
+        state = world.state(hass, entity)
+        mesh_states[thing] = getattr(state, "state", None)
+    thing_aps = wifi_mod.fritzmesh_sensor_aps(mesh_states, fritz_nodes.values())
+    mesh_sensor_devices = _fritzmesh_sensor_devices(hass, mesh_entities)
     # The access points are whatever some client is on, plus any router
     # tracker that is a Ubiquiti device itself (UniFi tracks its own access
     # points and switches as clients of nothing): neither is a phone.
@@ -402,7 +520,23 @@ def _wifi_cycle(hass, layout, by_person):
                 infra.add(mac)
     except Exception:  # noqa: BLE001 - an unreadable MAC: the referenced access points still rule themselves out
         pass
-    first = wifi_mod.candidates(states, known=known)
+    for node in fritz_nodes.values():
+        mac = wifi_mod.norm_mac(getattr(node, "mac", None))
+        if mac and getattr(node, "is_meshed", False):
+            infra.add(mac)
+    infra.update(thing_aps.values())
+    enriched = []
+    for entity_id, state, attrs in states:
+        if isinstance(attrs, dict) and attrs.get("source_type") == wifi_mod.ROUTER:
+            try:
+                mac = wifi_mod.norm_mac(attrs.get("mac"))
+            except Exception:  # noqa: BLE001 - a malformed tracker MAC is not a Wi-Fi association
+                mac = None
+            ap = fritz_clients.get(mac) if mac else None
+            if ap and not attrs.get("ap_mac"):
+                attrs = {**attrs, "ap_mac": ap}
+        enriched.append((entity_id, state, attrs))
+    first = wifi_mod.candidates(enriched, known=known)
     infra |= {c["ap"] for c in first.values() if c.get("ap")}
     aps = _wifi_access_points(hass, layout, infra)
     # The second pass candidates(states, infra, known) is the first minus the
@@ -434,7 +568,9 @@ def _wifi_cycle(hass, layout, by_person):
         person, conf, why = wifi_mod.suggest(_wifi_store, tracker, names)
         if person is not None:
             assigned.setdefault(person, []).append({"entity": tracker, "how": why, "confidence": conf})
-    return {"candidates": cands, "aps": aps, "assigned": assigned, "names": names, "people": set(people)}
+    return {"candidates": cands, "aps": aps, "assigned": assigned, "names": names, "people": set(people),
+            "thing_aps": thing_aps, "thing_mesh_entities": mesh_entities,
+            "mesh_sensor_devices": mesh_sensor_devices}
 
 
 def _wifi_for(person, view, skip=()):
@@ -487,11 +623,16 @@ def _wifi_floor_moved(floor):
 
 def _wifi_floor_factor(entity, layout, floor_name):
     """The Wi-Fi hint's multiplier on one floor's election score for one thing:
-    the access point the owner's phone or watch is joined to, through its
-    footprint, for the owner's phones and watches only (wifi_floor_weight)."""
+    the access point selected for this thing, or its owner's phone or watch,
+    through that access point's footprint (wifi_floor_weight)."""
     weight = _core()._tuning(layout, "wifi_floor_weight")
     if weight <= 0 or not _wifi_now:
         return 1.0
+    ap = (_wifi_now.get("thing_aps") or {}).get(entity)
+    if ap:
+        info = (_wifi_now.get("aps") or {}).get(ap) or {}
+        odds = wifi_mod.floor_odds(_wifi_store, ap, info.get("floor"))
+        return wifi_mod.floor_factor(odds, floor_name, weight)
     owner = (layout.get("thing_owners") or {}).get(entity)
     cls = (layout.get("thing_classes") or {}).get(entity)
     if not owner or cls not in ("phone", "watch"):

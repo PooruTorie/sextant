@@ -769,7 +769,7 @@ def test_unifi_and_wifi_access_points_read_a_new_style_registry(monkeypatch):
         {"entity_id": "Kitchen", "area_id": "kitchen", "cords": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}]}]}]}
     placed = group_wifi._wifi_access_points(Hass(), layout, ["aa:bb:cc:00:01:01"])
     assert placed["aa:bb:cc:00:01:01"]["room"] == "Kitchen" and placed["aa:bb:cc:00:01:01"]["name"] == "Kitchen E7"
-    mapped = core._access_point_devices(Hass(), {"aa:bb:cc:00:01:02"})
+    mapped = group_wifi._access_point_devices(Hass(), {"aa:bb:cc:00:01:02"})
     assert mapped["aa:bb:cc:00:01:02"] == {
         "name": "Bedroom repeater", "area_id": "kitchen", "floor_id": "ground",
     }

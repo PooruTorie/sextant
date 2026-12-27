@@ -48,23 +48,25 @@ builtin("layers", {
     tip: "Draw the Wi-Fi access points placed on the plan. Point at one (or tap it) for its name and how many clients it has" },
 });
 
-/** The selected thing's Wi-Fi link: a phone or watch whose owner has a Wi-Fi
- * tracker of the same kind (a tracker called a watch is the watch, any other
- * the phone), joined to an access point placed on this floor. Anything else
- * has none. */
+/** The selected thing's Wi-Fi link: its selected FRITZ! Mesh node sensor, or
+ * its owner's same-kind phone/watch tracker, joined to an AP on this floor. */
 function link({ positions, data, floor, selected: ent, scrubbed }) {
   const layout = data?.layout || {}, wifi = data?.wifi || {};
   const cls = (layout.thing_classes || {})[ent], owner = (layout.thing_owners || {})[ent];
   // Scrubbing this thing's history shows a past position; its Wi-Fi link
   // is the current one, so it waits until Live resumes.
-  if (!ent || !owner || scrubbed || (cls !== "phone" && cls !== "watch")) return null;
+  if (!ent || scrubbed) return null;
   // The live payload says which access point each tracker is on now;
   // the snapshot in data is from when the page loaded.
   const cands = wifi.candidates || {}, live = positions?.wifi_aps;
   const apOf = (e, c) => (live ? live[e] : c?.home && c?.ap) || null;
-  const pick = (wifi.assigned?.[owner] || []).map((a) => [a.entity, cands[a.entity]])
-    .find(([e, c]) => c && apOf(e, c) && /watch/i.test(`${c.name} ${e}`) === (cls === "watch"));
-  const mac = pick && apOf(...pick);
+  const meshEntity = layout.thing_mesh_node_entity?.[ent];
+  let mac = meshEntity ? live?.[meshEntity] : null;
+  if (!meshEntity && owner && (cls === "phone" || cls === "watch")) {
+    const pick = (wifi.assigned?.[owner] || []).map((a) => [a.entity, cands[a.entity]])
+      .find(([e, c]) => c && apOf(e, c) && /watch/i.test(`${c.name} ${e}`) === (cls === "watch"));
+    mac = pick && apOf(...pick);
+  }
   const plan = (layout.floor || []).find((f) => f.name === floor);
   const ap = mac && (plan?.access_points || []).find((a) => a.mac === mac && a.cords);
   if (!ap) return null;

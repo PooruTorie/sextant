@@ -168,6 +168,7 @@ test("the legend's buttons set the view and the band", async () => {
   await o.reply(ANSWER);
   const legend = o.made.render();
   assert.match(said(legend), /No estimate: place the access points on the plan/);
+  assert.match(said(legend), /select a FRITZ! Mesh node sensor/);
   assert.match(said(legend), /-80.*-50 dBm/);
   find(legend, "Wi-Fi signal map").onChange("ap");
   find(legend, "Band").onChange("2.4");
@@ -192,6 +193,21 @@ test("the line goes to the access point the selected phone or watch is on now, o
   for (const over of [{ selected: "cat" }, { selected: null }, { floor: "Down" }, { scrubbed: true }, { data: null }]) assert.equal(ask(over), null);
   assert.deepEqual(ask({ positions: { wifi_aps: { "device_tracker.p": "aa" } } })?.ent, "ph");
   assert.equal(ask({ positions: { wifi_aps: { "device_tracker.w": "aa" } } }), null, "the live answer wins over the page's snapshot");
+});
+
+test("the selected FRITZ! Mesh sensor supplies a thing's current AP link", () => {
+  const line = reg("layers", "wifi_link");
+  const entity = "sensor.phone_mesh_node";
+  const data = {
+    layout: {
+      floor: [{ name: "Up", access_points: [{ mac: "aa", name: "old", cords: { x: 5, y: 6 } }] }],
+      thing_mesh_node_entity: { ph: entity },
+    },
+    access_points: [{ mac: "aa", name: "Hall FRITZ!Box" }],
+  };
+  const ask = (positions) => line.live({ data, floor: "Up", selected: "ph", positions, scrubbed: false });
+  assert.deepEqual(ask({ wifi_aps: { [entity]: "aa" } }), { ent: "ph", x: 5, y: 6, name: "Hall FRITZ!Box" });
+  assert.equal(ask({ wifi_aps: {} }), null);
 });
 
 test("Live gives the access point layer the controller's list by MAC, or null without one", () => {

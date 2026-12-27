@@ -130,8 +130,8 @@ def test_what_an_older_recording_cannot_prove_is_said_with_the_verdict(versions,
         done = gate(recording, against=against)
         assert done.returncode == 0, done.stdout + done.stderr
         lines = done.stdout.splitlines(keepends=True)
-        assert said in lines[-5:-1] and [line.split()[7] for line in lines[-5:-1]] == [
-            "registry.battery;", "registry.device_count;", "registry.device_name;", "registry.has;"]
+        assert said in lines[-6:-1] and [line.split()[7] for line in lines[-6:-1]] == [
+            "registry.battery;", "registry.device_count;", "registry.device_name;", "registry.fritzmesh_sensor_devices;", "registry.has;"]
     both = gate(recording, recorded[0], "--ticks", "12").stdout
     assert f"{recorded[0].name}: NOT COMPARED" not in both and f"\nrec: {said}" in both, "of several, which one"
 

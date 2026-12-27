@@ -172,13 +172,11 @@ def test_no_unifi_hub_means_no_samples_and_an_empty_report(monkeypatch):
 
 def test_selected_fritzmesh_sensor_samples_its_client_signal_without_unifi(monkeypatch):
     import datetime
-    import sextant as core
-
     now = 10_000.0
     mesh_mac, client_mac = KITCHEN, "aa:bb:cc:00:04:91"
-    monkeypatch.setattr(core, "_wifi_heat", heat.new_store())
-    monkeypatch.setattr(core, "_wifi_heat_tick", 0.0)
-    monkeypatch.setattr(core, "_frame_moved_at", {})
+    monkeypatch.setattr(group_wifi, "_wifi_heat", heat.new_store())
+    monkeypatch.setattr(group_wifi, "_wifi_heat_tick", 0.0)
+    monkeypatch.setattr(group_wifi._core(), "_frame_moved_at", {})
     signal = types.SimpleNamespace(state="-63", last_updated=datetime.datetime.fromtimestamp(now - 2),
                                    attributes={"unit_of_measurement": "dBm"})
 
@@ -190,8 +188,8 @@ def test_selected_fritzmesh_sensor_samples_its_client_signal_without_unifi(monke
     view = {"thing_aps": {"phone": mesh_mac},
             "mesh_sensor_devices": {"phone": {"mac": client_mac, "signal_entity": "sensor.phone_signal"}}}
     rows = {"phone": {"floor": "Ground", "cords": [350, 360], "updated": now - 2}}
-    core._wifi_heat_cycle(Hass(), layout, view, {}, rows, {"phone": "phone"}, now)
-    assert core._wifi_heat["cells"]["Ground|3|3"]["aps"][mesh_mac] == [1.0, -63.0, 0.0, 0.0]
+    group_wifi._wifi_heat_cycle(Hass(), layout, view, {}, rows, {"phone": "phone"}, now)
+    assert group_wifi._wifi_heat["cells"]["Ground|3|3"]["aps"][mesh_mac] == [1.0, -63.0, 0.0, 0.0]
 
 
 def test_the_report_gives_the_floors_cells_and_ranks_rooms(monkeypatch):
